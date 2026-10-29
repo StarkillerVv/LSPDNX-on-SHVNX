@@ -1,5 +1,11 @@
 # LSPDNX — foundation rewrite (one NRO, API-first)
 
+## AI disclaimer
+
+This project was made with **Muse on Android**. No line of code in
+this repository has been written by hand — every line was written by
+AI (Muse), directed, reviewed and hardware-tested by StarkillerVv.
+
 From-scratch rewrite of LSPDNX on ScriptHookV-NX, based on the LSPDFR
 0.4.9 decompilation's architecture — **not** a port of the SanScript mod
 (that build, and the C++ slices 1–4 prototype in `~/workspace/lspdnx-shvnx/`,
