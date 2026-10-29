@@ -105,3 +105,28 @@ G-01 to G-14 closed at source level); the feature set is
 hardware-verified on Switch up to `71984a4b` (the build FEATURES.md
 is pinned to), and the accumulated changes since that pin await the
 consolidated hardware pass.
+
+## v0.8 — 2026-10-25 (released 2026-10-29)
+
+Build `71984a4b` — the build FEATURES.md is pinned to, released
+retroactively so the release history is complete before v0.9.
+
+- The complete phase-built feature set (duty/locker, DLS, traffic
+  stops, custody, CompuTeLink and court, Traffic Manager, DUI
+  checkpoints, DoorLock, callouts, backup, EMS, auto-panic,
+  pursuits).
+- The `main.cpp` split into 15 units — pure code motion, self-test
+  counts identical.
+- The duplicated-table fix: one definition per table
+  (1,019,904 B → 921,600 B); all ten generators emit the
+  single-copy form.
+
+Build: 921,600 B, SHA-256
+`71984a4bb6e444b034ef85d4d8c990c89fb38b8e15c6911caa3817134c1aa45c`,
+ModuleId `3220d858e638f4b60eac43175640479922ced22b`.
+Source: the `release/v0.8` branch snapshot (tag `v0.8`), which
+builds byte-identical to the shipped file.
+
+Status: structure-only changes over the hardware-tested line in
+FEATURES.md; this binary's own spot-check boot was folded into the
+later consolidated hardware pass and is still outstanding.
