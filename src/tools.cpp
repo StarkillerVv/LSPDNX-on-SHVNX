@@ -560,10 +560,10 @@ Vehicle ToolsFlaggedVehicle() {
     if (!ENTITY::DOES_ENTITY_EXIST(g_tools.flagVeh)) return 0;
     return g_tools.flagVeh;
 }
-// Point the preference mirror (flagVeh/flagBlip/flagUntil —
-// the fields ToolsFlaggedVehicle and the pullover seam read)
-// at the newest live capture, or clear it when no capture
-// stands.
+// Point the preference mirror (flagVeh/flagBlip/flagModel/
+// flagUntil — the fields ToolsFlaggedVehicle and the pullover
+// seam read) at the newest live capture, or clear it when no
+// capture stands.
 void ToolsFlagMirrorNewest(int32_t now) {
     int32_t best = -1;
     for (int32_t i = 0; i < kToolsCaptureCap; ++i) {
@@ -574,12 +574,14 @@ void ToolsFlagMirrorNewest(int32_t now) {
     if (best < 0) {
         g_tools.flagVeh = 0;
         g_tools.flagBlip = 0;
+        g_tools.flagModel = 0;
         g_tools.flagUntil = 0;
         return;
     }
     const ToolsCapture& c = g_tools.captures[best];
     g_tools.flagVeh = c.veh;
     g_tools.flagBlip = c.blip;
+    g_tools.flagModel = c.model;
     g_tools.flagUntil = c.until;
 }
 // Expire captures whose blip window ended or whose vehicle is
@@ -594,6 +596,7 @@ void ToolsCapturePrune(int32_t now) {
             if (c.blip) StopRemoveBlip(c.blip);
             c.veh = 0;
             c.blip = 0;
+            c.model = 0;
             c.at = 0;
             c.until = 0;
             dropped = true;
@@ -611,7 +614,7 @@ bool ToolsCapturedLive(Vehicle veh, int32_t now) {
 // Stand a new capture: its own 60 s blip (the INI's
 // BlipDuration), the table's oldest entry evicted at capacity,
 // and the preference mirror moves to it (it is the newest).
-void ToolsCaptureAdd(Vehicle veh, int32_t now) {
+void ToolsCaptureAdd(Vehicle veh, uint32_t model, int32_t now) {
     int32_t slot = -1, oldest = 0;
     for (int32_t i = 0; i < kToolsCaptureCap; ++i) {
         if (!g_tools.captures[i].veh) {
@@ -629,6 +632,7 @@ void ToolsCaptureAdd(Vehicle veh, int32_t now) {
     ToolsCapture& c = g_tools.captures[slot];
     c.veh = veh;
     c.blip = ToolsAddBlip(veh);
+    c.model = model;
     c.at = now;
     c.until = now + 60000;
     ToolsFlagMirrorNewest(now);
@@ -646,6 +650,7 @@ void ToolsClearFlag() {
                 if (c.blip) StopRemoveBlip(c.blip);
                 c.veh = 0;
                 c.blip = 0;
+                c.model = 0;
                 c.at = 0;
                 c.until = 0;
             }
@@ -653,6 +658,7 @@ void ToolsClearFlag() {
     }
     g_tools.flagVeh = 0;
     g_tools.flagBlip = 0;
+    g_tools.flagModel = 0;
     g_tools.flagUntil = 0;
     ToolsFlagMirrorNewest(now);
 }
@@ -793,12 +799,6 @@ void ToolsRadarSweep(Ped ped, Vehicle cruiser, int32_t now,
         const Vehicle v = Vehicle(g_toolVehBuf[i]);
         if (!v || v == cruiser) continue;
         if (!ENTITY::DOES_ENTITY_EXIST(v)) continue;
-        // G-08 (i): the range rejection runs ahead of the
-        // walked budget, so out-of-range vehicles no longer
-        // consume it; dx/dy are reused by the zone step below.
-        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
-        const float dx = vp.x - cp.x, dy = vp.y - cp.y;
-        if (dx * dx + dy * dy > rangeM * rangeM) continue;
         ++walked;
         if (ENTITY::IS_ENTITY_DEAD(v, true)) continue;
         // Emergency vehicles are never radar subjects: skipped
@@ -808,6 +808,9 @@ void ToolsRadarSweep(Ped ped, Vehicle cruiser, int32_t now,
         // A radar target is a driven car (a parked car's zero
         // can never win the sweep anyway).
         if (!VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, -1, false)) continue;
+        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
+        const float dx = vp.x - cp.x, dy = vp.y - cp.y;
+        if (dx * dx + dy * dy > rangeM * rangeM) continue;
         const float fwdC = dx * fw.x + dy * fw.y;
         const float latC = dx * rx + dy * ry;
         const int32_t zone = ToolsZoneOf(fwdC, latC);
@@ -840,11 +843,8 @@ void ToolsRadarSweep(Ped ped, Vehicle cruiser, int32_t now,
     // Capture (the pack's model — no lock): beep, the capture
     // card, the vehicle's own 60 s blip standing in the capture
     // table, and the preference flag moves to it as the newest
-    // capture. The card reads the sweep-local model above; the
-    // model is not stored — it was cached in the entry under
-    // the CR-03 pre-audit S-2 fix for the FLAGGED hint, the
-    // hint was removed in the 2026-10-19 presentation rework,
-    // and the dead cache was removed under G-12 (2026-10-28).
+    // capture. S-2: the model is cached in the entry, so no
+    // consumer ever calls a native on a retained handle.
     if (capVeh) {
         ToolsBeep(true);
         const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(capVeh));
@@ -855,7 +855,7 @@ void ToolsRadarSweep(Ped ped, Vehicle cruiser, int32_t now,
             colourName = ToolsColourName(c1);
         }
         ToolsPostCaptureCard(model, colourName, capSpeed);
-        ToolsCaptureAdd(capVeh, now);
+        ToolsCaptureAdd(capVeh, model, now);
         ++g_toolsLog.overspeeds;
         const Vector3 capPos =
             ENTITY::GET_ENTITY_COORDS(capVeh, false);
@@ -914,19 +914,16 @@ void ToolsAlprScan(Vehicle cruiser, int32_t now, Vector3 cp) {
         const Vehicle v = Vehicle(g_toolVehBuf[i]);
         if (!v || v == cruiser) continue;
         if (!ENTITY::DOES_ENTITY_EXIST(v)) continue;
-        // G-08 (i): the read-envelope rejection runs ahead of
-        // the walked budget; d2 is reused by the quadrant
-        // compare below.
-        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
-        const float dx = vp.x - cp.x, dy = vp.y - cp.y;
-        const float d2 = dx * dx + dy * dy;
-        if (d2 > rangeM * rangeM) continue;
         ++walked;
         if (ENTITY::IS_ENTITY_DEAD(v, true)) continue;
         // Emergency vehicles are never scanned: skipped in the
         // selection walk they do not even hold a quadrant slot
         // against a civilian read behind them.
         if (ToolsEmergencyVehicle(v)) continue;
+        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
+        const float dx = vp.x - cp.x, dy = vp.y - cp.y;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 > rangeM * rangeM) continue;
         const float fwdC = dx * fw.x + dy * fw.y;
         const float latC = dx * rx + dy * ry;
         const int32_t q = ToolsQuadrantOf(fwdC, latC);

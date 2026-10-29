@@ -42,13 +42,11 @@ enum PersonaField {
     PF_READY = 0,       // record generated and readable
     PF_LICENSE = 1,     // ELicenseState: 0 None, 1 Unlicensed, 2 Expired, 3 Valid, 4 Suspended,
                         // 5 Revoked (written by the Records & Court layer only; generation
-                        // never yields it and the section 19 detection states stay 0-4).
-                        // PERSONA_SET enforces the range: a value outside 0..5 is
-                        // rejected (bool false, field untouched, dirty not set)
-    PF_WANTED = 2,      // 0/1 flag; PERSONA_SET rejects any other value
-    PF_CITATIONS = 3,   // counter, >= 0, no upper bound; PERSONA_SET rejects negatives
-    PF_TIMES_STOPPED = 4, // counter, >= 0, no upper bound; PERSONA_SET rejects negatives
-    PF_IDENTIFIED = 5,  // 0/1 flag; PERSONA_SET rejects any other value
+                        // never yields it and the section 19 detection states stay 0-4)
+    PF_WANTED = 2,
+    PF_CITATIONS = 3,
+    PF_TIMES_STOPPED = 4,
+    PF_IDENTIFIED = 5,
     PF_GENDER = 6,      // 0 male, 1 female
     PF_FIRST_IDX = 7,   // index into the first-name table (by gender)
     PF_LAST_IDX = 8,    // index into the last-name table

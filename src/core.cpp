@@ -98,79 +98,23 @@ PersonaRec* FindPersona(int32_t ped) {
         if (p.used && p.ped == ped) return &p;
     return nullptr;
 }
-// G-06/07 Gate D (2026-10-28 gameplay audit): the pure half of
-// lazy reclamation — pick the slot PersonaEnsureSlot may
-// re-issue when the pool is full. Pass 1 prefers a slot that
-// was reserved but never generated (!ready); pass 2 takes any
-// remaining eligible slot. A slot is eligible only when it is
-// used and its recorded ped no longer exists; a slot whose ped
-// still exists is never taken, and with no eligible slot the
-// pick is -1. The arrays are the caller's snapshot of the
-// pool — the
-// function reads nothing else, so the boot self-test can drive
-// the whole preference matrix directly.
-int32_t PersonaReclaimPick(const bool used[16], const bool ready[16],
-                           const bool exists[16]) {
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < 16; ++i) {
-            if (!used[i] || exists[i]) continue;
-            if ((pass == 0) == ready[i]) continue;
-            return i;
-        }
-    }
-    return -1;
-}
 // Reserve-or-find the persona record for a ped: the persona
 // store's one create path. The PERSONA_ENSURE handler is a thin
 // wrapper over this; the traffic stop links its driver through
 // here too (section 16). Returns the record slot, or -1 when the
-// ped is null, the entity does not exist, or the 16-record pool
-// is full and no dead slot can be reclaimed (Gate D). The
-// record is only
+// ped is null or the 16-record pool is full. The record is only
 // RESERVED here — generation is deferred to the core tick
 // (GeneratePersona fills the fields and fires EV_PERSONA_CREATED).
 int32_t PersonaEnsureSlot(int32_t ped) {
     if (!ped) return -1;
     if (PersonaRec* p = FindPersona(ped))
         return int32_t(p - g_core.personas);
-    // G-06/07 Gate A (2026-10-28 gameplay audit): never RESERVE a
-    // slot for a handle whose entity does not exist — the core
-    // tick's generation pass tests existence too, so such a
-    // reservation could never generate and would leak the slot
-    // for the whole session. Existing records (the FindPersona
-    // hit above) are unaffected; only new reservations refuse.
-    if (!ENTITY::DOES_ENTITY_EXIST(Ped(ped))) return -1;
     for (int i = 0; i < 16; ++i) {
         if (!g_core.personas[i].used) {
             g_core.personas[i] = PersonaRec{};
             g_core.personas[i].used = true;
             g_core.personas[i].ped = ped; // generation deferred to core tick
             return i;
-        }
-    }
-    // G-06/07 Gate D: the pool is full — lazily reclaim a slot
-    // whose recorded ped no longer exists (PersonaReclaimPick
-    // prefers a never-generated one). The reclaimed slot is
-    // reset with the same whole-struct assignment the fresh
-    // reservation above uses, before the reservation writes
-    // run, so no field of the old identity survives. Gate A's
-    // refusal above still governs: reclaim never fires to
-    // serve a ped that does not exist, and a slot whose ped
-    // still exists is never taken.
-    {
-        bool rkUsed[16], rkReady[16], rkExists[16];
-        for (int i = 0; i < 16; ++i) {
-            rkUsed[i] = g_core.personas[i].used;
-            rkReady[i] = g_core.personas[i].ready;
-            rkExists[i] =
-                ENTITY::DOES_ENTITY_EXIST(Ped(g_core.personas[i].ped));
-        }
-        const int32_t pick = PersonaReclaimPick(rkUsed, rkReady, rkExists);
-        if (pick >= 0) {
-            g_core.personas[pick] = PersonaRec{};
-            g_core.personas[pick].used = true;
-            g_core.personas[pick].ped = ped; // generation deferred, as above
-            return pick;
         }
     }
     return -1;
@@ -255,38 +199,6 @@ bool StoreTagsSelfTest() {
            kStoreTagFace == 0x4C585046u;
 }
 
-// The duty-store word parse, factored out of DutyStore::Load so
-// the boot self-test can exercise it against crafted words (the
-// store itself reads through SavedSettings from the SD journal;
-// the test must never write crafted records over the player's
-// real settings). Pure: words in, selection out, no state read
-// but the const loadout table.
-//
-// The range checks compare the UNSIGNED words, before any
-// signed conversion (audit P2, 2026-10-27): the previous form
-// cast first — int32_t(w) < N — so a high-bit word cast negative,
-// passed the one-sided check, and stored negative; with
-// agencyExplicit set, a negative selAgency was then copied into
-// agency, and the loadout correction below (and later consumers)
-// indexed kAgencyLoadouts / kStations with it. Out-of-range
-// words fall back to the same defaults as before.
-DutyParsed ParseDutyWords(const uint32_t (&w)[8]) {
-    DutyParsed d;
-    d.onDuty = w[0] != 0;
-    d.agency = w[1] < 16u ? int32_t(w[1]) : 0;
-    d.station = w[2] < 11u ? int32_t(w[2]) : 4;
-    d.evTotal = w[3];
-    d.agencyExplicit = w[4] != 0;
-    d.selAgency = w[5] < 16u ? int32_t(w[5]) : 0;
-    if (d.agencyExplicit) d.agency = d.selAgency;
-    d.loadoutIdx = int32_t(w[6]);
-    if (d.loadoutIdx < 0 ||
-        d.loadoutIdx >= kAgencyLoadouts[d.agency].count)
-        d.loadoutIdx = 0;
-    d.snapshotState = w[7] <= 2u ? int32_t(w[7]) : 0;
-    return d;
-}
-
 struct DutyStore {
     ScriptHook::Util::SavedSettings<8> store;
     // Schema 2 (phase 1): phase-0 records (4 words, schema 1) fail the
@@ -295,15 +207,18 @@ struct DutyStore {
     void Load() {
         uint32_t w[8]{};
         if (!store.Load(w)) return;
-        const DutyParsed d = ParseDutyWords(w);
-        g_core.onDuty = d.onDuty;
-        g_core.agency = d.agency;
-        g_core.station = d.station;
-        g_core.evTotal = d.evTotal;
-        g_core.agencyExplicit = d.agencyExplicit;
-        g_core.selAgency = d.selAgency;
-        g_core.loadoutIdx = d.loadoutIdx;
-        g_core.snapshotState = d.snapshotState;
+        g_core.onDuty = w[0] != 0;
+        g_core.agency = int32_t(w[1]) < 16 ? int32_t(w[1]) : 0;
+        g_core.station = int32_t(w[2]) < 11 ? int32_t(w[2]) : 4;
+        g_core.evTotal = w[3];
+        g_core.agencyExplicit = w[4] != 0;
+        g_core.selAgency = int32_t(w[5]) < 16 ? int32_t(w[5]) : 0;
+        if (g_core.agencyExplicit) g_core.agency = g_core.selAgency;
+        g_core.loadoutIdx = int32_t(w[6]);
+        if (g_core.loadoutIdx < 0 ||
+            g_core.loadoutIdx >= kAgencyLoadouts[g_core.agency].count)
+            g_core.loadoutIdx = 0;
+        g_core.snapshotState = int32_t(w[7]) <= 2 ? int32_t(w[7]) : 0;
     }
     void Save() {
         const uint32_t w[8] = {g_core.onDuty ? 1u : 0u, uint32_t(g_core.agency),
@@ -662,37 +577,12 @@ void H_PersonaSet(void* raw) {
     PersonaRec* p = FindPersona(int32_t(c.args[0]));
     if (!p || !p->ready) return;
     const int32_t f = int32_t(c.args[1]), v = int32_t(c.args[2]);
-    // One field per call, validated BEFORE assignment (audit P2,
-    // 2026-10-27; ranges documented in api.h): an out-of-range
-    // value rejects the call — the result stays 0, the field is
-    // untouched, and dirty is not set — the same refusal shape
-    // H_SetAgency uses. License is the ELicenseState enum 0..5
-    // (5 Revoked included); wanted and identified are 0/1 flags;
-    // citations and timesStopped are counters, non-negative with
-    // no documented upper bound, so none is enforced. Contraband
-    // (bitmask) and pullable (bool coercion) accept every value
-    // by construction and stay unvalidated.
     switch (f) {
-        case LxApi::PF_LICENSE:
-            if (v < 0 || v > 5) return;
-            p->license = v;
-            break;
-        case LxApi::PF_WANTED:
-            if (v != 0 && v != 1) return;
-            p->wanted = v;
-            break;
-        case LxApi::PF_CITATIONS:
-            if (v < 0) return;
-            p->citations = v;
-            break;
-        case LxApi::PF_TIMES_STOPPED:
-            if (v < 0) return;
-            p->timesStopped = v;
-            break;
-        case LxApi::PF_IDENTIFIED:
-            if (v != 0 && v != 1) return;
-            p->identified = v;
-            break;
+        case LxApi::PF_LICENSE: p->license = v; break;
+        case LxApi::PF_WANTED: p->wanted = v; break;
+        case LxApi::PF_CITATIONS: p->citations = v; break;
+        case LxApi::PF_TIMES_STOPPED: p->timesStopped = v; break;
+        case LxApi::PF_IDENTIFIED: p->identified = v; break;
         case LxApi::PF_CONTRABAND: p->contraband = uint32_t(v); break;
         case LxApi::PF_PULLABLE: p->pullable = v != 0; break;
         default: return;
@@ -1358,10 +1248,9 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.9.2"; // his version
-// designation (2026-10-29): the frozen v0.9 candidate is the
-// release of record; this update is 0.9.1, shown on the welcome
-// home page as the badge in WelcomeBuildPanel (his order).
+constexpr const char* kWelcomeVersion = "v0.1 Preview"; // the
+// project's release target (GOAL.md: the v0.1-preview release);
+// no version constant existed in-tree before this section.
 struct WlItem {
     int32_t kind = 0; // 0 rect · 1 text · 2 text centred ·
                       // 3 title (font 4) · 4 panel sprite-or-rect
@@ -1550,28 +1439,8 @@ int32_t WelcomeBuildPanel() {
     WlText(3, "LSPDNX", labelX, top + 0.015f, 0.64f, 255, 255, 255);
     WlText(1, "Welcome to LSPDNX", labelX, 0.214f, 0.72f, 190, 220,
            250);
-    // Version badge (his order 2026-10-29: "Add v0.9.1 on the
-    // homepage of the mod, make it pretty"): the version leaves
-    // its old small dim line for a chrome-blue chip under the
-    // hero — the title band's own recipe (band blue 32,98,170
-    // with the light-blue 140,200,255 hairline under it), left
-    // edge aligned with the hero and the controls labels, the
-    // version itself centred in the chip in white at 0.42.
-    // Chip geometry: centre y 0.285, height 0.042 (spans
-    // 0.264-0.306, clear of the first controls row at 0.330);
-    // width 0.110 against the version's worst-case audited
-    // width (MenuTextEm("v0.9.1") = 2.724 em x kMenuK 0.034 x
-    // 0.42 = 0.039) — even padding on both sides. The centred
-    // text's y follows the tree's chip calibration (bar centre
-    // minus ~0.034 x scale: the corner-hint bar and the menu's
-    // bumper chips). Draw order is load-bearing: chip, hairline,
-    // then the text over both. Item count 30 -> 32 of 36.
-    WlRect(0, labelX + 0.055f, 0.285f, 0.110f, 0.042f, 32, 98, 170,
-           255);
-    WlRect(0, labelX + 0.055f, 0.306f, 0.110f, 0.003f, 140, 200,
-           255, 255);
-    WlText(2, kWelcomeVersion, labelX + 0.055f, 0.271f, 0.42f, 255,
-           255, 255);
+    WlText(1, kWelcomeVersion, labelX, 0.278f, 0.30f, 148, 166,
+           184);
     // Controls table.
     for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
         const WlRow& row = kWelcomeRows[i];

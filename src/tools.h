@@ -33,6 +33,7 @@ struct ToolsRead {
 struct ToolsCapture {
     Vehicle veh;
     Blip blip;
+    uint32_t model;
     int32_t at;    // capture time (newest = the flag mirror)
     int32_t until; // blip expiry (at + 60 s)
 };
@@ -61,15 +62,12 @@ struct ToolsState {
     int32_t markUntil; // 0 = no marker standing
     Vehicle flagVeh; // preference mirror: the NEWEST live
                      // capture (the stop link's vehicle)
+    uint32_t flagModel; // the flagged car's model, cached when
+                        // the flag is set — no consumer ever
+                        // calls a native on the retained flag
+                        // handle (pre-audit S-2)
     Blip flagBlip;
     int32_t flagUntil;
-    // (No model mirror: the flagged car's model was cached in
-    // the entry + a flagModel mirror under the CR-03 pre-audit
-    // S-2 fix, so the FLAGGED hint never called a native on
-    // the retained flag handle. The hint was removed in the
-    // 2026-10-19 presentation rework, the cache had no reader
-    // after that, and the field pair was removed as dead
-    // under G-12, 2026-10-28.)
     // alpr
     int32_t silenceUntil; // hit-alert silence (INI: 30 s)
     int32_t lastScanAt;   // event-shaped scan schedule: the

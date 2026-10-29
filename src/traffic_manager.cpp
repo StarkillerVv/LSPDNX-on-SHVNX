@@ -397,15 +397,9 @@ void TmHardenPlaced(Object obj) {
 }
 // Register a freshly spawned object as placed. The caller has
 // already hardened it; this records the bookkeeping, reads the
-// transform back live, and attaches the speed zone. Returns
-// false when the set is full and nothing was recorded — the
-// caller then owns deleting the object it created, so a
-// refused registration never strands an untracked prop in the
-// world (G-02, 2026-10-28 gameplay audit: the old void
-// contract made refusal undetectable, and the scene loader
-// and placement confirm created orphans at the cap).
-bool TmRegisterPlaced(Object obj, uint32_t model, int32_t cat) {
-    if (g_tm.placedCount >= kTmMaxPlaced) return false;
+// transform back live, and attaches the speed zone.
+void TmRegisterPlaced(Object obj, uint32_t model, int32_t cat) {
+    if (g_tm.placedCount >= kTmMaxPlaced) return;
     TmPlaced& p = g_tm.placed[g_tm.placedCount];
     p.obj = obj;
     p.model = model;
@@ -424,7 +418,6 @@ bool TmRegisterPlaced(Object obj, uint32_t model, int32_t cat) {
     ++g_tm.placedCount;
     TmZoneCreate(p);
     TmLogSync();
-    return true;
 }
 void TmDeletePlacedAt(int32_t i) {
     if (i < 0 || i >= g_tm.placedCount) return;
@@ -441,17 +434,10 @@ void TmDeletePlacedAt(int32_t i) {
     --g_tm.placedCount;
     TmLogSync();
 }
-constexpr uint32_t kTmBarricadeModel = 0xf7752d66u; // prop_barrier_work05
 void TmLoadCancel(); // below; Clear and Delete Last call it
 void TmPlaceCancel(bool silent); // placement section, below
 void TmClearSet(bool announce) {
     TmLoadCancel();
-    // G-14 I-A: a Clear that cancels a stage-1 closure (model
-    // requested, not yet loaded) releases the barricade model
-    // before the stage is forgotten — the loaded path already
-    // released at spawn, so stage 2 must NOT release again.
-    if (g_tm.closeStage == 1)
-        STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kTmBarricadeModel);
     g_tm.closeStage = 0; // the closure's props die with the set
     g_tm.closeCount = 0;
     if (g_tm.placing) TmPlaceCancel(true);
@@ -459,18 +445,9 @@ void TmClearSet(bool announce) {
     // props: Clear Scene leaves them standing (their keeper
     // owns them). Everything else goes, owner-flagged or not —
     // the callout/pursuit/checkpoint sections reconcile their
-    // vanished handles exactly as they always have. G-03
-    // (2026-10-28 gameplay audit): the pursuit reconcile is
-    // now told, not left to chance — if this clear took any
-    // pursuit-owned prop, the deployment drops the handles it
-    // can no longer trust before its outcome watch reads them.
-    bool pursuitProps = false;
+    // vanished handles exactly as they always have.
     for (int32_t i = g_tm.placedCount - 1; i >= 0; --i)
-        if (g_tm.placed[i].home < 0) {
-            if (g_tm.placed[i].pursuit) pursuitProps = true;
-            TmDeletePlacedAt(i);
-        }
-    if (pursuitProps) PursuitTmPropsCleared();
+        if (g_tm.placed[i].home < 0) TmDeletePlacedAt(i);
     if (announce) Notify("Traffic Manager: scene cleared");
     TmLogSync();
 }
@@ -482,10 +459,7 @@ void TmDeleteLast() {
         return;
     }
     const int32_t cat = g_tm.placed[g_tm.placedCount - 1].cat;
-    const bool pursuitProp =
-        g_tm.placed[g_tm.placedCount - 1].pursuit;
     TmDeletePlacedAt(g_tm.placedCount - 1);
-    if (pursuitProp) PursuitTmPropsCleared(); // G-03, as Clear
     StrBuf m;
     m.Add("Traffic Manager: removed ");
     m.Add(cat >= 0 && cat < kTmCatalogCount ? kTmCatalog[cat].name
@@ -519,8 +493,7 @@ void TmZonesApply() {
 // NOT owner-flagged: they are the player's own scene props —
 // they save into scenes, and Delete Last / Clear Scene treat
 // them like any placement (Clear also drops this tracking).
-// (kTmBarricadeModel is declared above TmClearSet, which
-// releases it on a stage-1 cancel — G-14 I-A.)
+constexpr uint32_t kTmBarricadeModel = 0xf7752d66u; // prop_barrier_work05
 int32_t TmCloseCatIndex() {
     for (int32_t i = 0; i < kTmCatalogCount; ++i)
         if (kTmCatalog[i].model == kTmBarricadeModel) return i;
@@ -589,11 +562,6 @@ void TmCloseTick(int32_t now) {
         if (!STREAMING::HAS_MODEL_LOADED(kTmBarricadeModel)) {
             STREAMING::REQUEST_MODEL(kTmBarricadeModel);
             if (now > g_tm.closeDeadline) {
-                // G-14 I-A: match the press's model request on
-                // this exit too — the loaded path releases at
-                // spawn; the timeout path released nowhere.
-                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
-                    kTmBarricadeModel);
                 g_tm.closeStage = 0;
                 Notify("Traffic Manager: barricades unavailable - "
                        "road stays open");
@@ -619,7 +587,9 @@ void TmCloseTick(int32_t now) {
             if (g_tmn.placeGround)
                 OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj);
             TmHardenPlaced(obj);
-            if (!TmRegisterPlaced(obj, kTmBarricadeModel, cat)) {
+            const int32_t before = g_tm.placedCount;
+            TmRegisterPlaced(obj, kTmBarricadeModel, cat);
+            if (g_tm.placedCount == before) {
                 // The set filled under us: do not strand an
                 // untracked object in the world.
                 Object o = obj;
@@ -636,13 +606,6 @@ void TmCloseTick(int32_t now) {
             Notify("Traffic Manager: road closed");
         } else {
             g_tm.closeStage = 0;
-            // G-14 I-D2: every registration was refused (the
-            // set filled during the model wait) — this exit
-            // used to be silent after "closing the road
-            // ahead"; it now names the failure like the
-            // timeout exit does.
-            Notify("Traffic Manager: road closure failed "
-                   "(scene full)");
         }
         return;
     }
@@ -667,20 +630,6 @@ void TmCloseTick(int32_t now) {
 
 // ---------- scene save / load ------------------------------------------------
 void TmSceneSave() {
-    // G-01 (2026-10-28 gameplay audit): never save while a scene
-    // load is in flight. The save serializes the live registry —
-    // during a load that is only the spawned-so-far subset — and
-    // writes it as the slot's newest journal record, destroying
-    // the complete saved scene; it also walks the shared
-    // g_tmRecs scratch buffer the load tick is still reading,
-    // corrupting the in-flight load itself. This guard is the
-    // first statement, before TmInit / any store interaction, so
-    // a refused save provably writes nothing and leaves the load
-    // untouched. Wording mirrors TmPlaceStart's loading refusal.
-    if (g_tm.loading) {
-        Notify("Traffic Manager: a scene is still loading");
-        return;
-    }
     TmInit();
     ProbeTmNatives();
     const int32_t slot = g_tm.sceneSlot;
@@ -753,22 +702,6 @@ void TmSceneSave() {
     Notify(m.buf);
 }
 void TmSceneLoad() {
-    // G-03 (2026-10-28 gameplay audit): never start a load
-    // while a DUI checkpoint deployment is mid-flight (stage
-    // 1: its models are requested, nothing placed yet). The
-    // load's TmClearSet cannot see the coming deployment, and
-    // once the models land the deploy tick would place the
-    // template into the half-loaded scene; stage 1 has no
-    // reconcile for that (stage 2's ChkSupervise, which closes
-    // on vanished props, is the one that has). ChkStart mirrors
-    // this guard from the other side, so a deployment and a
-    // load can never be in flight at once. First statement,
-    // before TmInit / any store interaction, mirroring the
-    // G-01 guard in TmSceneSave.
-    if (g_chk.stage == 1) {
-        Notify("Traffic Manager: a checkpoint is still deploying");
-        return;
-    }
     TmInit();
     ProbeTmNatives();
     const int32_t slot = g_tm.sceneSlot;
@@ -803,7 +736,6 @@ void TmSceneLoad() {
     g_tm.loadPos = 0;
     g_tm.loadSpawned = 0;
     g_tm.loadSkipped = 0;
-    g_tm.loadFull = 0;
     g_tm.ldStage = 0;
     StrBuf m;
     m.Add("Traffic Manager: loading scene ");
@@ -836,11 +768,6 @@ void TmLoadTick(int32_t now) {
             m.Add(", ");
             m.Num(g_tm.loadSkipped);
             m.Add(" skipped (model unavailable)");
-        }
-        if (g_tm.loadFull) {
-            m.Add(", ");
-            m.Num(g_tm.loadFull);
-            m.Add(" skipped (scene full)");
         }
         Notify(m.buf);
         TmLogSync();
@@ -891,22 +818,8 @@ void TmLoadTick(int32_t now) {
                 cat = i;
                 break;
             }
-        if (TmRegisterPlaced(obj, r.model, cat)) {
-            ++g_tm.loadSpawned;
-        } else {
-            // G-02: the set is full — the standing DUI home
-            // fixtures hold their slots through every load, so
-            // a scene saved elsewhere can exceed what is left.
-            // Delete the prop rather than strand it untracked
-            // in the world, count it as capacity-skipped (never
-            // as placed), and keep loading: nothing shrinks the
-            // set during a load, so the remaining records refuse
-            // identically and are counted identically — the
-            // completion line stays truthful either way.
-            Object o = obj;
-            if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
-            ++g_tm.loadFull;
-        }
+        TmRegisterPlaced(obj, r.model, cat);
+        ++g_tm.loadSpawned;
     } else {
         ++g_tm.loadSkipped;
     }
@@ -1196,22 +1109,8 @@ void TmPlaceConfirm() {
     if (g_tm.groundSnap && g_tmn.placeGround)
         OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj);
     TmHardenPlaced(obj);
-    if (!TmRegisterPlaced(obj, kTmCatalog[g_tm.placeCat].model,
-                          g_tm.placeCat)) {
-        // G-02: the set filled while the preview was live
-        // (another producer registered first). Strand nothing:
-        // delete the confirmed prop, refuse in TmPlaceStart's
-        // own full-scene wording, and end the session back on
-        // the Scene page, as a confirm that fills the set does.
-        Object o = obj;
-        if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
-        if (g_tmn.reqModel)
-            STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
-                kTmCatalog[g_tm.placeCat].model);
-        Notify("Traffic Manager: scene is full (250 props)");
-        TmPlaceToMenu();
-        return;
-    }
+    TmRegisterPlaced(obj, kTmCatalog[g_tm.placeCat].model,
+                     g_tm.placeCat);
     if (g_tmn.reqModel)
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
             kTmCatalog[g_tm.placeCat].model);
@@ -1400,19 +1299,11 @@ void TmStripTick(Ped ped, int32_t now) {
     for (int32_t vi = 1; vi <= total && walked < 96; ++vi) {
         const Vehicle veh = Vehicle(g_tmVehBuf[vi]);
         if (!veh || !ENTITY::DOES_ENTITY_EXIST(veh)) continue;
-        // G-08 (i): a 123 m vehicle-distance gate ahead of the
-        // walked budget. Every strip admitted above stands
-        // within 120 m of pp, and the footprint predicate below
-        // reaches at most sqrt(2.4^2 + 1.2^2) ~ 2.69 m from a
-        // strip's centre, so no vehicle the footprint test
-        // could pass is ever gated out; vp is reused by it.
-        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(veh, false);
-        const float gdx = vp.x - pp.x, gdy = vp.y - pp.y;
-        if (gdx * gdx + gdy * gdy > 123.0f * 123.0f) continue;
         ++walked;
         if (ENTITY::IS_ENTITY_DEAD(veh, true)) continue;
         if (ENTITY::GET_ENTITY_SPEED(veh) <= 1.0f)
             continue; // parked on a strip is not crossing it
+        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(veh, false);
         for (int32_t si = 0; si < stripN; ++si) {
             const TmPlaced& p = g_tm.placed[strips[si]];
             if (!p.obj) continue;
@@ -2067,7 +1958,9 @@ int32_t ChkHomeEnsure(int32_t home) {
         if (g_tmn.placeGround)
             OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj);
         TmHardenPlaced(obj);
-        if (!TmRegisterPlaced(obj, model, p.cat)) {
+        const int32_t before = g_tm.placedCount;
+        TmRegisterPlaced(obj, model, p.cat);
+        if (g_tm.placedCount == before) {
             Object o = obj;
             if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
             continue;
@@ -2164,14 +2057,6 @@ void ChkStart() {
     }
     if (FleetTestActive()) {
         Notify("DUI Checkpoint - fleet test running");
-        return;
-    }
-    if (g_tm.loading) {
-        // G-03: TmSceneLoad refuses to start during stage 1;
-        // this is the same wall from the other side, so a
-        // deployment and a scene load are never in flight at
-        // once.
-        Notify("DUI Checkpoint - a scene is loading");
         return;
     }
     const int32_t layout =
@@ -2355,7 +2240,9 @@ void ChkDeployTick(int32_t now) {
         if (g_tmn.placeGround)
             OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj);
         TmHardenPlaced(obj);
-        if (!TmRegisterPlaced(obj, model, p.cat)) {
+        const int32_t before = g_tm.placedCount;
+        TmRegisterPlaced(obj, model, p.cat);
+        if (g_tm.placedCount == before) {
             // The set filled under us: never strand an untracked
             // object in the world (the Close Road rule).
             Object o = obj;
@@ -2530,19 +2417,12 @@ void ChkScanCandidate() {
     for (int32_t vi = 1; vi <= total && walked < 96; ++vi) {
         const Vehicle v = Vehicle(g_tmVehBuf[vi]);
         if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) continue;
-        // G-08 (i): the candidate-radius rejection runs ahead
-        // of the walked budget and of ChkVehicleOk. `>=` mirrors
-        // the selection compare against the initial bestD2: a
-        // car at exactly 16 m was never selectable, and now
-        // consumes no budget and no validity call; d2 is reused
-        // by the selection compare below.
-        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
-        const float dx = vp.x - g_chk.inspX, dy = vp.y - g_chk.inspY;
-        const float d2 = dx * dx + dy * dy;
-        if (d2 >= kChkCandRadius * kChkCandRadius) continue;
         ++walked;
         Ped drv = 0;
         if (!ChkVehicleOk(v, officer, officerVeh, drv)) continue;
+        const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
+        const float dx = vp.x - g_chk.inspX, dy = vp.y - g_chk.inspY;
+        const float d2 = dx * dx + dy * dy;
         if (d2 >= bestD2) continue;
         bestD2 = d2;
         g_chk.candVeh = v;

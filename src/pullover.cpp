@@ -1148,10 +1148,8 @@ void StopEnd(int32_t why) {
 // abandoned) never counts. An unlinked stop (the pool was full
 // at StopBegin) counts nothing and behaves exactly as before.
 // The slot is re-validated against the driver handle before the
-// write: since Gate D (G-06/07, 2026-10-28) a slot CAN be
-// reclaimed once its ped no longer exists, so this check is
-// load-bearing — on a mismatch the count is skipped, never
-// written into another person's record.
+// write: records are never recycled once used, so the check is
+// belt-and-braces, not a load-bearing path.
 void StopCountStopped() {
     Pullover& s = g_stop;
     if (s.countedStopped) return;

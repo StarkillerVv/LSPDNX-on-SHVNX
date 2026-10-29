@@ -68,5 +68,3 @@ extern CoreState g_core;
 void PushEvent(int32_t type, int32_t a, int32_t b);
 PersonaRec* FindPersona(int32_t ped);
 int32_t PersonaEnsureSlot(int32_t ped);
-int32_t PersonaReclaimPick(const bool used[16], const bool ready[16],
-                           const bool exists[16]);

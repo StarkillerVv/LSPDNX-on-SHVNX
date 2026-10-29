@@ -2512,15 +2512,9 @@ void BackupRequestPackage(bool panic) {
         // PR GroupBackupUnits: Ambulance + LocalPatrol, Code 3
         // response. The ambulance rides the service pattern
         // (quiet, B8) — the patrol car brings the code.
-        // Count actual dispatches (G-14 I-C, the D-F04 rule
-        // the panic branch above follows): the log reports
-        // what really rolled, not the requested constant 2.
-        int32_t sent = 0;
-        if (BackupRequestUnit(kBkAmbulance, 1, false) >= 0)
-            ++sent;
-        if (BackupRequestUnit(kBkLocalPatrol, 3, false) >= 0)
-            ++sent;
-        BackupLog("group", sent, 0);
+        BackupRequestUnit(kBkAmbulance, 1, false);
+        BackupRequestUnit(kBkLocalPatrol, 3, false);
+        BackupLog("group", 2, 0);
     }
 }
 
@@ -2648,12 +2642,7 @@ void BackupAutoPanicDispatch(int32_t kind, int32_t escTier) {
     if (s.pkgNoose &&
         BackupRequestUnit(kBkNooseSWAT, 3, false) >= 0)
         ++sent;
-    // G-14 I-C (residual of a D-F04-fixed site): the base
-    // feed line gates on sent > 0 like the escalation branch
-    // above — it used to post even when every request was
-    // denied and nothing rolled.
-    if (sent > 0)
-        Notify("Dispatch: AUTO-PANIC - officer under fire, backup rolling");
+    Notify("Dispatch: AUTO-PANIC - officer under fire, backup rolling");
     BackupLog("autopanic", 0, sent);
 }
 void BackupAutoPanicTick(Ped ped, int32_t now) {
@@ -2801,115 +2790,23 @@ int32_t BackupAutoCountForArch(int32_t arch, int32_t code) {
     if (arch == kCoArchA2) return 2;
     return 0;
 }
-// Returns the number of units actually dispatched (G-14
-// I-C): the helper used to discard every request result, so
-// its consumers logged — and announced — the requested
-// count whether or not anything rolled.
-int32_t BackupDispatchUnits(int32_t count) {
-    int32_t sent = 0;
+void BackupDispatchUnits(int32_t count) {
     for (int32_t i = 0; i < count; ++i)
-        if (BackupRequestUnit(kBkLocalPatrol, 3, false) >= 0)
-            ++sent;
-    return sent;
+        BackupRequestUnit(kBkLocalPatrol, 3, false);
 }
 void BackupOnCalloutAccepted(int32_t arch, int32_t code) {
     const int32_t count = BackupAutoCountForArch(arch, code);
     if (count <= 0) return;
     if (g_backupStore && g_backupStore->data.autoDispatch != 0) {
-        // The feed line follows the requests now and posts
-        // only when at least one unit really rolled (G-14
-        // I-C); a full registry hears only the per-request
-        // named denials, exactly as the panic package leaves
-        // it. The log takes the actual count.
-        const int32_t sent = BackupDispatchUnits(count);
-        if (sent > 0)
-            Notify("Dispatch: backup rolling (auto-dispatch)");
-        BackupLog("autodispatch", arch, sent);
+        Notify("Dispatch: backup rolling (auto-dispatch)");
+        BackupDispatchUnits(count);
+        BackupLog("autodispatch", arch, count);
     } else {
         g_bk.suggLive = true;
         g_bk.suggArch = arch;
         g_bk.suggCount = count;
         g_bk.suggAt = MISC::GET_GAME_TIMER() + 30000;
     }
-}
-// --- Tier 3 callout packages --------------------------------
-// The Tier 3 descriptors (indices 83-91, tier field 4) are
-// ABOUT backup: on accept each dispatches a real package of
-// registry units ANCHORED AT THE SCENE (the
-// BackupRequestUnitAt pipeline the EMS response rides), in
-// place of the generic arch/code mapping above — that mapping
-// is untouched and still serves every other descriptor. The
-// package table is pure data (unit type + response code per
-// unit), exercised native-free by BackupMatrixSelfTest.
-struct BkT3Unit { int32_t type; int32_t code; };
-int32_t BackupTier3Package(int32_t descIdx, BkT3Unit* out,
-                           int32_t cap) {
-    static const BkT3Unit kPkgs[9][2] = {
-        {{kBkLocalPatrol, 2}, {0, 0}},            // 83 Traffic Stop Backup
-        {{kBkLocalPatrol, 3}, {0, 0}},            // 84 Traffic Stop Backup 2
-        {{kBkLocalPatrol, 3}, {kBkLocalPatrol, 3}}, // 85 Traffic Stop Backup 3
-        {{kBkStatePatrol, 3}, {kBkLocalPatrol, 2}}, // 86 Traffic Stop Backup Required
-        {{kBkK9, 3}, {0, 0}},                     // 87 K9 Backup Required
-        {{kBkLocalPatrol, 2}, {0, 0}},            // 88 Prison Transport
-        {{kBkLocalPatrol, 2}, {0, 0}},            // 89 Ambulance Escort
-        {{kBkLocalPatrol, 3}, {kBkLocalPatrol, 3}}, // 90 Injured Cop (+ EMS below)
-        {{kBkLocalSWAT, 3}, {kBkLocalPatrol, 3}},   // 91 Officer Shootout
-    };
-    static const int32_t kCounts[9] = {1, 1, 2, 2, 1, 1, 1, 2, 2};
-    const int32_t k = descIdx - 83;
-    if (k < 0 || k > 8) return 0;
-    const int32_t n = kCounts[k];
-    for (int32_t i = 0; i < n && i < cap; ++i) out[i] = kPkgs[k][i];
-    return n;
-}
-// The most recent Tier 3 dispatch's registry slots, so the
-// callout tick can ask whether its backup has arrived. A slot
-// re-used by a later, unrelated dispatch no longer matches on
-// type + anchor and stops counting.
-int32_t g_bkT3Slots[2] = {-1, -1};
-int32_t g_bkT3Types[2] = {-1, -1};
-float g_bkT3Ax = 0, g_bkT3Ay = 0;
-int32_t BackupTier3Dispatch(int32_t descIdx, float ax, float ay,
-                            float az, float ah, Ped officer) {
-    BkT3Unit pkg[2];
-    const int32_t n = BackupTier3Package(descIdx, pkg, 2);
-    g_bkT3Slots[0] = g_bkT3Slots[1] = -1;
-    g_bkT3Types[0] = g_bkT3Types[1] = -1;
-    g_bkT3Ax = ax;
-    g_bkT3Ay = ay;
-    int32_t sent = 0;
-    for (int32_t i = 0; i < n; ++i) {
-        const int32_t slot = BackupRequestUnitAt(pkg[i].type,
-                                                 pkg[i].code, ax,
-                                                 ay, az, ah);
-        if (slot >= 0) {
-            if (sent < 2) {
-                g_bkT3Slots[sent] = slot;
-                g_bkT3Types[sent] = pkg[i].type;
-            }
-            ++sent;
-        }
-    }
-    // Injured Cop: the medical half of the response is a real
-    // EMS incident at the scene (the shipped EmsStartAt seam);
-    // its patient scan runs when the ambulance arrives, by
-    // which time the scene's injured officer exists.
-    if (descIdx == 90 && officer)
-        EmsStartAt(ax, ay, az, ah, officer);
-    BackupLog("tier3", descIdx, sent);
-    return sent;
-}
-bool BackupTier3Arrived() {
-    for (int32_t i = 0; i < 2; ++i) {
-        const int32_t slot = g_bkT3Slots[i];
-        if (slot < 0 || slot >= kBkSlotCount) continue;
-        const BackupUnit& u = g_bk.units[slot];
-        if (!u.used || u.type != g_bkT3Types[i]) continue;
-        if (u.ax != g_bkT3Ax || u.ay != g_bkT3Ay) continue;
-        if (u.state == kBkOnScene || u.state == kBkAirborne)
-            return true;
-    }
-    return false;
 }
 bool BackupSuggestionLive() {
     return g_bk.suggLive &&
@@ -2923,11 +2820,8 @@ void BackupSuggestionAccept() {
     if (!BackupSuggestionLive()) return;
     const int32_t count = g_bk.suggCount;
     g_bk.suggLive = false;
-    // The log takes the actual dispatched count (G-14 I-C);
-    // the suggestion text itself stays the pre-acceptance
-    // request description it always was.
-    const int32_t sent = BackupDispatchUnits(count);
-    BackupLog("suggestion", g_bk.suggArch, sent);
+    BackupDispatchUnits(count);
+    BackupLog("suggestion", g_bk.suggArch, count);
 }
 
 // ============================================================
@@ -3067,11 +2961,6 @@ struct EmsPatient {
     int32_t loadAt; // loading watchdog
     int32_t personaSlot; // persona store slot (-1 = unlinked);
                          // the report resolves its seed
-    Ped personaOwner;    // the ped personaSlot was ensured for
-                         // (0 = never ensured); the report
-                         // validates the slot against it. Kept
-                         // separately because pat.ped is zeroed
-                         // at the transport handoff (Gate C-EMS)
 };
 // Pure registry ops (the self-test drives these on a local
 // array): registration refuses duplicates and overflow; a
@@ -3191,24 +3080,11 @@ void ProbeEmsNatives() {
     g_emsn.delPed = nativeIsAvailable(0x05cb75c0837196f9ULL);
 }
 
-// The incident-ownership gate, pure over a registry array
-// (the BackupFindSlot pattern: the runtime passes g_bk.units
-// + the live incident serial; the self-test dry run passes a
-// local array). A unit belongs to an incident only while it
-// is used, EMS-flagged, in the asked role, and still stamped
-// with that incident's serial — the serial EmsStartAt /
-// EmsSendFire wrote at dispatch. A unit freed and
-// re-dispatched since (any other serial, or not EMS at all)
-// is not the incident's to release.
-bool EmsUnitOwned(const BackupUnit* units, int32_t slot,
-                  int32_t role, int32_t serial) {
-    if (slot < 0 || slot >= kBkSlotCount) return false;
-    const BackupUnit& u = units[slot];
-    return u.used && u.ems && u.emsRole == role &&
-           u.emsSerial == serial;
-}
 bool EmsUnitLive(int32_t slot, int32_t role) {
-    return EmsUnitOwned(g_bk.units, slot, role, g_ems.serial);
+    if (slot < 0 || slot >= kBkSlotCount) return false;
+    const BackupUnit& u = g_bk.units[slot];
+    return u.used && u.ems && u.emsRole == role &&
+           u.emsSerial == g_ems.serial;
 }
 bool EmsUnitDeployed(int32_t slot, int32_t role) {
     return EmsUnitLive(slot, role) &&
@@ -3288,14 +3164,6 @@ int32_t EmsGatherCandidates(Ped anchor, Ped* out,
 bool EmsCandidateAtScene(Ped p, Ped playerPed, float x,
                          float y) {
     if (!p || !ENTITY::DOES_ENTITY_EXIST(p)) return false;
-    // G-10 (2026-10-28 gameplay audit): the retained coroner
-    // body is a prior incident's hand-off, never this one's
-    // patient. This filter is the one both consumers share —
-    // EmsScanPatients (registration + the deceased increment)
-    // and EmsCountCasualties (fire composition) — so excluding
-    // the handle here keeps the body out of both.
-    if (g_ems.coronerBody && p == g_ems.coronerBody)
-        return false;
     if (EmsIsCrewOrOwned(p, playerPed)) return false;
     if (g_emsn.pedType && PED::GET_PED_TYPE(p) == 28)
         return false; // animals are not patients
@@ -3571,26 +3439,6 @@ void EmsScanPatients(Ped playerPed) {
     const int32_t nc = EmsGatherCandidates(anchor, cand, 24);
     Ped seen[24];
     int32_t ns = 0;
-    // G-14 I-B1: the eligible player registers BEFORE the
-    // NPC loop below. He used to register last of all, so a
-    // registry filled by eight NPCs silently cost him the
-    // advertised treatment slot — and he can never arrive
-    // through the NPC loop instead (EmsCandidateAtScene
-    // excludes the player via EmsIsCrewOrOwned), so this
-    // block is his only door either way.
-    // The player as a patient (INI [Player]:
-    // TreatPlayerInjuries = true, threshold 0.9).
-    if (!ENTITY::IS_ENTITY_DEAD(playerPed, false) &&
-        g_emsn.maxHealth) {
-        const int32_t mh = ENTITY::GET_ENTITY_MAX_HEALTH(playerPed);
-        if (mh > 0 &&
-            ENTITY::GET_ENTITY_HEALTH(playerPed) * 10 < mh * 9) {
-            const int32_t idx =
-                EmsPatientRegister(e.patients, playerPed,
-                                   kEmsClsTreat);
-            if (idx >= 0) e.patients[idx].isPlayer = true;
-        }
-    }
     for (int32_t i = 0; i < nc; ++i) {
         Ped p = cand[i];
         bool dup = false;
@@ -3609,13 +3457,22 @@ void EmsScanPatients(Ped playerPed) {
         if (g_p2n.mission)
             ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, true, true);
         // Link the persona: the report resolves its seed
-        // and touches the durable person record. The owner
-        // is stamped with the slot: pat.ped is zeroed when
-        // the patient is loaded for transport, so the report
-        // cannot validate the slot against it (Gate C-EMS).
+        // and touches the durable person record.
         pat.personaSlot = PersonaEnsureSlot(p);
-        if (pat.personaSlot >= 0) pat.personaOwner = p;
         if (cls == kEmsClsDead) ++e.deceased;
+    }
+    // The player as a patient (INI [Player]:
+    // TreatPlayerInjuries = true, threshold 0.9).
+    if (!ENTITY::IS_ENTITY_DEAD(playerPed, false) &&
+        g_emsn.maxHealth) {
+        const int32_t mh = ENTITY::GET_ENTITY_MAX_HEALTH(playerPed);
+        if (mh > 0 &&
+            ENTITY::GET_ENTITY_HEALTH(playerPed) * 10 < mh * 9) {
+            const int32_t idx =
+                EmsPatientRegister(e.patients, playerPed,
+                                   kEmsClsTreat);
+            if (idx >= 0) e.patients[idx].isPlayer = true;
+        }
     }
 }
 
@@ -3921,9 +3778,7 @@ void EmsPostReport() {
         EmsPatient& pat = e.patients[i];
         if (!pat.used || pat.personaSlot < 0) continue;
         const PersonaRec& pr = g_core.personas[pat.personaSlot];
-        if (!pr.used || pr.ped != pat.personaOwner ||
-            pr.seed == 0)
-            continue;
+        if (!pr.used || pr.seed == 0) continue;
         RecEnsure(pr.seed, pr.gender);
         any = true;
     }
@@ -3937,15 +3792,8 @@ void EmsBeginClearing(int32_t now) {
     EmsZoneRemove();
     // The dead go to the coroner chain (the shipped B7
     // service): one coroner unit, its body pick homed on the
-    // first registered deceased patient. G-10 (2026-10-28
-    // gameplay audit): strict serialization — while a prior
-    // incident's hand-off is still retained (coronerBody != 0)
-    // there is no new grant: this incident's deceased is
-    // released at reset like any non-handed-off body, the
-    // same silent no-grant outcome as a failed unit request
-    // below. The guard opens again only when the body watch
-    // clears coronerBody under its own rules.
-    if (e.deceased > 0 && e.coronerBody == 0) {
+    // first registered deceased patient.
+    if (e.deceased > 0) {
         Ped body = 0;
         for (int32_t i = 0; i < kEmsMaxPatients && !body; ++i) {
             EmsPatient& pat = e.patients[i];
@@ -3993,27 +3841,6 @@ void EmsBeginClearing(int32_t now) {
         BackupDismissUnit(e.fireSlot, false);
     }
 }
-// G-04 abort cleanup: the incident's own units, dismissed
-// before an abort exit resets the incident. EmsResetIncident
-// alone only forgets the slot numbers — the crews keep
-// used && ems with no incident left to drive them (the
-// supervisor's on-scene branch defers to the incident
-// machine, and an EMS unit is never given the generic work
-// timer), stranding them in their ground slots for the rest
-// of the shift. The dismissal is EmsBeginClearing's own
-// pattern, gated by EmsUnitLive — slot + ems flag + role +
-// the incident serial stamped at dispatch — so only units
-// this incident still owns are released: a unit freed and
-// re-dispatched under another serial (or for another
-// purpose) is never touched, and a unit already Leaving
-// makes BackupDismissUnit a no-op. Idempotent: after the
-// reset the slots read -1, so a second run selects nothing.
-void EmsDismissIncidentUnits() {
-    if (EmsUnitLive(g_ems.ambSlot, 1))
-        BackupDismissUnit(g_ems.ambSlot, false);
-    if (EmsUnitLive(g_ems.fireSlot, 2))
-        BackupDismissUnit(g_ems.fireSlot, false);
-}
 void EmsTick(Ped playerPed, int32_t now) {
     ProbeEmsNatives();
     // Coroner body watch — runs with no incident too (the
@@ -4044,21 +3871,11 @@ void EmsTick(Ped playerPed, int32_t now) {
     if (e.phase <= 1 && !EmsUnitLive(e.ambSlot, 1)) {
         Notify("EMS: ambulance stood down - scene released");
         BackupLog("emsabort", e.phase, 0);
-        // G-04: the ambulance is gone by construction, but a
-        // live fire unit is this incident's to release —
-        // dismiss it before the reset forgets its slot.
-        EmsDismissIncidentUnits();
         EmsResetIncident();
         return;
     }
     if (e.phase == 0) {
         if (now - e.phaseAt > 180000) {
-            // G-04: the abort exit dismisses the incident's
-            // units and reports the failure first — the bare
-            // reset stranded both crews, silently.
-            Notify("EMS: response timed out - scene released");
-            BackupLog("emsabort", e.phase, 1);
-            EmsDismissIncidentUnits();
             EmsResetIncident();
             return;
         }
@@ -4110,14 +3927,10 @@ void EmsTick(Ped playerPed, int32_t now) {
         // a patient the medic can never get within 4 m of
         // pushes treatAt +2 s per beat forever and the
         // incident — and the EMS slot — never resolves.
-        // Expiry exits through the abort cleanup (G-04):
-        // the incident's units are dismissed and the failure
-        // reported before the reset — the bare reset alone
-        // stranded both crews in their ground slots.
+        // Expiry exits through phase 0's timeout path: the
+        // bare incident reset, nothing freed or reported
+        // beyond what that reset does.
         if (now - e.phaseAt > kEmsWorkTimeoutMs) {
-            Notify("EMS: work timed out - scene released");
-            BackupLog("emsabort", e.phase, 1);
-            EmsDismissIncidentUnits();
             EmsResetIncident();
             return;
         }
@@ -4628,30 +4441,6 @@ void BackupMenuFooter(StrBuf& out) {
 // --- Self-tests (PHASE10; native-free) ---------------------------------------
 bool BackupMatrixSelfTest() {
     bool ok = true;
-    // Tier 3 packages (pure table): every Tier 3 descriptor
-    // maps to a real package of 1-2 units with valid types and
-    // response codes, and non-Tier-3 indices map to nothing.
-    {
-        BkT3Unit pkg[2];
-        if (BackupTier3Package(82, pkg, 2) != 0) ok = false;
-        if (BackupTier3Package(92, pkg, 2) != 0) ok = false;
-        const int32_t wantN[9] = {1, 1, 2, 2, 1, 1, 1, 2, 2};
-        for (int32_t k = 0; k < 9; ++k) {
-            const int32_t n = BackupTier3Package(83 + k, pkg, 2);
-            if (n != wantN[k]) ok = false;
-            for (int32_t i = 0; i < n; ++i) {
-                if (pkg[i].type < 0 || pkg[i].type >= kBkTypeCount)
-                    ok = false;
-                if (pkg[i].code < 2 || pkg[i].code > 3) ok = false;
-            }
-        }
-        if (BackupTier3Package(87, pkg, 2) != 1 ||
-            pkg[0].type != kBkK9)
-            ok = false; // the K9 call fields a K9 unit
-        if (BackupTier3Package(91, pkg, 2) != 2 ||
-            pkg[0].type != kBkLocalSWAT)
-            ok = false; // the shootout leads with SWAT
-    }
     for (int32_t t = 0; t < kBkTypeCount; ++t) {
         bool anyVeh = false, anyPed = false;
         for (int32_t r = 0; r < kBkRegionCount; ++r) {
@@ -4983,54 +4772,6 @@ bool EmsComposeSelfTest() {
         ok = false; // second call sends what was held back
     if (EmsComposeFire(false, false, 0, 0.0f, 0.0f, true, false))
         ok = false; // second call, nothing held back
-    return ok;
-}
-// G-04 dry run (pure — no natives): the abort cleanup's
-// ownership gate over a local registry. The dismissal itself
-// tasks live crews and cannot run dry; what CAN be proven
-// here is the selection the cleanup is allowed to make —
-// exactly this incident's two units, and nothing else.
-bool EmsAbortSelfTest() {
-    bool ok = true;
-    BackupUnit units[kBkSlotCount] = {};
-    // Incident serial 7: its ambulance in slot 1, its fire
-    // unit in slot 3.
-    units[1].used = true;
-    units[1].ems = true;
-    units[1].emsRole = 1;
-    units[1].emsSerial = 7;
-    units[3].used = true;
-    units[3].ems = true;
-    units[3].emsRole = 2;
-    units[3].emsSerial = 7;
-    if (!EmsUnitOwned(units, 1, 1, 7)) ok = false;
-    if (!EmsUnitOwned(units, 3, 2, 7)) ok = false;
-    // Role confusion selects nothing: the ambulance is not
-    // the incident's fire unit, nor the reverse.
-    if (EmsUnitOwned(units, 1, 2, 7)) ok = false;
-    if (EmsUnitOwned(units, 3, 1, 7)) ok = false;
-    // The serial is the ownership token: a newer incident
-    // (serial 8) does not own serial 7's units — and once
-    // the slot's unit has been freed and re-dispatched
-    // under serial 8, the serial-7 abort must not claim it.
-    if (EmsUnitOwned(units, 1, 1, 8)) ok = false;
-    units[1].emsSerial = 8;
-    if (EmsUnitOwned(units, 1, 1, 7)) ok = false;
-    if (!EmsUnitOwned(units, 1, 1, 8)) ok = false;
-    units[1].emsSerial = 7;
-    // A non-EMS unit (a patrol unit) is never the
-    // incident's, whatever its stale role/serial fields say.
-    units[0].used = true;
-    units[0].ems = false;
-    units[0].emsRole = 1;
-    units[0].emsSerial = 7;
-    if (EmsUnitOwned(units, 0, 1, 7)) ok = false;
-    // A freed slot is nobody's.
-    units[3].used = false;
-    if (EmsUnitOwned(units, 3, 2, 7)) ok = false;
-    // Out-of-range slots are refused.
-    if (EmsUnitOwned(units, -1, 1, 7)) ok = false;
-    if (EmsUnitOwned(units, kBkSlotCount, 1, 7)) ok = false;
     return ok;
 }
 
@@ -5446,14 +5187,7 @@ bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
         u.personaSlot = PersonaEnsureSlot(int32_t(ped));
     if (u.personaSlot >= 0 && u.personaSlot < 16) {
         const PersonaRec& ps = g_core.personas[u.personaSlot];
-        // G-06/07 Gate C (2026-10-28 gameplay audit): the
-        // slot must be the SUSPECT's own record — the
-        // StopCountStopped validation — whether it was handed
-        // from the stop or ensured here, so a recycled slot
-        // can never seed this pursuit with another person's
-        // identity. A mismatch leaves u.seed 0, the existing
-        // no-persona degradation.
-        if (ps.used && ps.ped == u.ped) u.seed = ps.seed;
+        if (ps.used) u.seed = ps.seed;
     }
     const int32_t now = PursuitNow();
     u.startedAt = now;
@@ -5545,8 +5279,7 @@ void PursuitFileEvading() {
                            ? "Fleeing Traffic Stop"
                            : "Evading Arrest";
     const int32_t idx = PursuitFindCharge(want);
-    if (idx >= 0 && !RecFileCharge(u.seed, idx))
-        StopLogCp("pursuit: evading charge not filed (no docket capacity)");
+    if (idx >= 0) RecFileCharge(u.seed, idx);
 }
 // The lost/given-up wanted write: the live persona AND the
 // durable record, so the computer and ALPR meet a wanted man
@@ -5556,14 +5289,7 @@ void PursuitWriteWanted() {
     PursuitState& u = g_pu;
     if (u.personaSlot >= 0 && u.personaSlot < 16) {
         PersonaRec& ps = g_core.personas[u.personaSlot];
-        // G-06/07 Gate C (2026-10-28 gameplay audit): the
-        // live wanted write re-validates the slot against the
-        // suspect at write time — a recycled slot must never
-        // mark another person's live persona wanted. (The
-        // durable half below keys on u.seed, a value copied
-        // under the same validation at start / re-resolve.)
-        if (ps.used && ps.ready && ps.ped == u.ped)
-            ps.wanted = 1;
+        if (ps.used && ps.ready) ps.wanted = 1;
     }
     if (u.seed) {
         PersonaRec* live = RecLivePersona(u.seed);
@@ -5583,19 +5309,7 @@ void PursuitWriteWanted() {
 bool PursuitClaimSuspect() {
     PursuitState& u = g_pu;
     if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return false;
-    if (PursuitCustodyOf(u.ped) >= 0) {
-        // G-13 (the callout verb's sibling seam): an existing
-        // entry counts only if it IS arrested — a detained
-        // entry upgrades through CustodyArrest's own path,
-        // and a blocked entry returns false, so the standing
-        // retry contract leaves the suspect surrendered and
-        // the next beat tries again.
-        Ped officer = 0;
-        PlayerReady(officer);
-        const int32_t outcome = CustodyUpgradeArrest(u.ped, officer);
-        return outcome == kCustArrestUpgraded ||
-               outcome == kCustArrestAlready;
-    }
+    if (PursuitCustodyOf(u.ped) >= 0) return true;
     // An arrest claim, like every other claim site: this
     // function sets the handcuffs, plays the cuffing beat and
     // posts EV_ARRESTED — the entry's base is kCustArrested, so
@@ -5653,34 +5367,6 @@ void PursuitDeployReleaseModels();
 // so no third kind of entity exists to orphan. This runs from
 // the endings funnel (every ending), from the bypass despawn,
 // from the deployment's own failure paths, and from the bail
-// G-03 (2026-10-28 gameplay audit): the Traffic Manager's
-// clear paths (Clear Scene, Delete Last, and the clear inside
-// every scene load) delete pursuit-owned props like any
-// others; this is their notification, called by TmClearSet /
-// TmDeleteLast whenever a clear took at least one
-// pursuit-flagged entry. TM deletion destroys the entity, so
-// existence is the trust test: drop every stored handle that
-// no longer names a live object — the deployment's prop list,
-// its strip, and the manual strip — before any outcome watch
-// can read one. The deployment itself is NOT ended here: the
-// cars and the stage stand, exactly as a strip that never
-// streamed in leaves them; only the stale handles go.
-void PursuitTmPropsCleared() {
-    PursuitState& u = g_pu;
-    int32_t w = 0;
-    for (int32_t i = 0; i < u.depPropCount; ++i) {
-        const Object obj = u.depProps[i];
-        if (obj && ENTITY::DOES_ENTITY_EXIST(obj))
-            u.depProps[w++] = obj;
-    }
-    u.depPropCount = w;
-    if (u.depStripObj && !ENTITY::DOES_ENTITY_EXIST(u.depStripObj))
-        u.depStripObj = 0;
-    if (u.stripObj && !ENTITY::DOES_ENTITY_EXIST(u.stripObj)) {
-        u.stripObj = 0;
-        if (u.stripStage == 2) u.stripStage = 0;
-    }
-}
 // path (audit B-05: PursuitBail reaches it too, so a bail
 // mid-deployment cleans up at the bail, not at pursuit end).
 void PursuitDeployCleanup() {
@@ -5841,11 +5527,6 @@ void PursuitStripTick500() {
         u.stripStage = 0;
         return;
     }
-    // G-03: while a TM scene load owns the placed set, the
-    // strip waits at stage 1 for the next beat rather than
-    // registering into a half-loaded scene; the model is
-    // already in by here, so the wait costs nothing.
-    if (g_tm.loading) return;
     Vector3 sp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
     const float h = ENTITY::GET_ENTITY_HEADING(u.veh);
     Vector3 at = CalloutOffset(sp, h, 30.0f, 0.0f);
@@ -5873,7 +5554,9 @@ void PursuitStripTick500() {
     // stranded the strip in the world AND pursuit-flagged the
     // last pre-existing prop, which pursuit cleanup would
     // then have deleted while the strip stood forever.
-    if (!TmRegisterPlaced(obj, kTmStripModel, cat)) {
+    const int32_t before = g_tm.placedCount;
+    TmRegisterPlaced(obj, kTmStripModel, cat);
+    if (g_tm.placedCount == before) {
         Object o = obj; // the placed set is full: strand nothing
         if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
         u.stripStage = 0;
@@ -6170,7 +5853,9 @@ Object PursuitDeployProp(uint32_t model, Vector3 at,
     if (g_tmn.placeGround)
         OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY(obj);
     TmHardenPlaced(obj);
-    if (!TmRegisterPlaced(obj, model, PursuitTmCat(model))) {
+    const int32_t before = g_tm.placedCount;
+    TmRegisterPlaced(obj, model, PursuitTmCat(model));
+    if (g_tm.placedCount == before) {
         Object o = obj; // the placed set is full: strand nothing
         if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
         return 0;
@@ -6287,16 +5972,7 @@ void PursuitDeployOutcomes(Vector3 sp, float speed) {
     // Spiked: he crossed the composition's strip (TmStripTick
     // does the bursting; this watch posts the outcome and
     // starts the same degradation-to-bail clock as the manual
-    // strip — burst tyres are burst tyres). G-03: the stored
-    // handle is only trusted while the entity lives — a TM
-    // clear can take the prop out from under the deployment
-    // (PursuitTmPropsCleared normally zeroes it first; this is
-    // the same check at the read site, so no path can
-    // dereference a dead strip). A dead strip is a missing
-    // strip: the watch simply never fires, as when the strip
-    // never streamed in.
-    if (u.depStripObj && !ENTITY::DOES_ENTITY_EXIST(u.depStripObj))
-        u.depStripObj = 0;
+    // strip — burst tyres are burst tyres).
     if (u.depStripObj && !u.depSpiked && !u.stripHit) {
         Vector3 tp = ENTITY::GET_ENTITY_COORDS(u.depStripObj,
                                                 true);
@@ -6383,30 +6059,6 @@ void PursuitDeployTick500(int32_t now) {
         }
         u.depCarsSet = set;
         if (set > 0) {
-            // G-03: a TM scene load owns the placed set while
-            // it runs — the composition waits for a later beat
-            // rather than registering into a half-loaded scene.
-            // The load gates ONLY the placement step below:
-            // nothing else in this branch runs while it lasts.
-            if (g_tm.loading) return;
-            // G-03 correction (2026-10-28 review): a deferral
-            // can outlast the deployment's viability — the
-            // suspect may cross the block plane, or the 90 s
-            // budget may run out, while the load owns the set.
-            // Revalidate on the resume beat, before placing,
-            // with the same two checks (same order, same
-            // outcomes) the set == 0 fall-through below uses;
-            // the third check there (!rolling && set == 0)
-            // cannot be true in this branch by construction.
-            if (PursuitBlockAlong(sp.x, sp.y) > 10.0f) {
-                PursuitDeployFail(
-                    "roadblock couldn't get set in time");
-                return;
-            }
-            if (now - u.depAt > 90000) {
-                PursuitDeployFail("roadblock deployment timed out");
-                return;
-            }
             // The first car is set: the composition goes down
             // and the block stands. Later cars join the line at
             // their park slots on their own arrival.
@@ -6605,27 +6257,9 @@ void PursuitTick500(Ped officer, int32_t now) {
         PursuitFinish(kPuEndLost); // gone entirely: he got away
         return;
     }
-    const int32_t custodyIdx = PursuitCustodyOf(u.ped);
-    if (custodyIdx >= 0 &&
-        g_custody[custodyIdx].base == kCustArrested) {
+    if (PursuitCustodyOf(u.ped) >= 0) {
         PursuitFinish(kPuEndArrested);
         return;
-    }
-    if (custodyIdx >= 0) {
-        // G-13: the suspect is in custody but merely DETAINED
-        // (e.g. detained through a traffic stop or the custody
-        // verbs while the pursuit stood open) — that is not
-        // an arrest, and this gate used to conclude the
-        // pursuit as one anyway. Upgrade the entry through
-        // CustodyArrest's own path and conclude only once
-        // the entry itself is arrested; a blocked entry
-        // (transport bookkeeping) leaves the pursuit open
-        // and the next beat re-evaluates.
-        if (CustodyUpgradeArrest(u.ped, officer) ==
-            kCustArrestUpgraded) {
-            PursuitFinish(kPuEndArrested);
-            return;
-        }
     }
     if (ENTITY::IS_ENTITY_DEAD(u.ped, false)) {
         PursuitFinish(kPuEndWrecked);
@@ -6651,13 +6285,7 @@ void PursuitTick500(Ped officer, int32_t now) {
     // re-resolve once if the record lands late).
     if (!u.seed && u.personaSlot >= 0 && u.personaSlot < 16) {
         const PersonaRec& ps = g_core.personas[u.personaSlot];
-        // G-06/07 Gate C (2026-10-28 gameplay audit): same
-        // validation as the start copy — a rejected slot
-        // copies nothing and u.seed stays 0, so the durable
-        // consumers of the copy (charge filing, the wanted
-        // record write) keep skipping: no stale copy of a
-        // wrong seed can form here.
-        if (ps.used && ps.ped == u.ped) u.seed = ps.seed;
+        if (ps.used) u.seed = ps.seed;
     }
     // Visual contact: the officer within 150 m — or the air
     // unit on station over the suspect (prep section 2: the

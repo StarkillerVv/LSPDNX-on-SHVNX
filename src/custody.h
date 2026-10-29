@@ -11,7 +11,6 @@ bool CustodySelfTest();                     // arrests pack/unpack roundtrip
 bool CustodyDropsSelfTest();                // dropoff table + nearest math
 bool CustodyModelSelfTest();                // transport model choice
 bool CustodyTransportSelfTest();            // transport reliability shape
-bool CustodyBusSelfTest();                  // bus table + seat map + escort resolution
 bool CustodyPresentSelfTest();              // presentation constants + S2 shape
 bool CustodyHolds();
 
@@ -32,9 +31,6 @@ struct CustodyNatives {
          followOffset = false, createObj = false, deleteObj = false,
          pedMale = false;
     bool nodeHead = false, delPed = false;
-    // Transport options 1+2 (2026-10-29): the escort walk-to-
-    // coord primitive and the bus seat-count read.
-    bool goToCoord = false, maxPass = false;
 };
 
 struct CustodyEntry {
@@ -89,13 +85,8 @@ struct CustodyTransport {
     uint32_t drvModel;
     int32_t drop;
     int32_t count;
-    // Options 1+2 (2026-10-29, prep §2.6/§3.6): the machine's
-    // arrays are sized 8 while the batch itself is capped by
-    // the live custody registry (kCustodyCap = 4, decision
-    // D1(a)) and by the bus's runtime seat read.
-    int32_t idx[8];
-    Ped ped[8];
-    int32_t seatOf[8]; // assigned vehicle seat per prisoner
+    int32_t idx[2];
+    Ped ped[2];
     int32_t loading;
     float destX, destY, destZ;
     Blip blip;    // the unit's map blip (spawn -> job end)
@@ -106,27 +97,6 @@ struct CustodyTransport {
     int32_t wdFallback; // watchdog: fallback spawn used
     float spawnX, spawnY, spawnZ, spawnH; // re-route spawn point
     int32_t spawnSet;                     // spawn point stands
-    // Option 1 (prison bus): kind + origin + capacity + the
-    // §2.3 scene anchor (the committing prisoner's position
-    // at job creation; joins are judged against it).
-    int32_t bus;        // 0 = van (today), 1 = prison bus
-    int32_t busStation; // index into kStationBus, -1 for a van
-    int32_t seats;      // runtime passenger read (bus); 2 van
-    float sceneX, sceneY; // the §2.3 anchor
-    // Option 2 (escorted handoff): the bus carries a second
-    // crew ped (the escort officer; 0 on a van job, where the
-    // driver escorts — PtxEscort() resolves the chain's ped).
-    Ped escort;
-    int32_t escStep;    // escort sub-leg step
-    int32_t escAt;      // escort sub-leg absolute deadline
-    int32_t escSampleAt; // progress sampler: last progress time
-    float escLastD;     // progress sampler: best distance so far
-    int32_t escRetried; // attach re-attach spent, per prisoner
-    int32_t holding;    // the grab attach is believed live
-    int32_t escNext;    // next 500 ms attach-watchdog sample
-    int32_t escMiss;    // consecutive attach-miss samples
-    int32_t escSeat;    // the bus escort's return seat
-    int32_t escFromCar; // current prisoner is a §3.2 collection
 };
 
 enum CustState : int32_t {
@@ -153,33 +123,6 @@ extern CustodyEntry g_custody[kCustodyCap];
 extern CustodyBooking g_book;
 extern CustodyTransport g_ptx;
 int32_t CustodyClaim(Ped ped, int32_t base);
-// G-13 (2026-10-28 gameplay audit): the outcome of asking
-// custody to make an EXISTING entry arrested. The claim
-// sites (the callout Arrest verb, the pursuit claim and the
-// pursuit tick's custody gate) may only report an arrest
-// when the entry itself is arrested — a merely detained
-// entry upgrades in place through CustodyArrest's own
-// detained→arrested path (CustodyUpgradeArrest), an entry
-// already arrested stands as-is, and an entry in the
-// transport / tackled bookkeeping refuses for now.
-enum CustodyArrestOutcome : int32_t {
-    kCustArrestNoEntry = 0,  // no entry for the ped
-    kCustArrestUpgraded = 1, // detained entry upgraded in
-                             // place (EV_ARRESTED pushed)
-    kCustArrestAlready = 2,  // entry already arrested;
-                             // untouched, no second event
-    kCustArrestBlocked = 3,  // entry in transport / tackled
-                             // state; untouched
-};
-// The pure half of the upgrade decision (base/state only —
-// the self-test exercises this matrix directly).
-int32_t CustodyArrestClassify(int32_t base, int32_t state);
-// Upgrade the ped's existing detained entry to arrested,
-// exactly as CustodyArrest's upgrade path does (same tail:
-// base, cuff decision, presentation, EV_ARRESTED, feed,
-// log). Returns a CustodyArrestOutcome. No entry is created
-// here — claiming stays with the claim sites.
-int32_t CustodyUpgradeArrest(Ped ped, Ped officer);
 void CustodyFeedName(const char* verb, const CustodyEntry* e, Ped ped);
 void CustodyLog(const char* kind, const CustodyEntry* e, Ped ped);
 void CustodyTick();

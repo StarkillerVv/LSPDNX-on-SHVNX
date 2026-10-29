@@ -295,16 +295,6 @@ void StopDrugSwab();
 void StopFrisk();
 void StopHardStop();
 bool StopHornJust();
-enum StopTicketOutcome : int32_t {
-    kStopTicketNone = 0,    // no selected offence filed
-    kStopTicketPartial = 1, // some, not all, filed
-    kStopTicketAll = 2,     // every selected offence filed
-};
-// The pure half of StopIssueTicketCore's confirmation choice
-// (G-09: driven by the filing tally only — the durable counter
-// is the records layer's re-sync, never this function's
-// arithmetic; the self-test exercises this matrix directly).
-int32_t StopTicketClassify(int32_t selectedCount, int32_t filedCount);
 void StopIssueTicketPed();
 void StopIssueTicketRow(const char*& label, StrBuf& value);
 void StopOffenceCycle(int32_t dir);

@@ -53,92 +53,9 @@ TestReport g_testReport;
 
 bool g_testReportReady = false;
 
-// Captured live state for the non-destructive Phase 0 agency and
-// citation checks. The values are file-scope because stage 0 captures
-// the agency selection, stage 2 captures citations, and the final
-// stage 3 guard compares the live state against both captures.
-static int32_t g_bootAgency = 0;
-static int32_t g_bootSelAgency = 0;
-static bool g_bootAgencyExplicit = false;
-static uint32_t g_bootPresetModel = 0;
-static int32_t g_bootPresetIdx = -1;
-static int32_t g_bootLoadoutAgency = -1;
-static int32_t g_bootLoadoutIdx = 0;
-static bool g_bootAgencyDirty = false;
-static bool g_bootAgencyCaptured = false;
-static bool g_bootAgencyRestoreOk = false;
-static int32_t g_bootCitations = 0;
-static bool g_bootCitationsCaptured = false;
-static bool g_bootCitationsRestoreOk = false;
-
-// TmSceneSave has no header prototype — it is reached only from
-// traffic_manager.cpp's own menu dispatch. The G-01 regression
-// in stage 3 calls it directly, so its declaration lives here.
-void TmSceneSave();
-// Same arrangement for TmSceneLoad, called by the G-03
-// regression in stage 3.
-void TmSceneLoad();
-
-static void CaptureAgencySelection() {
-    g_bootAgency = g_core.agency;
-    g_bootSelAgency = g_core.selAgency;
-    g_bootAgencyExplicit = g_core.agencyExplicit;
-    g_bootPresetModel = g_core.presetModel;
-    g_bootPresetIdx = g_core.presetIdx;
-    g_bootLoadoutAgency = g_core.loadoutAgency;
-    g_bootLoadoutIdx = g_core.loadoutIdx;
-    g_bootAgencyDirty = g_core.dirty;
-    g_bootAgencyCaptured = true;
-}
-
-static bool AgencySelectionMatches(bool includeDirty) {
-    return g_bootAgencyCaptured && g_core.agency == g_bootAgency &&
-           g_core.selAgency == g_bootSelAgency &&
-           g_core.agencyExplicit == g_bootAgencyExplicit &&
-           g_core.presetModel == g_bootPresetModel &&
-           g_core.presetIdx == g_bootPresetIdx &&
-           g_core.loadoutAgency == g_bootLoadoutAgency &&
-           g_core.loadoutIdx == g_bootLoadoutIdx &&
-           (!includeDirty || g_core.dirty == g_bootAgencyDirty);
-}
-
-static void RestoreAgencySelection() {
-    if (!g_bootAgencyCaptured) return;
-    g_core.agency = g_bootAgency;
-    g_core.selAgency = g_bootSelAgency;
-    g_core.agencyExplicit = g_bootAgencyExplicit;
-    g_core.presetModel = g_bootPresetModel;
-    g_core.presetIdx = g_bootPresetIdx;
-    g_core.loadoutAgency = g_bootLoadoutAgency;
-    g_core.loadoutIdx = g_bootLoadoutIdx;
-    g_core.dirty = g_bootAgencyDirty;
-}
-
-// PERSONA_SET validation probes (audit P2 regression, stage 3):
-// a rejected write returns 0, leaves the field reading back
-// exactly as before, and does not touch g_core.dirty; an accepted
-// write returns 1 and reads back as written.
-static bool PersonaSetRejected(Ped ped, int32_t field, int32_t value,
-                               int32_t expectReadBack) {
-    const bool dirtyBefore = g_core.dirty;
-    const int32_t res = ScriptHook::invoke<int32_t>(
-        LxApi::PERSONA_SET, ped, field, value);
-    const int32_t got = ScriptHook::invoke<int32_t>(
-        LxApi::PERSONA_GET, ped, field);
-    return res == 0 && got == expectReadBack && g_core.dirty == dirtyBefore;
-}
-
-static bool PersonaSetApplies(Ped ped, int32_t field, int32_t value) {
-    return ScriptHook::invoke<int32_t>(LxApi::PERSONA_SET, ped, field,
-                                       value) == 1 &&
-           ScriptHook::invoke<int32_t>(LxApi::PERSONA_GET, ped, field) ==
-               value;
-}
-
 void SelfTest::Step() {
         switch (stage) {
             case 0: {
-                CaptureAgencySelection();
                 stApiVersion =
                     ScriptHook::invoke<int32_t>(LxApi::API_VERSION) == 1 &&
                     getNativeCallStatus() == NativeCall_Ok;
@@ -160,10 +77,6 @@ void SelfTest::Step() {
                     stGetAgency = gotA == g_core.agency;
                     Check(stGetAgency);
                     stAgencyEvent = -1; // scan not run on this branch
-                    // The queued selection is ignored on duty, so no
-                    // restore is needed; record that the selection
-                    // data still equals the stage 0 capture.
-                    g_bootAgencyRestoreOk = AgencySelectionMatches(false);
                 } else {
                     const int32_t gotA =
                         ScriptHook::invoke<int32_t>(LxApi::GET_AGENCY);
@@ -192,13 +105,6 @@ void SelfTest::Step() {
                             sawAgencyEvent = true;
                     stAgencyEvent = sawAgencyEvent ? 1 : 0;
                     Check(sawAgencyEvent);
-                    // The GET_AGENCY == 2 and event assertions above
-                    // are the last dependents on the stage 0 test
-                    // value. Restore the captured selection directly
-                    // (not through SET_AGENCY, so no second event is
-                    // pushed), including the prior dirty flag.
-                    RestoreAgencySelection();
-                    g_bootAgencyRestoreOk = AgencySelectionMatches(true);
                 }
                 Ped ped = 0;
                 if (PlayerReady(ped)) {
@@ -225,17 +131,6 @@ void SelfTest::Step() {
                 stLicenseVal = lic;
                 stLicense = lic >= 2 && lic <= 4;
                 Check(stLicense);
-                // Citations round-trip: capture the player's real
-                // value first, exercise SET/GET with 3, then put the
-                // captured value back and read it back. The restore
-                // sets dirty through PERSONA_SET, so restore the
-                // dirty flag captured here once the value is proven
-                // back in place.
-                const bool citesDirty = g_core.dirty;
-                g_bootCitations = ScriptHook::invoke<int32_t>(
-                    LxApi::PERSONA_GET, ped,
-                    int32_t(LxApi::PF_CITATIONS));
-                g_bootCitationsCaptured = true;
                 stSetCites = ScriptHook::invoke<int32_t>(
                                  LxApi::PERSONA_SET, ped,
                                  int32_t(LxApi::PF_CITATIONS), 3) == 1;
@@ -245,16 +140,6 @@ void SelfTest::Step() {
                         LxApi::PERSONA_GET, ped,
                         int32_t(LxApi::PF_CITATIONS)) == 3;
                 Check(stGetCites);
-                const bool citesRestored =
-                    ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_SET, ped,
-                        int32_t(LxApi::PF_CITATIONS), g_bootCitations) == 1;
-                const int32_t citesReadBack = ScriptHook::invoke<int32_t>(
-                    LxApi::PERSONA_GET, ped,
-                    int32_t(LxApi::PF_CITATIONS));
-                g_bootCitationsRestoreOk =
-                    citesRestored && citesReadBack == g_bootCitations;
-                if (g_bootCitationsRestoreOk) g_core.dirty = citesDirty;
                 // Persona hookup (section 16), diagnostic only —
                 // deliberately NOT a counted check: the pullable
                 // flag round-trips through the dedicated setter
@@ -2019,13 +1904,6 @@ void SelfTest::Step() {
                 Check2(custodyPresOk);
                 const bool custodyTxOk = CustodyTransportSelfTest();
                 Check2(custodyTxOk);
-                // Transport options 1+2: the prison-bus
-                // table's exactness (Paleto + LSIA only), the
-                // seat-order mapping, the batch constants
-                // (registry NOT raised), and the escort
-                // accessor's van/bus resolution.
-                const bool custodyBusOk = CustodyBusSelfTest();
-                Check2(custodyBusOk);
                 // Callouts (PHASE9): the descriptor table's
                 // integrity + per-archetype counts (with the
                 // generated zone table's count asserted against
@@ -2046,17 +1924,6 @@ void SelfTest::Step() {
                 // archetypes) + the window math.
                 const bool coMgrOk = CalloutMgrSelfTest();
                 Check2(coMgrOk);
-                // Tier 4 choreography (prep section 7): the
-                // beat-sheet format's integrity (descriptor
-                // binding, section 4.4 sizing, mandatory
-                // timeouts, twin coverage for every sync beat)
-                // and the Scene Director's dry run (sheet
-                // start, beat advance, timeout degrade).
-                const bool coChoreoOk = CalloutChoreoSelfTest();
-                Check2(coChoreoOk);
-                const bool coChoreoMachineOk =
-                    CalloutChoreoMachineSelfTest();
-                Check2(coChoreoMachineOk);
                 // Backup (PHASE10): the generated matrix's
                 // integrity + capability doctrine, a native-free
                 // dry run of the registry's slot/cap/dismiss
@@ -2085,15 +1952,6 @@ void SelfTest::Step() {
                 Check2(bkEmsPatientsOk);
                 const bool bkEmsComposeOk = EmsComposeSelfTest();
                 Check2(bkEmsComposeOk);
-                // G-04: the abort cleanup's ownership gate,
-                // dry-run over a local registry — the serial
-                // token selects exactly the incident's own
-                // ambulance + fire unit and nothing else (a
-                // re-dispatched or non-EMS unit is never
-                // claimed). The dismissal itself tasks live
-                // crews; it is hardware-verified, not dry-run.
-                const bool bkEmsAbortOk = EmsAbortSelfTest();
-                Check2(bkEmsAbortOk);
                 // Pursuit (PHASE11): the latch table's shape
                 // (two latch points, one struct), the phase
                 // profile table's escalation invariants, and
@@ -2181,370 +2039,6 @@ void SelfTest::Step() {
                         if (faceB.overlay[i] != faceA.overlay[i])
                             faceStoreOk = false;
                 Check2(faceStoreOk);
-                // Regression guard (2026-10-26 audit P1): the
-                // Phase 0 agency and citation checks must leave the
-                // player's real state untouched. The agency guard
-                // compares the seven selection fields against the
-                // stage 0 capture; dirty is deliberately not
-                // compared here — it is a transient save-request
-                // latch that legitimate boot work and the Run()
-                // save drain may set or clear between the stage 1
-                // restore and this late stage (the restore itself
-                // assigned the captured prior value, recorded in
-                // g_bootAgencyRestoreOk). The citation guard reads
-                // the live value back through the getter.
-                Check2(g_bootAgencyRestoreOk &&
-                       AgencySelectionMatches(false));
-                const int32_t guardCites = ScriptHook::invoke<int32_t>(
-                    LxApi::PERSONA_GET, ped,
-                    int32_t(LxApi::PF_CITATIONS));
-                Check2(g_bootCitationsCaptured &&
-                       g_bootCitationsRestoreOk &&
-                       guardCites == g_bootCitations);
-                // Regression (2026-10-27 audit P2, Finding 1):
-                // the duty-store word parse validates the
-                // UNSIGNED words before any signed conversion, so
-                // a high-bit or all-ones word in an index field
-                // lands on the fallback default instead of casting
-                // negative past a one-sided check — under BOTH
-                // agencyExplicit states (the explicit path is
-                // where a poisoned selAgency used to be copied
-                // into agency). The parse is pure: crafted words
-                // only — the player's real record and settings
-                // files are never touched. The valid-record terms
-                // ride along: boundary values parse exactly, and
-                // the loadout correction still clamps against the
-                // parsed (post-explicit) agency.
-                {
-                    uint32_t dwBad[8]{};
-                    dwBad[0] = 1; dwBad[1] = 0xFFFFFFFFu;
-                    dwBad[2] = 0xFFFFFFFFu; dwBad[3] = 7; dwBad[4] = 0;
-                    dwBad[5] = 0xFFFFFFFFu; dwBad[6] = 0xFFFFFFFFu;
-                    dwBad[7] = 0xFFFFFFFFu;
-                    const DutyParsed pBadOff = ParseDutyWords(dwBad);
-                    Check2(pBadOff.agency == 0 && pBadOff.station == 4 &&
-                           pBadOff.selAgency == 0 &&
-                           pBadOff.loadoutIdx == 0 &&
-                           pBadOff.snapshotState == 0 &&
-                           !pBadOff.agencyExplicit && pBadOff.onDuty &&
-                           pBadOff.evTotal == 7);
-                    dwBad[4] = 1;
-                    const DutyParsed pBadOn = ParseDutyWords(dwBad);
-                    Check2(pBadOn.agencyExplicit && pBadOn.agency == 0 &&
-                           pBadOn.selAgency == 0 && pBadOn.station == 4 &&
-                           pBadOn.snapshotState == 0);
-                    uint32_t dwHi[8]{};
-                    dwHi[1] = 0x80000000u; dwHi[2] = 0x80000000u;
-                    dwHi[5] = 0x80000000u; dwHi[7] = 0x80000000u;
-                    const DutyParsed pHiOff = ParseDutyWords(dwHi);
-                    Check2(pHiOff.agency == 0 && pHiOff.station == 4 &&
-                           pHiOff.selAgency == 0 &&
-                           pHiOff.snapshotState == 0 &&
-                           !pHiOff.agencyExplicit);
-                    dwHi[4] = 1;
-                    const DutyParsed pHiOn = ParseDutyWords(dwHi);
-                    Check2(pHiOn.agencyExplicit && pHiOn.agency == 0 &&
-                           pHiOn.selAgency == 0);
-                    uint32_t dwGood[8]{};
-                    dwGood[0] = 1; dwGood[1] = 15; dwGood[2] = 10;
-                    dwGood[3] = 42; dwGood[4] = 0; dwGood[5] = 9;
-                    dwGood[6] = 0; dwGood[7] = 2;
-                    const DutyParsed pGood = ParseDutyWords(dwGood);
-                    uint32_t dwGoodX[8]{};
-                    dwGoodX[1] = 3; dwGoodX[4] = 1; dwGoodX[5] = 0;
-                    dwGoodX[6] = 4;
-                    const DutyParsed pGoodX = ParseDutyWords(dwGoodX);
-                    uint32_t dwCorr[8]{};
-                    dwCorr[1] = 0; dwCorr[6] = 5;
-                    const DutyParsed pCorr = ParseDutyWords(dwCorr);
-                    Check2(pGood.agency == 15 && pGood.station == 10 &&
-                           pGood.selAgency == 9 && pGood.loadoutIdx == 0 &&
-                           pGood.snapshotState == 2 && pGood.onDuty &&
-                           pGood.evTotal == 42 &&
-                           pGoodX.agencyExplicit && pGoodX.agency == 0 &&
-                           pGoodX.selAgency == 0 && pGoodX.loadoutIdx == 4 &&
-                           pCorr.agency == 0 && pCorr.loadoutIdx == 0);
-                }
-                // Regression (2026-10-27 audit P2, Finding 2):
-                // PERSONA_SET validates before assignment. Every
-                // invalid write below must return 0 and leave the
-                // field AND g_core.dirty untouched; the valid
-                // boundary writes must apply (license 0 and 5 —
-                // Revoked included — the flags at both values,
-                // the counters at 0). The player's real record is
-                // captured first and restored exactly afterwards
-                // (the Phase 1 discipline), the captured dirty
-                // flag put back once the restore is proven.
-                {
-                    const int32_t pvLicense = ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_GET, ped,
-                        int32_t(LxApi::PF_LICENSE));
-                    const int32_t pvWanted = ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_GET, ped,
-                        int32_t(LxApi::PF_WANTED));
-                    const int32_t pvCites = ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_GET, ped,
-                        int32_t(LxApi::PF_CITATIONS));
-                    const int32_t pvStops = ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_GET, ped,
-                        int32_t(LxApi::PF_TIMES_STOPPED));
-                    const int32_t pvIdent = ScriptHook::invoke<int32_t>(
-                        LxApi::PERSONA_GET, ped,
-                        int32_t(LxApi::PF_IDENTIFIED));
-                    const bool pvDirty = g_core.dirty;
-                    Check2(PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_LICENSE),
-                                              -1, pvLicense) &&
-                           PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_LICENSE),
-                                              6, pvLicense));
-                    Check2(PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_WANTED),
-                                              2, pvWanted) &&
-                           PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_WANTED),
-                                              -1, pvWanted));
-                    Check2(PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_IDENTIFIED),
-                                              2, pvIdent) &&
-                           PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_IDENTIFIED),
-                                              -1, pvIdent));
-                    Check2(PersonaSetRejected(ped,
-                                              int32_t(LxApi::PF_CITATIONS),
-                                              -1, pvCites));
-                    Check2(PersonaSetRejected(
-                        ped, int32_t(LxApi::PF_TIMES_STOPPED), -1, pvStops));
-                    Check2(PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_LICENSE),
-                                             0) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_LICENSE),
-                                             5) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_WANTED),
-                                             0) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_WANTED),
-                                             1) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_IDENTIFIED),
-                                             0) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_IDENTIFIED),
-                                             1) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_CITATIONS),
-                                             0) &&
-                           PersonaSetApplies(ped,
-                                             int32_t(LxApi::PF_TIMES_STOPPED),
-                                             0));
-                    const bool pvRestored =
-                        PersonaSetApplies(ped, int32_t(LxApi::PF_LICENSE),
-                                          pvLicense) &&
-                        PersonaSetApplies(ped, int32_t(LxApi::PF_WANTED),
-                                          pvWanted) &&
-                        PersonaSetApplies(ped,
-                                          int32_t(LxApi::PF_CITATIONS),
-                                          pvCites) &&
-                        PersonaSetApplies(ped,
-                                          int32_t(LxApi::PF_TIMES_STOPPED),
-                                          pvStops) &&
-                        PersonaSetApplies(ped,
-                                          int32_t(LxApi::PF_IDENTIFIED),
-                                          pvIdent);
-                    if (pvRestored) g_core.dirty = pvDirty;
-                    Check2(pvRestored && g_core.dirty == pvDirty);
-                }
-                // Regression (2026-10-28 gameplay audit, G-01):
-                // TmSceneSave refuses while a scene load is in
-                // flight — a mid-load save used to persist the
-                // spawned-so-far registry as the slot's newest
-                // journal record (destroying the complete saved
-                // scene) and to overwrite the g_tmRecs scratch
-                // buffer the load tick was still reading. The
-                // guard is the FIRST statement of TmSceneSave,
-                // before TmInit and every store interaction, so
-                // with the flag raised the only statements the
-                // call can execute are the flag test, the refusal
-                // Notify, and the return — provably no store
-                // write and no registry access, which is what
-                // makes this direct call safe against the
-                // player's real scene slots. (Second layer: at
-                // boot the registry can only hold save-skipped
-                // owned dressing, so even a hypothetical
-                // unguarded call would serialize zero records.)
-                // The flag is plain TM state, not user data; it
-                // is captured and restored exactly. The check
-                // asserts the refusal disturbed nothing
-                // observable: the slot's journal bookkeeping,
-                // the in-flight load counters, and the placed
-                // count all read exactly as before the call.
-                {
-                    const bool tmWasLoading = g_tm.loading;
-                    const int32_t tmSlot = g_tm.sceneSlot;
-                    const uint32_t tmSeq = g_tm.slotSeq[tmSlot];
-                    const bool tmHas = g_tm.slotHas[tmSlot];
-                    const int32_t tmCount = g_tm.slotCount[tmSlot];
-                    const int32_t tmFile = g_tm.slotFile[tmSlot];
-                    const int32_t tmLoadPos = g_tm.loadPos;
-                    const int32_t tmLoadTotal = g_tm.loadTotal;
-                    const int32_t tmPlaced = g_tm.placedCount;
-                    g_tm.loading = true;
-                    TmSceneSave();
-                    const bool tmRefused =
-                        g_tm.loading &&
-                        g_tm.slotSeq[tmSlot] == tmSeq &&
-                        g_tm.slotHas[tmSlot] == tmHas &&
-                        g_tm.slotCount[tmSlot] == tmCount &&
-                        g_tm.slotFile[tmSlot] == tmFile &&
-                        g_tm.loadPos == tmLoadPos &&
-                        g_tm.loadTotal == tmLoadTotal &&
-                        g_tm.placedCount == tmPlaced;
-                    g_tm.loading = tmWasLoading;
-                    Check2(tmRefused && g_tm.loading == tmWasLoading);
-                }
-                // Regression (2026-10-28 gameplay audit, G-03):
-                // TmSceneLoad refuses while a DUI checkpoint
-                // deployment is mid-flight (stage 1) — the
-                // load's clear cannot see the coming deployment,
-                // and the deploy tick would have placed the
-                // template into the half-loaded scene. The guard
-                // is the FIRST statement of TmSceneLoad, before
-                // TmInit and every store interaction, so with
-                // the stage raised the only statements the call
-                // can execute are the stage test, the refusal
-                // Notify, and the return: no file read, no
-                // TmClearSet, no load started — provably inert,
-                // the same proof shape as the G-01 probe above.
-                // (Second layer: a load writes no journal and
-                // no saved data at all, so even a hypothetical
-                // unguarded call could not damage the player's
-                // scenes.) The stage is plain TM state, captured
-                // and restored exactly; the check asserts the
-                // refusal started nothing: no load in flight,
-                // counters and placed count untouched.
-                {
-                    const int32_t chkWasStage = g_chk.stage;
-                    const bool tmWasLoading2 = g_tm.loading;
-                    const int32_t tmLoadPos2 = g_tm.loadPos;
-                    const int32_t tmLoadTotal2 = g_tm.loadTotal;
-                    const int32_t tmPlaced2 = g_tm.placedCount;
-                    g_chk.stage = 1;
-                    TmSceneLoad();
-                    const bool tmLoadRefused =
-                        !g_tm.loading &&
-                        g_tm.loadPos == tmLoadPos2 &&
-                        g_tm.loadTotal == tmLoadTotal2 &&
-                        g_tm.placedCount == tmPlaced2;
-                    g_chk.stage = chkWasStage;
-                    Check2(tmLoadRefused &&
-                           g_chk.stage == chkWasStage &&
-                           g_tm.loading == tmWasLoading2);
-                }
-                // G-13 (2026-10-28): the custody upgrade
-                // classification — the pure half of
-                // CustodyUpgradeArrest, which the callout
-                // Arrest verb, the pursuit claim and the
-                // pursuit tick's custody gate now route
-                // through. The matrix mirrors CustodyArrest's
-                // own existing-entry guard: a detained entry
-                // in a standing / movement state upgrades; a
-                // detained entry in the transport / tackled
-                // bookkeeping is blocked; an arrested base
-                // already stands — including the tackle
-                // shape (claims with the arrested base, state
-                // tackled) and an arrested prisoner in
-                // transport. The function reads only its two
-                // int arguments — no entry, no native, no
-                // state is touched, nothing is posted.
-                Check2(CustodyArrestClassify(kCustDetained,
-                                             kCustDetained) ==
-                           kCustArrestUpgraded &&
-                       CustodyArrestClassify(kCustDetained,
-                                             kCustHeld) ==
-                           kCustArrestUpgraded &&
-                       CustodyArrestClassify(kCustDetained,
-                                             kCustFollow) ==
-                           kCustArrestUpgraded &&
-                       CustodyArrestClassify(kCustDetained,
-                                             kCustSeated) ==
-                           kCustArrestUpgraded &&
-                       CustodyArrestClassify(kCustDetained,
-                                             kCustTransport) ==
-                           kCustArrestBlocked &&
-                       CustodyArrestClassify(kCustDetained,
-                                             kCustTackled) ==
-                           kCustArrestBlocked &&
-                       CustodyArrestClassify(kCustArrested,
-                                             kCustArrested) ==
-                           kCustArrestAlready &&
-                       CustodyArrestClassify(kCustArrested,
-                                             kCustTackled) ==
-                           kCustArrestAlready &&
-                       CustodyArrestClassify(kCustArrested,
-                                             kCustTransport) ==
-                           kCustArrestAlready);
-                // G-06/07 Gate D (2026-10-28): the reclaim
-                // preference matrix — PersonaReclaimPick is the
-                // pure half of PersonaEnsureSlot's lazy
-                // reclamation, driven here on snapshot arrays:
-                // a pool of live slots yields nothing (no live
-                // slot is ever taken); a ready dead slot is
-                // eligible; an unready dead slot is preferred
-                // over it (pass 1 before pass 2); within a pass
-                // the first slot wins; an unused slot is never
-                // eligible even when its ped is gone; and with
-                // every ped alive again the pick returns to
-                // -1. The function reads only the three arrays
-                // — no pool, no native, no state is touched.
-                {
-                    bool rkUsed[16], rkReady[16], rkExists[16];
-                    for (int i = 0; i < 16; ++i) {
-                        rkUsed[i] = true;
-                        rkReady[i] = true;
-                        rkExists[i] = true;
-                    }
-                    bool rkOk = PersonaReclaimPick(rkUsed, rkReady,
-                                                   rkExists) == -1;
-                    rkExists[4] = false; // one ready dead slot
-                    rkOk = rkOk && PersonaReclaimPick(rkUsed, rkReady,
-                                                      rkExists) == 4;
-                    rkReady[7] = false;
-                    rkExists[7] = false; // an unready dead slot joins
-                    rkOk = rkOk && PersonaReclaimPick(rkUsed, rkReady,
-                                                      rkExists) == 7;
-                    rkReady[2] = false;
-                    rkExists[2] = false; // earlier unready dead wins
-                    rkOk = rkOk && PersonaReclaimPick(rkUsed, rkReady,
-                                                      rkExists) == 2;
-                    rkUsed[2] = false; // unused is never eligible
-                    rkOk = rkOk && PersonaReclaimPick(rkUsed, rkReady,
-                                                      rkExists) == 7;
-                    for (int i = 0; i < 16; ++i) rkExists[i] = true;
-                    rkOk = rkOk && PersonaReclaimPick(rkUsed, rkReady,
-                                                      rkExists) == -1;
-                    Check2(rkOk);
-                }
-                // G-09 (2026-10-28): the stop ticket's outcome
-                // classification — StopTicketClassify is the pure
-                // half of StopIssueTicketCore's confirmation
-                // choice, driven here on tallies alone: every
-                // offence filed is All, a proper subset is
-                // Partial, none is None, and an impossible
-                // over-tally classifies as None rather than
-                // claiming a success. No filing is attempted and
-                // no durable store is touched — the real
-                // RecFileCitation path writes the player's
-                // records and is exercised on hardware only.
-                Check2(StopTicketClassify(3, 3) == kStopTicketAll &&
-                       StopTicketClassify(3, 2) ==
-                           kStopTicketPartial &&
-                       StopTicketClassify(3, 1) ==
-                           kStopTicketPartial &&
-                       StopTicketClassify(3, 0) == kStopTicketNone &&
-                       StopTicketClassify(1, 1) == kStopTicketAll &&
-                       StopTicketClassify(1, 0) == kStopTicketNone);
                 // Report: capture the boot results for the file
                 // writer (the writer adds the DLS memory backend's
                 // live rows; Run() writes the file again when they
@@ -2620,8 +2114,6 @@ void SelfTest::Step() {
                 g_testReport.coStoreOk = coStoreOk;
                 g_testReport.coMachineOk = coMachineOk;
                 g_testReport.coMgrOk = coMgrOk;
-                g_testReport.coChoreoTestOk = coChoreoOk;
-                g_testReport.coChoreoMachineOk = coChoreoMachineOk;
                 g_testReport.bkMatrixOk = bkMatrixOk;
                 g_testReport.bkRegistryOk = bkRegistryOk;
                 g_testReport.bkPickOk = bkPickOk;
@@ -2848,12 +2340,6 @@ void WriteSelfTestFile() {
     r.Num(t.coT1);
     r.Add(" t15=");
     r.Num(t.coT15);
-    r.Add(" t2=");
-    r.Num(t.coT2);
-    r.Add(" t3=");
-    r.Num(t.coT3);
-    r.Add(" t4=");
-    r.Num(t.coT4);
     r.Add(" arch=");
     for (int32_t a = 0; a < 8; ++a) {
         if (a) r.Add("/");
@@ -2871,14 +2357,6 @@ void WriteSelfTestFile() {
     r.Num(t.coMgrLocked);
     r.Add(" ");
     r.Add(t.coMgrOk ? "OK" : "FAIL");
-    r.Add("\nPHASE9 callout choreo sheets=");
-    r.Num(t.coChoreoSheets);
-    r.Add(" sync=");
-    r.Num(t.coChoreoSync);
-    r.Add(" ");
-    r.Add(t.coChoreoTestOk ? "OK" : "FAIL");
-    r.Add(" machine ");
-    r.Add(t.coChoreoMachineOk ? "OK" : "FAIL");
     r.Add("\nPHASE10 backup matrix ");
     r.Add(t.bkMatrixOk ? "OK" : "FAIL");
     r.Add("\nPHASE10 backup registry dryrun ");

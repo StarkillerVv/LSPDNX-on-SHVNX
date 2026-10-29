@@ -87,7 +87,7 @@ struct TrafficMgr {
     int32_t slotFile[kTmSceneSlots]; // newest valid file: 0 a, 1 b
     // Scene load in flight (incremental, a few natives a tick).
     bool loading;
-    int32_t loadTotal, loadPos, loadSpawned, loadSkipped, loadFull;
+    int32_t loadTotal, loadPos, loadSpawned, loadSkipped;
     int32_t ldStage; // 0 start record, 1 waiting on its model
     uint32_t loadWantModel;
     int32_t ldDeadline;

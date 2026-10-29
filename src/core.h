@@ -92,7 +92,6 @@ bool EmsStartAt(float x, float y, float z, float h, Ped playerPed);
 bool EmsTablesSelfTest();
 bool EmsComposeSelfTest();
 bool EmsPatientsSelfTest();
-bool EmsAbortSelfTest();
 // Pursuit (Pursuit section, after Backup): the two latch points
 // (the stop's flee-car outcome, callout-born chases), the Backup
 // page's Pursuit rows, ToolsSuspended's suspension term, the
@@ -778,12 +777,9 @@ constexpr uint32_t kCoFlagFleeRoll = 16; // MVA INI flee-on-sight
 // Single-definition: kCalloutDescs is inline (one copy) - docs/TABLES.md.
 // The Tier 1 launch list + Tier 1.5, EXACT per the prep (deduped
 // across the six source packs; see docs/CALLOUT-ROSTER.md).
-// Tier 2 skins (tier field 3) joined with the Pursuit build and
-// Tier 3 skins (tier field 4) with the Backup build — the tier
-// field is the MANAGER's tier slot minus one for the pursuit
-// family (see CalloutMgrPass). Tier 4 (choreography) is NOT
-// here, and UnitedCallouts' Aliens is excluded by his call
-// (unmade).
+// Tiers 2/3/4 are NOT here — pursuit-, backup- and
+// choreography-gated skins wait for their subsystems, and
+// UnitedCallouts' Aliens is excluded by his call (unmade).
 inline constexpr CalloutDesc kCalloutDescs[] = {
     // --- A1 talk & resolve -------------------------------------
     {"Welfare Check", 1, kCoArchA1, 3, 2, 0, 10, 0, 0, -1, -1},
@@ -887,39 +883,6 @@ inline constexpr CalloutDesc kCalloutDescs[] = {
     {"Aggressive Driver Reported", 3, kCoArchA4, 10, 3, 0, 10, 0, 0, -1, -1},
     {"Tractor Pursuit", 3, kCoArchA4, 11, 3, 2, 6, 0, 0, -1, -1},
     {"Heavily Armored Gunman", 3, kCoArchA2, 7, 3, 0, 8, 0, 0, -1, -1},
-    // --- Tier 3 (Backup/services; tier field 4) ----------------
-    // The locked roster's nine, unlocked by the shipped Backup
-    // system: every skin dispatches a real Backup package to the
-    // scene anchor on accept (BackupTier3Dispatch) and is built
-    // on a NEW variant of a shipped archetype, so no shipped
-    // variant's behaviour changes. A6 v18-v21 = the traffic-stop
-    // backup family (the A6 v8 supervisor-stop tableau with a
-    // backup package; v19's driver is wanted), v22 = K9 search;
-    // A1 v7 = prison transport handover; A5 v5 = ambulance
-    // escort; A3 v3 = injured officer; A2 v8 = officer shootout.
-    {"Traffic Stop Backup", 4, kCoArchA6, 18, 2, 0, 6, 0, 0, -1, -1},
-    {"Traffic Stop Backup 2", 4, kCoArchA6, 19, 3, 0, 5, 0, 0, -1, -1},
-    {"Traffic Stop Backup 3", 4, kCoArchA6, 20, 3, 0, 5, 0, 0, -1, -1},
-    {"Traffic Stop Backup Required", 4, kCoArchA6, 21, 3, 0, 4, 0, 0, -1, -1},
-    {"K9 Backup Required", 4, kCoArchA6, 22, 3, 0, 5, 0, 0, -1, -1},
-    {"Prison Transport", 4, kCoArchA1, 7, 2, 0, 5, 0, 0, -1, -1},
-    {"Ambulance Escort", 4, kCoArchA5, 5, 2, 0, 5, 0, 0, -1, -1},
-    {"Injured Cop", 4, kCoArchA3, 3, 3, 0, 5, 0, 0, -1, -1},
-    {"Officer Shootout", 4, kCoArchA2, 8, 3, 0, 5, 0, 0, -1, -1},
-    // --- Tier 4 (choreography; tier field 5) ------------------
-    // Build 1 of prep D6: the Scene Director's TWO PILOT sheets
-    // only (docs/CHOREOGRAPHY-PREP.md sections 5-7). The other
-    // 48 Tier 4 names stay on the locked roster until their own
-    // batches are ordered. The arch field is the sheet's
-    // DEGRADE target; variant 90 is the choreography variant
-    // (no shipped archetype builder reads it — the sheet's
-    // staged cast comes from the ChoreoSheet, section 4.1).
-    // Hostage Situation: grade 2 (the D7 census found its
-    // held-hostage set, missprologueig_1). Drug Transaction:
-    // its census came back empty for a synchronized exchange,
-    // so per D7 it ships grade-1-only (twins promoted).
-    {"Hostage Situation", 5, kCoArchA2, 90, 3, 0, 6, 0, 1, -1, -1, 0},
-    {"Drug Transaction", 5, kCoArchA6, 90, 2, 0, 7, 0, 0, -1, -1, 1},
 };
 constexpr int32_t kCalloutDescCount =
     int32_t(sizeof(kCalloutDescs) / sizeof(kCalloutDescs[0]));
@@ -1073,22 +1036,6 @@ struct CivStore {
 };
 
 
-// Parsed duty-store record (core.cpp): ParseDutyWords validates
-// the persisted words into this selection; DutyStore::Load
-// applies it to g_core, and the boot self-test exercises the
-// parse directly against crafted words (audit P2, 2026-10-27).
-struct DutyParsed {
-    bool onDuty = false;
-    int32_t agency = 0;
-    int32_t station = 4;
-    uint32_t evTotal = 0;
-    bool agencyExplicit = false;
-    int32_t selAgency = 0;
-    int32_t loadoutIdx = 0;
-    int32_t snapshotState = 0;
-};
-DutyParsed ParseDutyWords(const uint32_t (&w)[8]);
-
 // ---------- cross-unit globals + prototypes (split: selftest) ----------
 extern bool g_mrpdMpRan;
 
@@ -1134,7 +1081,6 @@ bool NavStep(int32_t action, int32_t& nextRepeat);
 PersonaRec* StopDriverPersona();
 const char* LicenseStateName(int32_t license);
 void RecPersonName(uint32_t seed, int32_t gender, StrBuf& out);
-void RecDob(uint32_t seed, int32_t& d, int32_t& m, int32_t& y);
 
 
 extern bool g_mrpdMpEntered;
@@ -1149,11 +1095,10 @@ void CornerHintPost(const char* text);
 void ProbePhase2Natives();
 void ProbeStationBlipNatives();
 void ProbeStopNatives();
-void PursuitTmPropsCleared();
 void TmDeletePlacedAt(int32_t idx);
 void TmHardenPlaced(Object obj);
 void TmInit();
-bool TmRegisterPlaced(Object obj, uint32_t model, int32_t cat);
+void TmRegisterPlaced(Object obj, uint32_t model, int32_t cat);
 void TrafficTick();
 
 

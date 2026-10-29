@@ -834,69 +834,6 @@ bool StopWalkupGate(Ped ped, bool ready) {
     StopLogCp(line.buf);
     return false;
 }
-// The ID card (StarkillerVv's order, 2026-10-29): LSPDFR's
-// "STATE ISSUED IDENTIFICATION" card, posted by
-// StopRequestIdCore at the genuine presentation — the
-// messagetext feed post on the callout card's machinery
-// (callouts.cpp's CalloutPostCard is the tree's reference
-// call), char_multiplayer in both texture slots (the
-// freemode silhouette — FIRST USE on this port; his
-// screenshot verdict settles the icon), IsImportant true,
-// icon 0, the persona's name as subtitle AND as the blue
-// first body line, the gender / born line under it. Two
-// body components, LSPDFR's construction: "~b~" + name,
-// then "~y~~n~" + gender + "~w~, Born: ~y~" + the birthday
-// in short date form (M/D/YYYY, no leading zeros). The data
-// is the bound persona's own: the name is the very string
-// the reveal just built (StopDriverName), gender is the
-// persona's code (0 male / 1 female — the records.h
-// convention, texted Male / Female as LSPDFR carries it),
-// and the birthday is RecDob's seed derivation — the same
-// one the computer's person page reads, no stored field, no
-// second formula. The ender is this family's first use
-// outside the card sites, so the post is probe-gated on a
-// file-local lazy availability check — the CalloutCardBgReady
-// pattern (callouts.cpp), itself the ThefeedRemoveReady
-// pattern (core.cpp). Without the ender there is NO post at
-// all: a flattened Notify ticker is not a substitute for
-// this card, and the reveal's own Notify line stands alone,
-// exactly as the flow behaved before the card existed.
-constexpr uint64_t kHashThefeedPostMessagetext =
-    0x3b81b9627e7885cfULL;  // END_TEXT_COMMAND_THEFEED_POST_
-                            // MESSAGETEXT (the hash g_con
-                            // .msgText probes in callouts.cpp)
-bool g_idCardProbed = false;
-bool g_idCardOk = false;
-bool IdCardEnderReady() {
-    if (!g_idCardProbed) {
-        g_idCardProbed = true;
-        g_idCardOk = nativeIsAvailable(kHashThefeedPostMessagetext);
-    }
-    return g_idCardOk;
-}
-void StopPostIdCard(const PersonaRec& p, const char* name) {
-    if (!IdCardEnderReady()) return;
-    int32_t d = 0, m = 0, y = 0;
-    RecDob(p.seed, d, m, y);
-    StrBuf line1;
-    line1.Add("~b~");
-    line1.Add(name);
-    StrBuf line2;
-    line2.Add("~y~~n~");
-    line2.Add(p.gender == 1 ? "Female" : "Male");
-    line2.Add("~w~, Born: ~y~");
-    line2.Num(m);
-    line2.Add("/");
-    line2.Num(d);
-    line2.Add("/");
-    line2.Num(y);
-    HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
-    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line1.buf);
-    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line2.buf);
-    HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
-        "char_multiplayer", "char_multiplayer", true, 0,
-        "STATE ISSUED IDENTIFICATION", name);
-}
 // Request ID: reveal the persona into the readout and mark
 // the driver identified on his record. ONE implementation for
 // both interaction pages (the Pullover page at the window,
@@ -933,13 +870,6 @@ void StopRequestIdCore(bool contextOk, const char* refuseLine) {
     msg.Add(LicenseStateName(p->license));
     if (p->wanted) msg.Add(" - WANTED");
     Notify(msg.buf);
-    // The ID card rides the same moment: the subject has
-    // just handed his ID over, so the card shows it. It
-    // posts ONLY here — the early return above means a
-    // repeat press (ID already requested) never re-posts it,
-    // and the context / persona refusals return before this
-    // point, so a refused or unavailable ID shows no card.
-    StopPostIdCard(*p, name.buf);
 }
 // The window form (Pullover page): gated on the walk-up
 // context at press time — pressed from the car (the page is
@@ -1866,29 +1796,12 @@ void StopToggleOffenceCore(bool contextOk, const char* refuseLine) {
     }
     SubOffenceMask() |= bit;
 }
-// The confirmation class of a ticket, from its tally alone
-// (G-09): every selected offence filed, some, or none. Filed
-// can never exceed selected — each offence bit files at most
-// once — but an out-of-range tally classifies as None rather
-// than claiming a success that did not happen.
-int32_t StopTicketClassify(int32_t selectedCount, int32_t filedCount) {
-    if (filedCount <= 0 || filedCount > selectedCount)
-        return kStopTicketNone;
-    if (filedCount == selectedCount) return kStopTicketAll;
-    return kStopTicketPartial;
-}
-// Issue the citation: ONE ticket per stop however many
+// Issue the citation: ONE citation per stop however many
 // offences it carries (section 17's ticketIssued guard is the
-// same state) — but the persona's Citations counter counts
-// durable filings, not the ticket (G-09 Option 1a): each
-// selected offence files its own case, RecFileCitation
-// re-syncs the counter from the durable count on every
-// success, and this function never increments it. In order:
-// spend the ticket -> file per offence, tallying what landed
-// -> EV_TICKET (as section 17 fired it) -> one EV_OFFENCE per
-// offence -> the feed line, reporting what actually filed ->
-// the stations.txt line with the same filed values. The
-// selection clears; the picker is spent for the stop.
+// same state). In order: Citations + 1 -> EV_TICKET (as section
+// 17 fired it) -> one EV_OFFENCE per offence -> the feed total
+// -> the stations.txt line. The selection clears; the picker is
+// spent for the stop.
 void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
     if (!contextOk) {
         Notify(refuseLine);
@@ -1911,33 +1824,28 @@ void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
         Notify("No driver record to cite");
         return;
     }
+    const int32_t total = StopOffenceTotal();
     const int32_t count = StopOffenceSelectedCount();
-    SubTicketIssued() = true;
-    // Records & Court: the citation also lands in the durable
-    // backend — one pending court case per selected offence,
-    // filed under the offence's mapped Lucianboi citation at
-    // the offence's own fine (COMPULITE.md, the section 19
-    // mapping). G-09 Option 1a: only filings that land are
-    // tallied, and the tally feeds the feed line and the log
-    // below — never the counter, which the callee's re-sync
-    // maintains from the durable count on each success. A
-    // filing can refuse (seed 0, docket or person store full);
-    // the tally is how the stop learns that it did.
-    int32_t filedCount = 0;
-    int32_t filedTotal = 0;
     char names[kStopLogLineCap];
     int nlen = 0;
     names[0] = '\0';
     for (int32_t i = 0; i < kOffenceCount; ++i) {
         if (!(SubOffenceMask() & (1u << i))) continue;
-        if (!RecFileCitation(p->seed, kClOffenceCitation[i],
-                             kOffences[i].fine))
-            continue;
-        ++filedCount;
-        filedTotal += kOffences[i].fine;
         if (nlen) LogCat(names, nlen, kStopLogLineCap, ";");
         LogCat(names, nlen, kStopLogLineCap, kOffences[i].logName);
     }
+    p->citations += 1;
+    g_core.dirty = true;
+    SubTicketIssued() = true;
+    // Records & Court: the citation also lands in the durable
+    // backend — one pending court case per selected offence,
+    // filed under the offence's mapped Lucianboi citation at
+    // the offence's own fine (COMPULITE.md, the section 19
+    // mapping). The stop's own behaviour above is unchanged.
+    for (int32_t i = 0; i < kOffenceCount; ++i)
+        if (SubOffenceMask() & (1u << i))
+            RecFileCitation(p->seed, kClOffenceCitation[i],
+                            kOffences[i].fine);
     PushEvent(LxApi::EV_TICKET, int32_t(SubjectPed()),
               SubjectPersonaSlot());
     for (int32_t i = 0; i < kOffenceCount; ++i)
@@ -1945,27 +1853,12 @@ void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
             PushEvent(LxApi::EV_OFFENCE, i, int32_t(SubjectPed()));
     SubOffenceMask() = 0; // the selection is spent with the citation
     StrBuf m;
-    switch (StopTicketClassify(count, filedCount)) {
-        case kStopTicketAll:
-            m.Add("Citation issued - $");
-            m.Num(filedTotal);
-            break;
-        case kStopTicketPartial:
-            m.Add("Citations filed: ");
-            m.Num(filedCount);
-            m.Add(" of ");
-            m.Num(count);
-            m.Add(" - $");
-            m.Num(filedTotal);
-            break;
-        default: // kStopTicketNone
-            m.Add("No citations filed");
-            break;
-    }
+    m.Add("Citation issued - $");
+    m.Num(total);
     Notify(m.buf);
     const uint32_t model = SubjectLogModel();
     StopLogTicket(model ? VehicleModelKey(model) : nullptr, model,
-                  p->citations, filedCount, filedTotal, names);
+                  p->citations, count, total, names);
 }
 // The two pages' forms: the window pair (Pullover page) and the
 // ped pair (Stop The Ped page) — same cores, own contexts.

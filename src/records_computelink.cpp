@@ -154,14 +154,6 @@ void RecSyncLog() {
 // cases is evicted (its decided history goes with it); a store
 // full of open cases refuses, and filings fail clean.
 int32_t RecEnsure(uint32_t seed, int32_t gender) {
-    // G-06/07 Gate B (2026-10-28 gameplay audit): seed 0 is "no
-    // seed" everywhere else in the records paths (RecFind,
-    // filing, mirroring, the loader) — refuse it here too, as
-    // the first test. Without this, a seed-0 persona allocated
-    // a durable record no path could ever read back, burning a
-    // store slot and a save on every seed-0 generation. Every
-    // caller already handles -1 (the store-full refusal).
-    if (seed == 0) return -1;
     int32_t slot = RecFind(seed);
     if (slot >= 0) {
         g_recPersons[slot].touch = ++g_recTouchClock;

@@ -75,8 +75,8 @@
 // expected miss, uses the display-name string itself — which is
 // exactly what the original LSPDNX did on this port: its
 // computer vehicle record and radar HUD drew this native's
-// result as the literal model name (the original, lines 298 and
-// 1226). A result is accepted only when non-null,
+// result as the literal model name (upstream the original, lines 298,
+// the original, lines 1226). A result is accepted only when non-null,
 // non-empty and not a missing-label sentinel ("NULL" /
 // "CARNOTFOUND"); anything else falls through silently.
 const VehModelName kVehicleNames[] = {
