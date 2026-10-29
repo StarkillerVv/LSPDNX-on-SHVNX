@@ -1,9 +1,8 @@
-// Single-definition tables (inline) - see docs/TABLES.md.
 #pragma once
 // Ped identity name tables — extracted mechanically from the script
 // build's the original (100 male + 100 female first names, 100 last names).
 // Identity is a pure function of a deterministic seed: same ped, same name.
-inline const char* const kFirstMale[100] = {
+static const char* const kFirstMale[100] = {
     "James", "John", "Robert", "Michael", "David",
     "William", "Richard", "Joseph", "Thomas", "Charles",
     "Juan", "Jose", "Luis", "Carlos", "Miguel",
@@ -25,7 +24,7 @@ inline const char* const kFirstMale[100] = {
     "Ryan", "Nathan", "Aaron", "Ethan", "Liam",
     "Noah", "Mason", "Logan", "Lucas", "Elijah",
 };
-inline const char* const kFirstFemale[100] = {
+static const char* const kFirstFemale[100] = {
     "Mary", "Patricia", "Jennifer", "Linda", "Elizabeth",
     "Barbara", "Susan", "Jessica", "Sarah", "Karen",
     "Maria", "Rosa", "Elena", "Carmen", "Lucia",
@@ -47,7 +46,7 @@ inline const char* const kFirstFemale[100] = {
     "Autumn", "Summer", "Daisy", "Violet", "Stella",
     "Luna", "Nova", "Ivy", "Willow", "Hazel",
 };
-inline const char* const kLastNames[100] = {
+static const char* const kLastNames[100] = {
     "Smith", "Johnson", "Williams", "Brown", "Jones",
     "Garcia", "Miller", "Davis", "Rodriguez", "Martinez",
     "Hernandez", "Lopez", "Gonzalez", "Wilson", "Anderson",

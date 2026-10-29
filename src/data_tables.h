@@ -1,10 +1,9 @@
-// Single-definition tables (inline) - see docs/TABLES.md.
 #pragma once
 // Agency + station tables extracted mechanically from the LSPDFR 0.4.9
 // decompilation XML (agency.xml / stations.xml) - verified 2026-10-16.
 
 struct AgencyDef { const char* script; const char* name; };
-inline const AgencyDef kAgencies[16] = {
+static const AgencyDef kAgencies[16] = {
     {"lspd", "Los Santos Police Department"},
     {"lssd", "Los Santos County Sheriff"},
     {"sahp", "San Andreas Highway Patrol"},
@@ -30,7 +29,7 @@ struct StationDef {
     float garageX, garageY, garageZ;
     float spawnX, spawnY, spawnZ, spawnHeading;
 };
-inline const StationDef kStations[11] = {
+static const StationDef kStations[11] = {
     {"vinewoodPol", "Vinewood Police Station", 0, 638.50, 1.75, 82.80, 70.00, 535.22, -28.05, 70.89, 528.27, -26.19, 70.63, 534.70, -26.82, 70.24, 210.00},
     {"laMesaPol", "La Mesa Police Station", 0, 826.80, -1290.00, 28.24, 270.00, 0.0f, 0.0f, 0.0f, 871.06, -1350.21, 26.31, 859.69, -1342.59, 25.64, 90.00},
     {"rockfordPol", "Rockford Hills Police Station", 0, -561.65, -131.65, 38.21, 20.00, 0.0f, 0.0f, 0.0f, -571.29, -143.53, 37.08, -575.24, -150.06, 37.53, 202.00},
