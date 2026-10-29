@@ -130,3 +130,23 @@ builds byte-identical to the shipped file.
 Status: structure-only changes over the hardware-tested line in
 FEATURES.md; this binary's own spot-check boot was folded into the
 later consolidated hardware pass and is still outstanding.
+
+## v0.7 — 2026-10-25 (released 2026-10-29)
+
+Build `5fafac50` — the last build before the `main.cpp` split,
+released retroactively.
+
+- The complete phase-built feature set in a single 45,056-line
+  `src/main.cpp`.
+- Final change: the DLS stage 0–2 lag fix (station-log throttle,
+  siren line on state change only, pin-block cache).
+
+Build: 892,928 B, SHA-256
+`5fafac50d8aa00b121711172e9e42185fe33d7c310aa2e6a00110020fc4a7e0d`,
+ModuleId `a6d65a8d5ab0d54d8562210879509373ec69d503`.
+Source: the `release/v0.7` branch snapshot (tag `v0.7`),
+reconstructed from the split campaign's preserved pre-split
+source and verified to build byte-identical to the shipped file.
+
+Status: hardware-tested — StarkillerVv's "Lag fixed!" verdict,
+2026-10-25.
