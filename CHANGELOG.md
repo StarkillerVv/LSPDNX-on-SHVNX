@@ -2,6 +2,9 @@
 
 All notable changes to LSPDNX, per release.
 
+<!-- Convention (StarkillerVv, 2026-10-29): welcome-screen version
+badge changes are never listed as changelog entries. -->
+
 ## v0.9.2 — 2026-10-29
 
 The accumulated line since v0.9.1, under the new version designation.
