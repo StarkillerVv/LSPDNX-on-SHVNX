@@ -11,8 +11,7 @@ the controller, all in one plugin.
 - **Platform:** Nintendo Switch · GTA V (GTA5NX port)
 - **Host:** [ScriptHookV-NX](https://github.com/Geekmaxxer/ScriptHookV-NX)
   by Geekmaxxer — LSPDNX is a single freestanding C++17 AArch64 plugin
-  (one `.nro`, subsdk5), with no external plugins, no `.nsc` scripts and
-  no .NET/ASI components
+  (one `.nro`, subsdk5) — no external plugins and no .NET/ASI components
 - **Status:** in active development. The source in this repository is
   the frozen, source-reviewed candidate `9a992f69` (NRO 937,984 B),
   awaiting its consolidated hardware pass on Switch; `FEATURES.md`
@@ -22,16 +21,12 @@ the controller, all in one plugin.
 
 ## About
 
-LSPDNX is a clean-room reimplementation modelled on the architecture of
+LSPDNX is built from scratch in C++, modelled on the architecture of
 **LSPDFR 0.4.9** and the best PC LSPDFR plugins (see
 [CREDITS.md](CREDITS.md)). Nothing from the PC mods runs here — their
-systems were studied and rebuilt natively against the Switch build's own
+systems were studied and built natively against the Switch build's own
 native table and ScriptHookV-NX's plugin ABI, inside one cooperative
 tick in one resident NRO.
-
-It is the successor of the original SanScript-era LSPDNX (`.sc` →
-`.nsc`, built on the MG-Menu SDK). That build is retired as a reference;
-this repository is the C++ rewrite and the only live line.
 
 ## Features
 

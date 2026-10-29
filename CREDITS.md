@@ -2,8 +2,8 @@
 
 LSPDNX is written and maintained by **StarkillerVv**.
 
-It stands on the work of the creators below. LSPDNX is a clean-room
-reimplementation for the Nintendo Switch port of GTA V: the systems named
+It stands on the work of the creators below. LSPDNX is written from
+scratch for the Nintendo Switch port of GTA V: the systems named
 here were studied, decompiled for research, or used as design/content
 references, and rebuilt inside a single ScriptHookV-NX plugin. Credit here
 is attribution and thanks — it does not change any original author's
@@ -21,9 +21,8 @@ Switch:
   redistribute and sell with visible attribution and a link to the
   original) — this credit, and the attribution in `README.md`, are given
   under that licence.
-- **GTA5NX-MG-Menu SDK** (`Geekmaxxer/GTA5NX-MG-Menu`, GPL-2.0) — the base
-  the original SanScript-era LSPDNX was forked from, and the source of the
-  Switch native-header knowledge the project started with.
+- **GTA5NX-MG-Menu SDK** (`Geekmaxxer/GTA5NX-MG-Menu`, GPL-2.0) — the
+  source of the Switch native-header knowledge this project started with.
 
 ## Systems and their original creators
 
