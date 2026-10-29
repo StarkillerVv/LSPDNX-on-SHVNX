@@ -2832,6 +2832,85 @@ void BackupOnCalloutAccepted(int32_t arch, int32_t code) {
         g_bk.suggAt = MISC::GET_GAME_TIMER() + 30000;
     }
 }
+// --- Tier 3 callout packages --------------------------------
+// The Tier 3 descriptors (indices 83-91, tier field 4) are
+// ABOUT backup: on accept each dispatches a real package of
+// registry units ANCHORED AT THE SCENE (the
+// BackupRequestUnitAt pipeline the EMS response rides), in
+// place of the generic arch/code mapping above — that mapping
+// is untouched and still serves every other descriptor. The
+// package table is pure data (unit type + response code per
+// unit), exercised native-free by BackupMatrixSelfTest.
+struct BkT3Unit { int32_t type; int32_t code; };
+int32_t BackupTier3Package(int32_t descIdx, BkT3Unit* out,
+                           int32_t cap) {
+    static const BkT3Unit kPkgs[9][2] = {
+        {{kBkLocalPatrol, 2}, {0, 0}},            // 83 Traffic Stop Backup
+        {{kBkLocalPatrol, 3}, {0, 0}},            // 84 Traffic Stop Backup 2
+        {{kBkLocalPatrol, 3}, {kBkLocalPatrol, 3}}, // 85 Traffic Stop Backup 3
+        {{kBkStatePatrol, 3}, {kBkLocalPatrol, 2}}, // 86 Traffic Stop Backup Required
+        {{kBkK9, 3}, {0, 0}},                     // 87 K9 Backup Required
+        {{kBkLocalPatrol, 2}, {0, 0}},            // 88 Prison Transport
+        {{kBkLocalPatrol, 2}, {0, 0}},            // 89 Ambulance Escort
+        {{kBkLocalPatrol, 3}, {kBkLocalPatrol, 3}}, // 90 Injured Cop (+ EMS below)
+        {{kBkLocalSWAT, 3}, {kBkLocalPatrol, 3}},   // 91 Officer Shootout
+    };
+    static const int32_t kCounts[9] = {1, 1, 2, 2, 1, 1, 1, 2, 2};
+    const int32_t k = descIdx - 83;
+    if (k < 0 || k > 8) return 0;
+    const int32_t n = kCounts[k];
+    for (int32_t i = 0; i < n && i < cap; ++i) out[i] = kPkgs[k][i];
+    return n;
+}
+// The most recent Tier 3 dispatch's registry slots, so the
+// callout tick can ask whether its backup has arrived. A slot
+// re-used by a later, unrelated dispatch no longer matches on
+// type + anchor and stops counting.
+int32_t g_bkT3Slots[2] = {-1, -1};
+int32_t g_bkT3Types[2] = {-1, -1};
+float g_bkT3Ax = 0, g_bkT3Ay = 0;
+int32_t BackupTier3Dispatch(int32_t descIdx, float ax, float ay,
+                            float az, float ah, Ped officer) {
+    BkT3Unit pkg[2];
+    const int32_t n = BackupTier3Package(descIdx, pkg, 2);
+    g_bkT3Slots[0] = g_bkT3Slots[1] = -1;
+    g_bkT3Types[0] = g_bkT3Types[1] = -1;
+    g_bkT3Ax = ax;
+    g_bkT3Ay = ay;
+    int32_t sent = 0;
+    for (int32_t i = 0; i < n; ++i) {
+        const int32_t slot = BackupRequestUnitAt(pkg[i].type,
+                                                 pkg[i].code, ax,
+                                                 ay, az, ah);
+        if (slot >= 0) {
+            if (sent < 2) {
+                g_bkT3Slots[sent] = slot;
+                g_bkT3Types[sent] = pkg[i].type;
+            }
+            ++sent;
+        }
+    }
+    // Injured Cop: the medical half of the response is a real
+    // EMS incident at the scene (the shipped EmsStartAt seam);
+    // its patient scan runs when the ambulance arrives, by
+    // which time the scene's injured officer exists.
+    if (descIdx == 90 && officer)
+        EmsStartAt(ax, ay, az, ah, officer);
+    BackupLog("tier3", descIdx, sent);
+    return sent;
+}
+bool BackupTier3Arrived() {
+    for (int32_t i = 0; i < 2; ++i) {
+        const int32_t slot = g_bkT3Slots[i];
+        if (slot < 0 || slot >= kBkSlotCount) continue;
+        const BackupUnit& u = g_bk.units[slot];
+        if (!u.used || u.type != g_bkT3Types[i]) continue;
+        if (u.ax != g_bkT3Ax || u.ay != g_bkT3Ay) continue;
+        if (u.state == kBkOnScene || u.state == kBkAirborne)
+            return true;
+    }
+    return false;
+}
 bool BackupSuggestionLive() {
     return g_bk.suggLive &&
            MISC::GET_GAME_TIMER() <= g_bk.suggAt;
@@ -4549,6 +4628,30 @@ void BackupMenuFooter(StrBuf& out) {
 // --- Self-tests (PHASE10; native-free) ---------------------------------------
 bool BackupMatrixSelfTest() {
     bool ok = true;
+    // Tier 3 packages (pure table): every Tier 3 descriptor
+    // maps to a real package of 1-2 units with valid types and
+    // response codes, and non-Tier-3 indices map to nothing.
+    {
+        BkT3Unit pkg[2];
+        if (BackupTier3Package(82, pkg, 2) != 0) ok = false;
+        if (BackupTier3Package(92, pkg, 2) != 0) ok = false;
+        const int32_t wantN[9] = {1, 1, 2, 2, 1, 1, 1, 2, 2};
+        for (int32_t k = 0; k < 9; ++k) {
+            const int32_t n = BackupTier3Package(83 + k, pkg, 2);
+            if (n != wantN[k]) ok = false;
+            for (int32_t i = 0; i < n; ++i) {
+                if (pkg[i].type < 0 || pkg[i].type >= kBkTypeCount)
+                    ok = false;
+                if (pkg[i].code < 2 || pkg[i].code > 3) ok = false;
+            }
+        }
+        if (BackupTier3Package(87, pkg, 2) != 1 ||
+            pkg[0].type != kBkK9)
+            ok = false; // the K9 call fields a K9 unit
+        if (BackupTier3Package(91, pkg, 2) != 2 ||
+            pkg[0].type != kBkLocalSWAT)
+            ok = false; // the shootout leads with SWAT
+    }
     for (int32_t t = 0; t < kBkTypeCount; ++t) {
         bool anyVeh = false, anyPed = false;
         for (int32_t r = 0; r < kBkRegionCount; ++r) {

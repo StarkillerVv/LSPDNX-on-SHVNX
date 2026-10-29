@@ -1358,7 +1358,7 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.9.1"; // his version
+constexpr const char* kWelcomeVersion = "v0.9.2"; // his version
 // designation (2026-10-29): the frozen v0.9 candidate is the
 // release of record; this update is 0.9.1, shown on the welcome
 // home page as the badge in WelcomeBuildPanel (his order).

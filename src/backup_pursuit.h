@@ -91,6 +91,14 @@ extern PursuitStore* g_pursuitStore;
 extern PursuitLogState g_pursuitLog;
 
 void BackupOnCalloutAccepted(int32_t arch, int32_t code);
+// Tier 3 callouts: dispatch the descriptor's Backup package
+// anchored at the scene point (BackupRequestUnitAt pipeline);
+// returns the number of police units actually dispatched.
+// BackupTier3Arrived reports whether any unit from the most
+// recent Tier 3 dispatch has reached its scene.
+int32_t BackupTier3Dispatch(int32_t descIdx, float ax, float ay,
+                            float az, float ah, Ped officer);
+bool BackupTier3Arrived();
 void BackupOnStopEnd(int32_t why);
 bool BackupSuggestionLive();
 void BackupSuggestionAccept();

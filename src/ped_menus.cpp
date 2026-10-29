@@ -834,6 +834,69 @@ bool StopWalkupGate(Ped ped, bool ready) {
     StopLogCp(line.buf);
     return false;
 }
+// The ID card (StarkillerVv's order, 2026-10-29): LSPDFR's
+// "STATE ISSUED IDENTIFICATION" card, posted by
+// StopRequestIdCore at the genuine presentation — the
+// messagetext feed post on the callout card's machinery
+// (callouts.cpp's CalloutPostCard is the tree's reference
+// call), char_multiplayer in both texture slots (the
+// freemode silhouette — FIRST USE on this port; his
+// screenshot verdict settles the icon), IsImportant true,
+// icon 0, the persona's name as subtitle AND as the blue
+// first body line, the gender / born line under it. Two
+// body components, LSPDFR's construction: "~b~" + name,
+// then "~y~~n~" + gender + "~w~, Born: ~y~" + the birthday
+// in short date form (M/D/YYYY, no leading zeros). The data
+// is the bound persona's own: the name is the very string
+// the reveal just built (StopDriverName), gender is the
+// persona's code (0 male / 1 female — the records.h
+// convention, texted Male / Female as LSPDFR carries it),
+// and the birthday is RecDob's seed derivation — the same
+// one the computer's person page reads, no stored field, no
+// second formula. The ender is this family's first use
+// outside the card sites, so the post is probe-gated on a
+// file-local lazy availability check — the CalloutCardBgReady
+// pattern (callouts.cpp), itself the ThefeedRemoveReady
+// pattern (core.cpp). Without the ender there is NO post at
+// all: a flattened Notify ticker is not a substitute for
+// this card, and the reveal's own Notify line stands alone,
+// exactly as the flow behaved before the card existed.
+constexpr uint64_t kHashThefeedPostMessagetext =
+    0x3b81b9627e7885cfULL;  // END_TEXT_COMMAND_THEFEED_POST_
+                            // MESSAGETEXT (the hash g_con
+                            // .msgText probes in callouts.cpp)
+bool g_idCardProbed = false;
+bool g_idCardOk = false;
+bool IdCardEnderReady() {
+    if (!g_idCardProbed) {
+        g_idCardProbed = true;
+        g_idCardOk = nativeIsAvailable(kHashThefeedPostMessagetext);
+    }
+    return g_idCardOk;
+}
+void StopPostIdCard(const PersonaRec& p, const char* name) {
+    if (!IdCardEnderReady()) return;
+    int32_t d = 0, m = 0, y = 0;
+    RecDob(p.seed, d, m, y);
+    StrBuf line1;
+    line1.Add("~b~");
+    line1.Add(name);
+    StrBuf line2;
+    line2.Add("~y~~n~");
+    line2.Add(p.gender == 1 ? "Female" : "Male");
+    line2.Add("~w~, Born: ~y~");
+    line2.Num(m);
+    line2.Add("/");
+    line2.Num(d);
+    line2.Add("/");
+    line2.Num(y);
+    HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
+    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line1.buf);
+    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line2.buf);
+    HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
+        "char_multiplayer", "char_multiplayer", true, 0,
+        "STATE ISSUED IDENTIFICATION", name);
+}
 // Request ID: reveal the persona into the readout and mark
 // the driver identified on his record. ONE implementation for
 // both interaction pages (the Pullover page at the window,
@@ -870,6 +933,13 @@ void StopRequestIdCore(bool contextOk, const char* refuseLine) {
     msg.Add(LicenseStateName(p->license));
     if (p->wanted) msg.Add(" - WANTED");
     Notify(msg.buf);
+    // The ID card rides the same moment: the subject has
+    // just handed his ID over, so the card shows it. It
+    // posts ONLY here — the early return above means a
+    // repeat press (ID already requested) never re-posts it,
+    // and the context / persona refusals return before this
+    // point, so a refused or unavailable ID shows no card.
+    StopPostIdCard(*p, name.buf);
 }
 // The window form (Pullover page): gated on the walk-up
 // context at press time — pressed from the car (the page is

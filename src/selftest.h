@@ -60,8 +60,12 @@ struct TestReport {
     // Callouts (PHASE9 — renumbered: Custody took PHASE8):
     // descriptor-table integrity + per-archetype counts, the
     // callouts store roundtrip, the state-machine dry run.
-    int32_t coT1 = 0, coT15 = 0, coT2 = 0;
+    int32_t coT1 = 0, coT15 = 0, coT2 = 0, coT3 = 0, coT4 = 0;
     int32_t coArch[8] = {};
+    int32_t coChoreoSheets = 0, coChoreoSync = 0;
+    bool coChoreoOk = false;        // the machine dry run's state
+    bool coChoreoTestOk = false;    // the sheet-format test
+    bool coChoreoMachineOk = false; // the machine test's verdict
     bool coTableOk = false, coStoreOk = false, coMachineOk = false;
     // Callout Manager (prep 0b): the full-roster list (shipped
     // descriptors + the locked Tier 3/4 rows) and its per-filter

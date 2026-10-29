@@ -2019,6 +2019,13 @@ void SelfTest::Step() {
                 Check2(custodyPresOk);
                 const bool custodyTxOk = CustodyTransportSelfTest();
                 Check2(custodyTxOk);
+                // Transport options 1+2: the prison-bus
+                // table's exactness (Paleto + LSIA only), the
+                // seat-order mapping, the batch constants
+                // (registry NOT raised), and the escort
+                // accessor's van/bus resolution.
+                const bool custodyBusOk = CustodyBusSelfTest();
+                Check2(custodyBusOk);
                 // Callouts (PHASE9): the descriptor table's
                 // integrity + per-archetype counts (with the
                 // generated zone table's count asserted against
@@ -2039,6 +2046,17 @@ void SelfTest::Step() {
                 // archetypes) + the window math.
                 const bool coMgrOk = CalloutMgrSelfTest();
                 Check2(coMgrOk);
+                // Tier 4 choreography (prep section 7): the
+                // beat-sheet format's integrity (descriptor
+                // binding, section 4.4 sizing, mandatory
+                // timeouts, twin coverage for every sync beat)
+                // and the Scene Director's dry run (sheet
+                // start, beat advance, timeout degrade).
+                const bool coChoreoOk = CalloutChoreoSelfTest();
+                Check2(coChoreoOk);
+                const bool coChoreoMachineOk =
+                    CalloutChoreoMachineSelfTest();
+                Check2(coChoreoMachineOk);
                 // Backup (PHASE10): the generated matrix's
                 // integrity + capability doctrine, a native-free
                 // dry run of the registry's slot/cap/dismiss
@@ -2602,6 +2620,8 @@ void SelfTest::Step() {
                 g_testReport.coStoreOk = coStoreOk;
                 g_testReport.coMachineOk = coMachineOk;
                 g_testReport.coMgrOk = coMgrOk;
+                g_testReport.coChoreoTestOk = coChoreoOk;
+                g_testReport.coChoreoMachineOk = coChoreoMachineOk;
                 g_testReport.bkMatrixOk = bkMatrixOk;
                 g_testReport.bkRegistryOk = bkRegistryOk;
                 g_testReport.bkPickOk = bkPickOk;
@@ -2828,6 +2848,12 @@ void WriteSelfTestFile() {
     r.Num(t.coT1);
     r.Add(" t15=");
     r.Num(t.coT15);
+    r.Add(" t2=");
+    r.Num(t.coT2);
+    r.Add(" t3=");
+    r.Num(t.coT3);
+    r.Add(" t4=");
+    r.Num(t.coT4);
     r.Add(" arch=");
     for (int32_t a = 0; a < 8; ++a) {
         if (a) r.Add("/");
@@ -2845,6 +2871,14 @@ void WriteSelfTestFile() {
     r.Num(t.coMgrLocked);
     r.Add(" ");
     r.Add(t.coMgrOk ? "OK" : "FAIL");
+    r.Add("\nPHASE9 callout choreo sheets=");
+    r.Num(t.coChoreoSheets);
+    r.Add(" sync=");
+    r.Num(t.coChoreoSync);
+    r.Add(" ");
+    r.Add(t.coChoreoTestOk ? "OK" : "FAIL");
+    r.Add(" machine ");
+    r.Add(t.coChoreoMachineOk ? "OK" : "FAIL");
     r.Add("\nPHASE10 backup matrix ");
     r.Add(t.bkMatrixOk ? "OK" : "FAIL");
     r.Add("\nPHASE10 backup registry dryrun ");

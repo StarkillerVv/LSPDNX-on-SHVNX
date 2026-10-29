@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "pullover.h"
 #include "custody.h"
+#include "data_tables.h" // kStations names for the bus dispatch line
 
 // ===========================================================================
 // Custody (docs/CUSTODY-PREP.md / CUSTODY.md)
@@ -77,6 +78,17 @@
 // --- the transport reliability set (2026-10-20) ---
 // GET_CLOSEST_VEHICLE_NODE_WITH_HEADING (path) 0x0fbea22dbe03ac23
 // DELETE_PED            (commands_ped.sch)     0x05cb75c0837196f9
+// --- the transport options 1+2 set (2026-10-29) ---
+// TASK_GO_TO_COORD_ANY_MEANS (commands_task.sch:1281)
+//                                               0x9603c0ec536c6425
+//   The prep names "TASK_GO_TO_COORD" for the escort walk-
+//   back; no such native exists in dev_ng, the SDK header or
+//   the host index — ANY_MEANS is dev_ng's walk-to-coord
+//   primitive (Ped, VECTOR, FLOAT blend, VEHICLE_INDEX,
+//   BOOL, DRIVINGMODE, FLOAT), SDK natives.h + host index
+//   registered=true, used here with vehicle 0 (on foot).
+// GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS (SDK natives.h:23204,
+//   host index registered=true)                 0xadd893bd545be5fc
 CustodyNatives g_cun;
 void ProbeCustodyNatives() {
     if (g_cun.probed) return;
@@ -117,6 +129,8 @@ void ProbeCustodyNatives() {
     g_cun.pedMale = nativeIsAvailable(0xecf091d7e67ff7f2ULL);
     g_cun.nodeHead = nativeIsAvailable(0x0fbea22dbe03ac23ULL);
     g_cun.delPed = nativeIsAvailable(0x05cb75c0837196f9ULL);
+    g_cun.goToCoord = nativeIsAvailable(0x9603c0ec536c6425ULL);
+    g_cun.maxPass = nativeIsAvailable(0xadd893bd545be5fcULL);
 }
 
 // ---------- dropoff data ------------------------------------------------------
@@ -192,6 +206,51 @@ uint32_t CustodyTransportDriverModel(int32_t dropIdx) {
             kCustodyDrops[dropIdx].county)
                ? kCustodyCopCounty
                : kCustodyCopCity;
+}
+
+// ---------- prison bus data (option 1, 2026-10-29) ---------------------------
+// stations.xml carries a PrisonBusPosition + heading on
+// exactly 2 of the 11 stations (prep §"Grounded census"): a
+// small table of its own, NOT a StationDef widening — the
+// other nine stations must not grow zeroed bus fields that
+// read as data. The bus model is already in-tree (Vehicle
+// Selector roster, SASPA loadout, fleet name table).
+constexpr uint32_t kCustodyBusModel = 0x885F3671u; // "pbus"
+struct CustodyBusStationDef {
+    int32_t station; // index into kStations
+    float x, y, z;
+    float heading;
+};
+constexpr CustodyBusStationDef kStationBus[2] = {
+    {7, -458.76f, 6019.04f, 31.60f, 314.0f}, // Paleto Bay Sheriff
+    {9, -861.22f, -2346.49f, 14.21f, 86.0f}, // LSIA Field Office
+};
+constexpr int32_t kStationBusCount = 2;
+// Dispatch rules (prep §2, decisions D1(a)/D2/D3): the bus is
+// requested when the scene's expected batch reaches 2; there
+// is no range gate in v1. The batch itself is capped by the
+// live custody registry (kCustodyCap = 4) and, on a bus job,
+// by the runtime seat read — the machine's arrays are sized
+// 8 so the machine never re-caps if D1 is revisited.
+constexpr int32_t kPtxBatchMin = 2;
+constexpr int32_t kPtxMachineCap = 8;
+constexpr float kPtxSceneRadius = 30.0f; // §2.3 scene anchor
+int32_t CustodyBusNearest(float x, float y) {
+    int32_t best = -1;
+    float bestD = 3.4e38f;
+    for (int32_t i = 0; i < kStationBusCount; ++i) {
+        const float dx = x - kStationBus[i].x;
+        const float dy = y - kStationBus[i].y;
+        const float d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+}
+// Seat assignment per prisoner (prep §2.2): the van keeps its
+// shipped rear seats 1 then 2; the bus assigns sequentially
+// from passenger seat 0 up, skipping none.
+int32_t PtxSeatFor(int32_t bus, int32_t order) {
+    return bus ? order : order + 1;
 }
 
 // ---------- the arrested-ped list ---------------------------------------------
@@ -1851,11 +1910,20 @@ enum PtxStage : int32_t {
     kPtxIdle = 0,
     kPtxLoad = 1,    // models streaming in
     kPtxEnroute = 2, // driving to the officer
-    kPtxWalkup = 3,  // driver out, walking to the prisoner
-    kPtxLoading = 4, // prisoners boarding
-    kPtxReenter = 5, // driver getting back in
+    kPtxWalkup = 3,  // arrival bridge: escort out, first walk-to
+    kPtxLoading = 4, // RETIRED by option 2 (kept value; the
+                     // escort stages below run instead — the
+                     // shipped per-prisoner timeout/fail
+                     // semantics survive inside kPtxEscortLoad)
+    kPtxReenter = 5, // driver getting back in (van)
     kPtxToDrop = 6,  // driving to the dropoff
     kPtxDepart = 7,  // delivered; driving off with the prisoners
+    // Option 2 (prep §3.6): inserted WITHOUT renumbering the
+    // shipped stages (the stations.txt log words carry them).
+    kPtxEscortTo = 8,   // escort walking to ped[loading]
+    kPtxEscortBack = 9, // escort + prisoner walking to the door
+    kPtxEscortLoad = 10, // the shipped enter/warp/confirm ladder
+    kPtxEscortRet = 11, // bus escort returning to his seat
 };
 constexpr int32_t kPtxLoadMs = 5000;
 constexpr int32_t kPtxWalkTimeoutMs = 20000;
@@ -1878,6 +1946,19 @@ constexpr int32_t kPtxMaxReroutes = 2;
 constexpr float kPtxRerouteFrac = 0.45f;
 constexpr float kPtxFallbackRadius = 25.0f;
 constexpr int32_t kPtxEnterMs = 6000;
+constexpr int32_t kPtxExitMs = 6000;
+// Escort sub-leg caps (prep §3.4): walk-to keeps the shipped
+// 20 s walk timeout as its backstop; walk-back and the bus
+// escort's return cap at 15 s. The progress sampler is the
+// primary stuck detector on every foot leg: no net closing
+// >= 1.0 m over a 4 s window while still outside the sub-
+// leg's arrival radius means the leg is stuck.
+constexpr int32_t kPtxEscortBackMs = 15000;
+constexpr int32_t kPtxEscortRetMs = 15000;
+constexpr int32_t kPtxEscStuckMs = 4000;
+constexpr float kPtxEscProgressM = 1.0f;
+constexpr float kPtxEscArriveM = 2.5f; // shipped walkup read
+constexpr float kPtxEscDoorM = 1.6f;   // door-point arrival
 constexpr int32_t kPtxDropTimeoutMs = 90000;
 constexpr int32_t kPtxDepartMs = 60000;
 constexpr float kPtxSpawnBack = 85.0f;
@@ -1886,6 +1967,70 @@ constexpr float kPtxDropDist = 10.0f;
 constexpr float kPtxDespawnDist = 120.0f;
 CustodyTransport g_ptx;
 bool CustodyTransportBusy() { return g_ptx.stage != kPtxIdle; }
+// The bus seat read is taken ONCE per session, at the first
+// bus spawn (prep §"Seating capacity"): the value (and its
+// log line) is the vehicle's own, never a static assumption.
+int32_t g_ptxBusSeats = 0;
+bool g_ptxBusSeatsRead = false;
+// The escort chain is written once (prep §3.3): on a bus job
+// the escort is the second crew ped; on a van job the driver
+// escorts, exactly as he already exits at arrival today.
+Ped PtxEscort() { return g_ptx.escort ? g_ptx.escort : g_ptx.driver; }
+bool PtxEscortValid() {
+    const Ped esc = PtxEscort();
+    return esc && ENTITY::DOES_ENTITY_EXIST(esc) &&
+           !ENTITY::IS_ENTITY_DEAD(esc, true);
+}
+// The ONE escort detach site (prep §4 census rule): the load
+// point, the §3.4 fallback and the cancel/fail funnels all
+// route through here. The entry stays kCustTransport —
+// CustodyDetachGrab is state-gated to kCustHeld and must not
+// fire on a transport entry — so the chain detaches via the
+// shipped DETACH_ENTITY native directly.
+void PtxEscortDetach() {
+    if (!g_ptx.holding) return;
+    g_ptx.holding = 0;
+    const Ped p = (g_ptx.loading >= 0 && g_ptx.loading < g_ptx.count)
+                      ? g_ptx.ped[g_ptx.loading]
+                      : 0;
+    ProbeCustodyNatives();
+    if (p && g_cun.detach && ENTITY::DOES_ENTITY_EXIST(p))
+        ENTITY::DETACH_ENTITY(p, true, true);
+}
+// The §3.4 fallback verdict: silent in the feed (decision
+// D6), logged to stations.txt with the prisoner's model.
+void CustodyTransportEscortFallbackLog(Ped prisoner, int32_t leg) {
+    char line[128];
+    int len = 0;
+    line[0] = '\0';
+    LogCat(line, len, 128, "transport escort fallback ped=");
+    LogNum(line, len, 128,
+           prisoner ? int32_t(ENTITY::GET_ENTITY_MODEL(prisoner))
+                    : 0);
+    LogCat(line, len, 128, " leg=");
+    LogNum(line, len, 128, leg);
+    StopLogCp(line);
+}
+// Return one committed prisoner to his pre-commit standing
+// form — or, for a §3.2 collection who never left the
+// officer's car, back to his seated entry (veh/seat were
+// never cleared at commit, by design). Shared by the fail
+// and cancel funnels and the bus seat-overflow trim.
+void CustodyTransportReturnPrisoner(int32_t i) {
+    const int32_t idx = g_ptx.idx[i];
+    if (idx < 0 || idx >= kCustodyCap) return;
+    CustodyEntry& e = g_custody[idx];
+    if (e.state != kCustTransport || e.ped != g_ptx.ped[i]) return;
+    ProbePhase2Natives();
+    if (e.veh && e.veh != g_ptx.veh && g_p2n.seatPed &&
+        ENTITY::DOES_ENTITY_EXIST(e.veh) &&
+        VEHICLE::GET_PED_IN_VEHICLE_SEAT(e.veh, e.seat, false) ==
+            e.ped) {
+        e.state = kCustSeated; // he never left the officer's car
+        return;
+    }
+    CustodyToStanding(e);
+}
 
 // The unit's blip: the Backup dispatch treatment — an entity
 // blip on the vehicle, colour 3 (blue), no sprite, no
@@ -1914,12 +2059,20 @@ void CustodyTransportReleaseUnit() {
         Ped d = g_ptx.driver;
         ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&d);
     }
+    // The bus escort (option 1/§3.3): the second crew ped is
+    // released with the same no-longer-needed treatment.
+    if (g_ptx.escort && ENTITY::DOES_ENTITY_EXIST(g_ptx.escort) &&
+        g_sn.pedDone) {
+        Ped d = g_ptx.escort;
+        ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&d);
+    }
     if (g_ptx.veh && ENTITY::DOES_ENTITY_EXIST(g_ptx.veh) &&
         g_sn.vehDone) {
         Vehicle v = g_ptx.veh;
         ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED(&v);
     }
     g_ptx.driver = 0;
+    g_ptx.escort = 0;
     g_ptx.veh = 0;
 }
 void CustodyTransportReset() {
@@ -1933,10 +2086,11 @@ void CustodyTransportReset() {
     g_ptx.drvModel = 0;
     g_ptx.drop = 0;
     g_ptx.count = 0;
-    g_ptx.idx[0] = -1;
-    g_ptx.idx[1] = -1;
-    g_ptx.ped[0] = 0;
-    g_ptx.ped[1] = 0;
+    for (int32_t i = 0; i < kPtxMachineCap; ++i) {
+        g_ptx.idx[i] = -1;
+        g_ptx.ped[i] = 0;
+        g_ptx.seatOf[i] = -1;
+    }
     g_ptx.loading = 0;
     g_ptx.blip = 0;
     g_ptx.etaDone = 0;
@@ -1949,6 +2103,22 @@ void CustodyTransportReset() {
     g_ptx.spawnZ = 0.0f;
     g_ptx.spawnH = 0.0f;
     g_ptx.spawnSet = 0;
+    g_ptx.bus = 0;
+    g_ptx.busStation = -1;
+    g_ptx.seats = 0;
+    g_ptx.sceneX = 0.0f;
+    g_ptx.sceneY = 0.0f;
+    g_ptx.escort = 0;
+    g_ptx.escStep = 0;
+    g_ptx.escAt = 0;
+    g_ptx.escSampleAt = 0;
+    g_ptx.escLastD = 0.0f;
+    g_ptx.escRetried = 0;
+    g_ptx.holding = 0;
+    g_ptx.escNext = 0;
+    g_ptx.escMiss = 0;
+    g_ptx.escSeat = -1;
+    g_ptx.escFromCar = 0;
 }
 // Fail clean: committed prisoners who are still ours go back
 // to standing custody; the unit is released; nothing keeps
@@ -1990,13 +2160,16 @@ void CustodyTransportFail(bool silent) {
                     false, false, false, true);
         }
     }
-    for (int32_t i = 0; i < g_ptx.count; ++i) {
-        const int32_t idx = g_ptx.idx[i];
-        if (idx < 0 || idx >= kCustodyCap) continue;
-        CustodyEntry& e = g_custody[idx];
-        if (e.state == kCustTransport && e.ped == g_ptx.ped[i])
-            CustodyToStanding(e);
-    }
+    // A fail mid-escort releases the held prisoner FIRST
+    // (the one detach site): he stands wherever he is,
+    // custody-owned, state still kCustTransport, cuff
+    // package exactly as it was — the return below then
+    // lands him in standing custody (or back in his seat in
+    // the officer's car, §3.2). No path leaves a prisoner
+    // attached, tasked-out, or state-orphaned (§3.4).
+    PtxEscortDetach();
+    for (int32_t i = 0; i < g_ptx.count; ++i)
+        CustodyTransportReturnPrisoner(i);
     if (g_ptx.driver &&
         ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
         ProbeStopNatives();
@@ -2005,6 +2178,16 @@ void CustodyTransportFail(bool silent) {
             PED::SET_PED_KEEP_TASK(g_ptx.driver, false);
         if (g_sn.blockEvents)
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_ptx.driver,
+                                                      false);
+    }
+    if (g_ptx.escort &&
+        ENTITY::DOES_ENTITY_EXIST(g_ptx.escort)) {
+        ProbeStopNatives();
+        if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_ptx.escort);
+        if (g_sn.keepTask)
+            PED::SET_PED_KEEP_TASK(g_ptx.escort, false);
+        if (g_sn.blockEvents)
+            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_ptx.escort,
                                                       false);
     }
     CustodyTransportReleaseUnit();
@@ -2027,6 +2210,12 @@ void CustodyTransportDespawnUnit() {
         Ped p = g_ptx.driver;
         ENTITY::DELETE_PED(&p);
         g_ptx.driver = 0;
+    }
+    if (g_ptx.escort && ENTITY::DOES_ENTITY_EXIST(g_ptx.escort) &&
+        g_cun.delPed) {
+        Ped p = g_ptx.escort;
+        ENTITY::DELETE_PED(&p);
+        g_ptx.escort = 0;
     }
     if (g_ptx.veh && ENTITY::DOES_ENTITY_EXIST(g_ptx.veh) &&
         g_p2n.delVeh) {
@@ -2052,6 +2241,17 @@ bool CustodyTransportCancellable() {
         case kPtxLoading:
             return g_ptx.count > 0 && g_ptx.loading == 0 &&
                    g_ptx.step == 0;
+        // Option 2's escort stages carry the same rule as
+        // Loading: cancellable only while no prisoner has
+        // boarded yet — nobody confirmed seated (loading
+        // still 0) and no warp in flight (escort-load step
+        // 0). With a batch, Cancel cancels the WHOLE job
+        // (decision D5, prep §4).
+        case kPtxEscortTo:
+        case kPtxEscortBack: return g_ptx.count > 0 && g_ptx.loading == 0;
+        case kPtxEscortLoad:
+            return g_ptx.count > 0 && g_ptx.loading == 0 &&
+                   g_ptx.step == 0;
         default: return false;
     }
 }
@@ -2069,24 +2269,37 @@ void CustodyTransportCancel() {
     const int32_t stage = g_ptx.stage;
     const int32_t firstIdx = g_ptx.count > 0 ? g_ptx.idx[0] : -1;
     const Ped firstPed = g_ptx.count > 0 ? g_ptx.ped[0] : 0;
-    for (int32_t i = 0; i < g_ptx.count; ++i) {
-        const int32_t idx = g_ptx.idx[i];
-        if (idx < 0 || idx >= kCustodyCap) continue;
-        CustodyEntry& e = g_custody[idx];
-        if (e.state == kCustTransport && e.ped == g_ptx.ped[i])
-            CustodyToStanding(e);
-    }
+    // Mid-escort cancel detaches the held prisoner first,
+    // through the same one detach site as the §3.4 fallback
+    // (prep §4): he stands free of the attach, in custody,
+    // where he stood, before the job teardown.
+    PtxEscortDetach();
+    for (int32_t i = 0; i < g_ptx.count; ++i)
+        CustodyTransportReturnPrisoner(i);
     if (stage == kPtxLoad) {
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_ptx.vehModel);
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_ptx.drvModel);
-    } else if (g_ptx.driver &&
-               ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
+        if (g_ptx.bus)
+            STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+                kCustodyGuardModel);
+    } else {
         ProbeStopNatives();
-        if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_ptx.driver);
-        if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(g_ptx.driver, false);
-        if (g_sn.blockEvents)
-            PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_ptx.driver,
-                                                      false);
+        if (g_ptx.driver &&
+            ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
+            if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_ptx.driver);
+            if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(g_ptx.driver, false);
+            if (g_sn.blockEvents)
+                PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_ptx.driver,
+                                                          false);
+        }
+        if (g_ptx.escort &&
+            ENTITY::DOES_ENTITY_EXIST(g_ptx.escort)) {
+            if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_ptx.escort);
+            if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(g_ptx.escort, false);
+            if (g_sn.blockEvents)
+                PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(g_ptx.escort,
+                                                          false);
+        }
     }
     CustodyTransportReleaseUnit();
     CustodyTransportReset();
@@ -2142,7 +2355,23 @@ void CustodyTransportRequest(Ped subject) {
         Notify("Transport takes arrested prisoners - arrest first");
         return;
     }
-    if (e.state == kCustSeated || e.state == kCustEntering) {
+    Ped officer = 0;
+    if (!PlayerReady(officer)) return;
+    // §3.2 (option 2, decision D8): the seated gate is widened
+    // for ONE case — a prisoner seated in the OFFICER'S OWN
+    // vehicle (the Route to Jail read's own test) may commit;
+    // the escort collects him from that car's door. His
+    // entry's veh/seat are NOT cleared at commit: they are
+    // the collection's address, and the un-commit / fail
+    // paths restore him to that seat from them. Any other
+    // seated or entering entry keeps the shipped refusal.
+    if (e.state == kCustSeated) {
+        const Vehicle ov = OfficerVehicle(officer);
+        if (!ov || e.veh != ov) {
+            Notify("Remove ped from vehicle");
+            return;
+        }
+    } else if (e.state == kCustEntering) {
         Notify("Remove ped from vehicle");
         return;
     }
@@ -2151,33 +2380,114 @@ void CustodyTransportRequest(Ped subject) {
         return;
     }
     if (g_ptx.stage == kPtxReenter || g_ptx.stage == kPtxToDrop ||
-        g_ptx.stage == kPtxDepart || g_ptx.count >= 2) {
+        g_ptx.stage == kPtxDepart || g_ptx.stage == kPtxEscortRet) {
         Notify("Transport already pending");
         return;
+    }
+    // The job's capacity: the van carries its shipped 2; a
+    // bus job carries up to the machine cap, bounded by the
+    // runtime seat read once it stands (D1(a): the live
+    // registry caps any batch at kCustodyCap regardless).
+    const int32_t cap =
+        g_ptx.stage == kPtxIdle
+            ? kPtxMachineCap
+            : (g_ptx.bus ? (g_ptx.seats > 0 ? g_ptx.seats
+                                            : kPtxMachineCap)
+                         : 2);
+    if (g_ptx.stage != kPtxIdle && g_ptx.count >= cap) {
+        Notify("Transport already pending");
+        return;
+    }
+    if (g_ptx.stage != kPtxIdle) {
+        // §2.3: a join is judged against the job's SCENE
+        // ANCHOR (the committing prisoner's position at job
+        // creation), not the officer's current position. A
+        // prisoner from a different scene waits for his own
+        // job — refused with today's line (flagged seam,
+        // acceptable v1).
+        const Vector3 sp = ENTITY::GET_ENTITY_COORDS(subject, false);
+        const float dx = sp.x - g_ptx.sceneX;
+        const float dy = sp.y - g_ptx.sceneY;
+        if (dx * dx + dy * dy > kPtxSceneRadius * kPtxSceneRadius) {
+            Notify("Transport already pending");
+            return;
+        }
     }
     if (!CustodyRecordReady(e)) {
         Notify("Transport unavailable - no record for this ped");
         return;
     }
-    Ped officer = 0;
-    if (!PlayerReady(officer)) return;
     if (g_ptx.stage == kPtxIdle) {
         if (!g_p2n.createVeh || !g_sn.createPedIn) {
             Notify("Transport unavailable");
             return;
         }
         const Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, false);
+        const Vector3 sp = ENTITY::GET_ENTITY_COORDS(subject, false);
+        // §2.1 dispatch decision, taken ONCE for the job:
+        // count the expected batch — the committing prisoner
+        // plus every OTHER batch-eligible entry at the scene
+        // (§2.3 eligibility: arrested base, a standing /
+        // movement custody state, record link landed, within
+        // the scene radius of the committing prisoner). The
+        // count only DECIDES bus vs van; committing stays an
+        // explicit verb press per prisoner, exactly as
+        // shipped — nobody is pre-marked or auto-swept.
+        int32_t batch = 1;
+        for (int32_t i = 0; i < kCustodyCap; ++i) {
+            if (i == idx) continue;
+            CustodyEntry& o = g_custody[i];
+            if (o.state == kCustFree || o.base != kCustArrested)
+                continue;
+            if (o.state == kCustTransport || o.state == kCustSeated ||
+                o.state == kCustEntering || o.state == kCustTackled ||
+                o.state == kCustReleasing)
+                continue;
+            if (!o.ped || !ENTITY::DOES_ENTITY_EXIST(o.ped)) continue;
+            CustodyEntryLink(o);
+            if (o.seed == 0) continue;
+            const Vector3 pp = ENTITY::GET_ENTITY_COORDS(o.ped, false);
+            const float dx = pp.x - sp.x;
+            const float dy = pp.y - sp.y;
+            if (dx * dx + dy * dy <=
+                kPtxSceneRadius * kPtxSceneRadius)
+                ++batch;
+        }
         CustodyTransportReset();
         g_ptx.drop = CustodyNearestDrop(op.x, op.y);
-        g_ptx.vehModel = CustodyTransportVehModel(g_ptx.drop);
         g_ptx.drvModel = CustodyTransportDriverModel(g_ptx.drop);
+        g_ptx.sceneX = sp.x;
+        g_ptx.sceneY = sp.y;
+        // D2: batch >= 2 requests the bus; a lone prisoner
+        // keeps today's van. D3: no range gate — the nearest
+        // of the two bus stations serves the scene, and the
+        // ETA line + Cancel row are the honest out.
+        if (batch >= kPtxBatchMin) {
+            g_ptx.bus = 1;
+            g_ptx.busStation = CustodyBusNearest(sp.x, sp.y);
+            g_ptx.vehModel = kCustodyBusModel;
+            g_ptx.seats = 0; // read at first spawn (§2.2)
+            STREAMING::REQUEST_MODEL(kCustodyGuardModel);
+            // §2.4 kind line, ahead of option 3's ETA feed.
+            StrBuf feed;
+            feed.Add("Transport: prison bus dispatched from ");
+            feed.Add(kStations[kStationBus[g_ptx.busStation].station]
+                         .name);
+            Notify(feed.buf);
+        } else {
+            g_ptx.bus = 0;
+            g_ptx.busStation = -1;
+            g_ptx.vehModel = CustodyTransportVehModel(g_ptx.drop);
+            g_ptx.seats = 2;
+            // No feed line at request time for a van: the
+            // dispatch announcement is the ETA line, posted
+            // at spawn from the ACTUAL spawn distance
+            // (reliability round).
+        }
         g_ptx.stage = kPtxLoad;
         g_ptx.at = MISC::GET_GAME_TIMER() + kPtxLoadMs;
         STREAMING::REQUEST_MODEL(g_ptx.vehModel);
         STREAMING::REQUEST_MODEL(g_ptx.drvModel);
-        // No feed line at request time: the dispatch
-        // announcement is the ETA line, posted at spawn from
-        // the ACTUAL spawn distance (reliability round).
     } else {
         Notify("Transport will take this prisoner too");
     }
@@ -2186,20 +2496,61 @@ void CustodyTransportRequest(Ped subject) {
     e.state = kCustTransport;
     g_ptx.idx[g_ptx.count] = idx;
     g_ptx.ped[g_ptx.count] = subject;
+    g_ptx.seatOf[g_ptx.count] = PtxSeatFor(g_ptx.bus, g_ptx.count);
     ++g_ptx.count;
     CustodyLog("transport", &e, subject);
 }
-// One prisoner confirmed seated in the unit (either rear
-// seat — the warp can land him in the free one)?
+// One prisoner confirmed seated in the unit? Generalized
+// (prep §2.2): his assigned seat (seatOf) reads him — and,
+// as the shipped check allowed for the warp landing him in
+// the free rear seat, ANY passenger seat reading him also
+// confirms (the warp's landing seat is the game's choice).
 bool CustodyTransportSeated(int32_t i) {
     const Ped p = g_ptx.ped[i];
     if (!p || !g_ptx.veh) return false;
     ProbePhase2Natives();
     if (!g_p2n.seatPed) return false;
-    return VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, 1, false) ==
-               p ||
-           VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, 2, false) ==
-               p;
+    for (int32_t s = 0; s < kPtxMachineCap; ++s)
+        if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, s, false) ==
+            p)
+            return true;
+    return false;
+}
+// §2.1 step 4 fallback: the bus model failed its staged load
+// or the runtime seat read returned 0 — the job re-dispatches
+// as today's van flow, BEFORE anything has moved (this can
+// only trigger at the load leg). Prisoners beyond the van's
+// capacity are un-committed back to their pre-commit form
+// and stay for a follow-up request; the feed says so.
+void CustodyTransportBusFallback(int32_t now) {
+    Notify("Prison bus unavailable - van dispatched");
+    if (g_ptx.count > 2) {
+        Notify("Remaining prisoners need a second transport");
+        while (g_ptx.count > 2) {
+            --g_ptx.count;
+            CustodyTransportReturnPrisoner(g_ptx.count);
+            g_ptx.idx[g_ptx.count] = -1;
+            g_ptx.ped[g_ptx.count] = 0;
+            g_ptx.seatOf[g_ptx.count] = -1;
+        }
+    }
+    CustodyTransportDespawnUnit();
+    g_ptx.bus = 0;
+    g_ptx.busStation = -1;
+    g_ptx.vehModel = CustodyTransportVehModel(g_ptx.drop);
+    g_ptx.drvModel = CustodyTransportDriverModel(g_ptx.drop);
+    g_ptx.seats = 2;
+    for (int32_t i = 0; i < g_ptx.count; ++i)
+        g_ptx.seatOf[i] = PtxSeatFor(0, i);
+    g_ptx.spawnSet = 0;
+    STREAMING::REQUEST_MODEL(g_ptx.vehModel);
+    STREAMING::REQUEST_MODEL(g_ptx.drvModel);
+    g_ptx.stage = kPtxLoad;
+    g_ptx.at = now + kPtxLoadMs;
+    const int32_t idx0 = g_ptx.count > 0 ? g_ptx.idx[0] : -1;
+    if (idx0 >= 0 && idx0 < kCustodyCap)
+        CustodyLog("transport-bus-fallback", &g_custody[idx0],
+                   g_ptx.ped[0]);
 }
 // Watchdog re-route: the stuck unit despawns and a fresh one
 // spawns CLOSER through the staged load (the spawnSet point).
@@ -2263,6 +2614,19 @@ void CustodyTransportReroute(Ped officer, bool ready, int32_t now,
         sp = MakeVec(base.x, base.y, gz);
     }
     CustodyTransportDespawnUnit();
+    if (g_ptx.bus) {
+        // Prep §4: a re-route replaces the unit, and on a bus
+        // job the replacement spawns at the BUS STATION (the
+        // job's origin), not behind the officer. Committed
+        // prisoners are untouched either way — they are
+        // scene-side, and a re-route exists only BEFORE first
+        // arrival, when the bus is empty by construction.
+        const CustodyBusStationDef& bs =
+            kStationBus[g_ptx.busStation];
+        sp = MakeVec(bs.x, bs.y, bs.z);
+        sh = bs.heading;
+        STREAMING::REQUEST_MODEL(kCustodyGuardModel);
+    }
     g_ptx.spawnX = sp.x;
     g_ptx.spawnY = sp.y;
     g_ptx.spawnZ = sp.z;
@@ -2273,6 +2637,266 @@ void CustodyTransportReroute(Ped officer, bool ready, int32_t now,
     g_ptx.stage = kPtxLoad;
     g_ptx.at = now + kPtxLoadMs;
 }
+// ---------- option 2: the escorted handoff (prep §3) -------------------------
+// The chain replaces the shipped Walkup -> Loading span.
+// Per prisoner, in commit order: walk-to, take (the shipped
+// CustodyGrabAttach verbatim), walk-back to the vehicle's
+// loading door, load (the shipped enter/warp/confirm
+// ladder). The prisoner's entry stays kCustTransport for
+// the whole job — the machine owns him; the grab is a RAW
+// attach + the holding flag, never the kCustHeld state (the
+// supervision Held leg and the player's verb gates must not
+// take his tasks). The prisoner is NEVER un-presented by
+// the escort: no CustodyStripCuffs / CustodyUnpresent call
+// exists anywhere in this chain.
+// Progress sampler (§3.4): arm at each sub-leg's issue;
+// stuck = no net closing >= 1.0 m over a 4 s window while
+// still outside the sub-leg's arrival radius, OR the sub-
+// leg's absolute cap. PtxEscortFallback is the HARD RULE:
+// any escort failure reverts the CURRENT prisoner only to
+// today's direct load; a failure is per-prisoner, never
+// per-job, and no failure path strands a prisoner.
+void PtxEscortArmSampler(float d, int32_t now) {
+    g_ptx.escLastD = d;
+    g_ptx.escSampleAt = now;
+    g_ptx.escMiss = 0;
+    g_ptx.escNext = now + 500;
+}
+bool PtxEscortStuck(float d, float arriveR, int32_t now) {
+    if (d < g_ptx.escLastD - kPtxEscProgressM) {
+        g_ptx.escLastD = d;
+        g_ptx.escSampleAt = now;
+    }
+    return d > arriveR && now - g_ptx.escSampleAt >= kPtxEscStuckMs;
+}
+// The vehicle's loading-door point: its coords offset to
+// the rear-left in its own frame (the tree's offset idiom;
+// the rear offset scales with the vehicle's own length via
+// GET_MODEL_DIMENSIONS, the Backup park-point pattern, so
+// the bus's door is at the bus's rear, not its middle).
+Vector3 PtxDoorPoint() {
+    const Vector3 vp = ENTITY::GET_ENTITY_COORDS(g_ptx.veh, false);
+    ProbeStopNatives();
+    if (!g_sn.offset) return vp;
+    float back = 2.0f;
+    ProbePhase2Natives();
+    if (g_p2n.modelDims) {
+        Vector3 mn{}, mx{};
+        MISC::GET_MODEL_DIMENSIONS(
+            uint32_t(ENTITY::GET_ENTITY_MODEL(g_ptx.veh)), &mn, &mx);
+        if (mx.y - mn.y > 1.0f) back = (mx.y - mn.y) * 0.5f - 0.8f;
+        if (back < 1.0f) back = 1.0f;
+    }
+    return ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+        g_ptx.veh, MakeVec(-1.2f, -back, 0.0f));
+}
+// Begin (or restart) the walk-to for ped[loading]. A §3.2
+// prisoner still seated in the officer's car is collected
+// from that car: escFromCar marks the collection and the
+// EscortTo leg runs its exit-into-the-grab sub-step.
+void PtxEscortBeginTo(int32_t now) {
+    g_ptx.stage = kPtxEscortTo;
+    g_ptx.escStep = 0;
+    g_ptx.step = 0;
+    g_ptx.escRetried = 0;
+    g_ptx.holding = 0;
+    const int32_t i = g_ptx.loading;
+    const int32_t idx = (i >= 0 && i < g_ptx.count) ? g_ptx.idx[i] : -1;
+    g_ptx.escFromCar =
+        (idx >= 0 && idx < kCustodyCap && g_custody[idx].veh &&
+         g_custody[idx].veh != g_ptx.veh)
+            ? 1
+            : 0;
+    const Ped esc = PtxEscort();
+    const Ped prisoner = (i >= 0 && i < g_ptx.count) ? g_ptx.ped[i] : 0;
+    if (esc && prisoner && ENTITY::DOES_ENTITY_EXIST(prisoner)) {
+        ProbeCustodyNatives();
+        if (g_cun.goToEnt)
+            TASK::TASK_GO_TO_ENTITY(esc, prisoner, -1, 1.2f, 1.0f,
+                                    2.0f, 0);
+        const float d = StopDist2D(
+            ENTITY::GET_ENTITY_COORDS(esc, false),
+            ENTITY::GET_ENTITY_COORDS(prisoner, false));
+        PtxEscortArmSampler(d, now);
+    } else {
+        PtxEscortArmSampler(0.0f, now);
+    }
+    g_ptx.escAt = now + kPtxWalkTimeoutMs;
+}
+// The shipped direct load for prisoner i, entered from the
+// escort fallback (this prisoner only) or when no escort is
+// available: the enter task into his assigned seat, then
+// the EscortLoad ladder (6 s -> warp -> 3 s confirmation).
+void PtxEscortDirectLoad(int32_t now) {
+    const int32_t i = g_ptx.loading;
+    g_ptx.stage = kPtxEscortLoad;
+    g_ptx.step = 0;
+    g_ptx.at = now + kPtxEnterMs;
+    const Ped prisoner = (i >= 0 && i < g_ptx.count) ? g_ptx.ped[i] : 0;
+    ProbeCustodyNatives();
+    if (prisoner && ENTITY::DOES_ENTITY_EXIST(prisoner)) {
+        if (g_cun.enterVeh)
+            TASK::TASK_ENTER_VEHICLE(prisoner, g_ptx.veh, -1,
+                                     g_ptx.seatOf[i], 2.0f, 0, nullptr);
+        else if (g_cun.warpIn)
+            TASK::TASK_WARP_PED_INTO_VEHICLE(prisoner, g_ptx.veh,
+                                             g_ptx.seatOf[i]);
+    }
+}
+// §3.4 revert point: detach if attached (the prisoner
+// stands wherever he is — on the ground, custody-owned,
+// state still kCustTransport, cuff package untouched),
+// log the verdict (silent in feed, D6), then run today's
+// direct load for him. leg: 0 = walk-to, 1 = walk-back,
+// 2 = escort return / no escort available.
+void PtxEscortFallback(int32_t now, int32_t leg) {
+    const int32_t i = g_ptx.loading;
+    const Ped prisoner = (i >= 0 && i < g_ptx.count) ? g_ptx.ped[i] : 0;
+    PtxEscortDetach();
+    if (prisoner) CustodyTransportEscortFallbackLog(prisoner, leg);
+    PtxEscortDirectLoad(now);
+}
+// The take (§3.1 step 2): the escort is within the shipped
+// walkup arrival read (2.5 m) of the prisoner. The shipped
+// grab's exact sequence: clear the standing task first,
+// attach verbatim, then the cuff package re-asserts OVER
+// the attach when wanted. An uncuffed prisoner presents
+// nothing — the attach alone carries him (the shipped
+// "grab survives uncuff" rule, inherited). An attach probe
+// miss is an escort failure like any other: fallback.
+void PtxEscortTake(int32_t now) {
+    const int32_t i = g_ptx.loading;
+    const int32_t idx = g_ptx.idx[i];
+    const Ped prisoner = g_ptx.ped[i];
+    CustodyEntry& e = g_custody[idx];
+    ProbeStopNatives();
+    if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(prisoner);
+    if (!CustodyGrabAttach(e, PtxEscort())) {
+        PtxEscortFallback(now, 0);
+        return;
+    }
+    g_ptx.holding = 1;
+    if (CustodyCuffWanted(e)) {
+        CustodyPresent(e, true);
+        if (e.pflags & kPresPoseIssued) e.presented = 1;
+    }
+    // Walk-back: escort (prisoner attached at his side) to
+    // the vehicle's loading-door point. The prisoner moves
+    // by construction — his task slot is empty by design,
+    // so no prisoner-side task conflict can exist here.
+    const Vector3 door = PtxDoorPoint();
+    g_ptx.destX = door.x;
+    g_ptx.destY = door.y;
+    g_ptx.destZ = door.z;
+    const Ped esc = PtxEscort();
+    ProbeCustodyNatives();
+    if (g_cun.goToCoord)
+        TASK::TASK_GO_TO_COORD_ANY_MEANS(esc, door, 1.0f, 0, false,
+                                         0, -1.0f);
+    else if (g_cun.goToEnt)
+        TASK::TASK_GO_TO_ENTITY(esc, g_ptx.veh, -1, 1.2f, 1.0f,
+                                2.0f, 0);
+    const float d = StopDist2D(ENTITY::GET_ENTITY_COORDS(esc, false),
+                               door);
+    PtxEscortArmSampler(d, now);
+    g_ptx.stage = kPtxEscortBack;
+    g_ptx.escStep = 0;
+    g_ptx.escAt = now + kPtxEscortBackMs;
+}
+// §3.2 un-commit: the exit from the officer's car did not
+// read within the deadline. The escort does NOT force a
+// warp out of the player's car in v1 — the prisoner goes
+// back to his seated entry (state only; the entry was
+// never touched otherwise) and the job continues with its
+// remaining prisoners; if he was the only one, the job
+// fails clean with its named feed.
+void PtxEscortUncommitCar(int32_t now) {
+    const int32_t i = g_ptx.loading;
+    const int32_t idx = g_ptx.idx[i];
+    if (idx >= 0 && idx < kCustodyCap) {
+        CustodyEntry& e = g_custody[idx];
+        if (e.state == kCustTransport && e.ped == g_ptx.ped[i])
+            e.state = kCustSeated;
+        CustodyLog("transport-collect-miss", &e, g_ptx.ped[i]);
+    }
+    for (int32_t j = i + 1; j < g_ptx.count; ++j) {
+        g_ptx.idx[j - 1] = g_ptx.idx[j];
+        g_ptx.ped[j - 1] = g_ptx.ped[j];
+        g_ptx.seatOf[j - 1] = g_ptx.seatOf[j];
+    }
+    --g_ptx.count;
+    g_ptx.idx[g_ptx.count] = -1;
+    g_ptx.ped[g_ptx.count] = 0;
+    g_ptx.seatOf[g_ptx.count] = -1;
+    g_ptx.escFromCar = 0;
+    if (g_ptx.count == 0 || g_ptx.loading >= g_ptx.count) {
+        Notify("Transport could not collect the prisoner");
+        CustodyTransportFail(true);
+        return;
+    }
+    PtxEscortBeginTo(now);
+}
+// Collection finished: the van's driver re-enters through
+// the shipped Reenter leg; the bus's escort returns to a
+// seat through EscortRet (its driver never left).
+void PtxCollectionDone(int32_t now) {
+    if (g_ptx.bus) {
+        g_ptx.stage = kPtxEscortRet;
+        g_ptx.escStep = 0;
+        g_ptx.step = 0;
+        // His seat: the first free passenger seat (his spawn
+        // seat 0 may have been taken by the first prisoner —
+        // prisoners assign from seat 0 per §2.2; the escort
+        // takes what the batch left).
+        int32_t seat = -1;
+        ProbePhase2Natives();
+        if (g_p2n.seatPed && g_ptx.escort) {
+            const int32_t maxS =
+                g_ptx.seats > 0 ? g_ptx.seats : kPtxMachineCap;
+            for (int32_t s = 0; s < maxS; ++s)
+                if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, s,
+                                                     false) == 0) {
+                    seat = s;
+                    break;
+                }
+        }
+        g_ptx.escSeat = seat;
+        if (seat >= 0) {
+            ProbeCustodyNatives();
+            if (g_cun.enterVeh)
+                TASK::TASK_ENTER_VEHICLE(g_ptx.escort, g_ptx.veh, -1,
+                                         seat, 2.0f, 0, nullptr);
+            else if (g_cun.warpIn)
+                TASK::TASK_WARP_PED_INTO_VEHICLE(g_ptx.escort,
+                                                 g_ptx.veh, seat);
+        }
+        g_ptx.escAt = now + kPtxEscortRetMs;
+        g_ptx.at = now + kPtxEnterMs;
+        return;
+    }
+    ProbeCustodyNatives();
+    if (g_cun.enterVeh && g_ptx.driver)
+        TASK::TASK_ENTER_VEHICLE(g_ptx.driver, g_ptx.veh, -1, -1,
+                                 2.0f, 0, nullptr);
+    else if (g_cun.warpIn && g_ptx.driver)
+        TASK::TASK_WARP_PED_INTO_VEHICLE(g_ptx.driver, g_ptx.veh, -1);
+    g_ptx.stage = kPtxReenter;
+    g_ptx.step = 0;
+    g_ptx.at = now + kPtxEnterMs;
+}
+// One prisoner confirmed loaded (EscortLoad's confirm):
+// advance in commit order — the next prisoner's escort
+// starts from the vehicle, exactly as shipped sequential
+// loading read — or finish the collection.
+void PtxEscortLoaded(int32_t now) {
+    ++g_ptx.loading;
+    g_ptx.escRetried = 0;
+    g_ptx.holding = 0;
+    g_ptx.step = 0;
+    if (g_ptx.loading < g_ptx.count) PtxEscortBeginTo(now);
+    else PtxCollectionDone(now);
+}
+
 void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
     if (g_ptx.stage == kPtxIdle) return;
     ProbeStopNatives();
@@ -2321,17 +2945,36 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 // the new lead instead of walking to the
                 // removed prisoner's position until the 20 s
                 // timeout.
-                if (g_ptx.stage == kPtxLoading &&
+                if ((g_ptx.stage == kPtxLoading ||
+                     g_ptx.stage == kPtxEscortTo ||
+                     g_ptx.stage == kPtxEscortBack ||
+                     g_ptx.stage == kPtxEscortLoad) &&
                     i == g_ptx.loading) {
+                    // The removed prisoner IS the one the
+                    // live escort sub-state describes: detach
+                    // him if he was held, and restart the
+                    // collection for the prisoner who shifts
+                    // into his slot (fresh escort, below).
+                    if (g_ptx.holding) PtxEscortDetach();
                     g_ptx.step = 0;
                     g_ptx.at = now + kPtxEnterMs;
+                    if (g_ptx.stage != kPtxLoading) {
+                        // escStep 99: the EscortTo leg re-
+                        // issues the walk for the shifted
+                        // prisoner on its next tick (the
+                        // compaction below has not run yet).
+                        g_ptx.stage = kPtxEscortTo;
+                        g_ptx.escStep = 99;
+                    }
                 } else if (g_ptx.stage == kPtxWalkup && i == 0) {
                     g_ptx.step = 0;
+                    g_ptx.escStep = 0;
                     g_ptx.at = now;
                 }
                 for (int32_t j = i + 1; j < g_ptx.count; ++j) {
                     g_ptx.idx[j - 1] = g_ptx.idx[j];
                     g_ptx.ped[j - 1] = g_ptx.ped[j];
+                    g_ptx.seatOf[j - 1] = g_ptx.seatOf[j];
                 }
                 --g_ptx.count;
                 if (g_ptx.loading > i && g_ptx.loading > 0)
@@ -2347,13 +2990,21 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
     switch (g_ptx.stage) {
         case kPtxLoad: {
             if (!STREAMING::HAS_MODEL_LOADED(g_ptx.vehModel) ||
-                !STREAMING::HAS_MODEL_LOADED(g_ptx.drvModel)) {
+                !STREAMING::HAS_MODEL_LOADED(g_ptx.drvModel) ||
+                (g_ptx.bus &&
+                 !STREAMING::HAS_MODEL_LOADED(kCustodyGuardModel))) {
                 if (now > g_ptx.at) {
                     STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
                         g_ptx.vehModel);
                     STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
                         g_ptx.drvModel);
-                    CustodyTransportFail(false);
+                    if (g_ptx.bus)
+                        STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+                            kCustodyGuardModel);
+                    // §2.1 step 4: a bus that never streams
+                    // re-dispatches as a van, never a fail.
+                    if (g_ptx.bus) CustodyTransportBusFallback(now);
+                    else CustodyTransportFail(false);
                 }
                 return;
             }
@@ -2363,11 +3014,20 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 ENTITY::GET_ENTITY_HEADING(officer);
             if (g_ptx.spawnSet) {
                 // A re-route replacement: the closer point the
-                // watchdog picked, with its node heading.
+                // watchdog picked, with its node heading (for a
+                // bus job, the bus station — §4).
                 sp = MakeVec(g_ptx.spawnX, g_ptx.spawnY,
                              g_ptx.spawnZ);
                 spawnHeading = g_ptx.spawnH;
                 g_ptx.spawnSet = 0;
+            } else if (g_ptx.bus) {
+                // The bus spawns AT its authored station point
+                // (prep §2.1): it is a station vehicle. The van
+                // keeps the officer-relative spawn below.
+                const CustodyBusStationDef& bs =
+                    kStationBus[g_ptx.busStation];
+                sp = MakeVec(bs.x, bs.y, bs.z);
+                spawnHeading = bs.heading;
             } else {
                 CustodyTransportSpawnPoint(officer, sp);
             }
@@ -2378,6 +3038,9 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
             if (!nv) {
                 STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
                     g_ptx.drvModel);
+                if (g_ptx.bus)
+                    STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+                        kCustodyGuardModel);
                 CustodyTransportFail(false);
                 return;
             }
@@ -2391,6 +3054,9 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 false);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_ptx.drvModel);
             if (!drv) {
+                if (g_ptx.bus)
+                    STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+                        kCustodyGuardModel);
                 CustodyTransportFail(false);
                 return;
             }
@@ -2400,6 +3066,75 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
             if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(drv, true);
             if (g_sn.blockEvents)
                 PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(drv, true);
+            if (g_ptx.bus) {
+                // The bus's second crew ped (§3.3, D7): the
+                // escort officer, a prisguard in passenger
+                // seat 0, the driver treatment verbatim. The
+                // driver stays seated for the whole job.
+                const Ped esc = PED::CREATE_PED_INSIDE_VEHICLE(
+                    nv, kCustodyPedType, kCustodyGuardModel, 0,
+                    false, false);
+                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+                    kCustodyGuardModel);
+                if (!esc) {
+                    CustodyTransportFail(false);
+                    return;
+                }
+                g_ptx.escort = esc;
+                if (g_p2n.mission)
+                    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(esc, true,
+                                                         true);
+                if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(esc, true);
+                if (g_sn.blockEvents)
+                    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(esc,
+                                                              true);
+                // The seat read (§2.2): once per session, at
+                // the first bus spawn, logged — all capacity
+                // math uses min(batch cap, this read).
+                ProbeCustodyNatives();
+                if (!g_ptxBusSeatsRead && g_cun.maxPass) {
+                    g_ptxBusSeats =
+                        VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(
+                            nv);
+                    g_ptxBusSeatsRead = true;
+                    char line[96];
+                    int len = 0;
+                    line[0] = '\0';
+                    LogCat(line, len, 96, "transport bus seats=");
+                    LogNum(line, len, 96, g_ptxBusSeats);
+                    StopLogCp(line);
+                }
+                if (g_ptxBusSeatsRead) {
+                    if (g_ptxBusSeats <= 0) {
+                        // §2.1 step 4: a zero seat read re-
+                        // dispatches the job as a van.
+                        CustodyTransportBusFallback(now);
+                        return;
+                    }
+                    g_ptx.seats = g_ptxBusSeats;
+                    // The read caps the batch: prisoners past
+                    // the vehicle's own seats are un-committed
+                    // back to their pre-commit form and stay
+                    // for a follow-up request.
+                    while (g_ptx.count > g_ptx.seats) {
+                        --g_ptx.count;
+                        CustodyTransportReturnPrisoner(g_ptx.count);
+                        g_ptx.idx[g_ptx.count] = -1;
+                        g_ptx.ped[g_ptx.count] = 0;
+                        g_ptx.seatOf[g_ptx.count] = -1;
+                    }
+                    if (g_ptx.count == 0) {
+                        CustodyTransportFail(true);
+                        return;
+                    }
+                } else {
+                    // The read's probe missed: the machine cap
+                    // stands in (documented limit — the count
+                    // is hardware's verdict when the probe
+                    // lands, and it did not land).
+                    g_ptx.seats = kPtxMachineCap;
+                }
+            }
             const Vector3 op =
                 ENTITY::GET_ENTITY_COORDS(officer, false);
             CustodyTransportDrive(op.x, op.y, op.z,
@@ -2458,11 +3193,15 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 if (g_sn.fwdSpeed)
                     VEHICLE::SET_VEHICLE_FORWARD_SPEED(g_ptx.veh,
                                                        0.0f);
-                if (g_sn.leaveVeh)
-                    TASK::TASK_LEAVE_VEHICLE(g_ptx.driver, g_ptx.veh,
-                                             0);
+                // The escort leaves the unit; the driver of a
+                // BUS stays seated (§3.3) — only the van's
+                // driver exits, as shipped.
+                const Ped esc = PtxEscort();
+                if (g_sn.leaveVeh && esc)
+                    TASK::TASK_LEAVE_VEHICLE(esc, g_ptx.veh, 0);
                 g_ptx.stage = kPtxWalkup;
                 g_ptx.step = 0;
+                g_ptx.escStep = 0;
                 g_ptx.at = now;
             } else {
                 // Arrival watchdog (2026-10-20): the leg is
@@ -2493,95 +3232,215 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
             return;
         }
         case kPtxWalkup: {
-            const bool drvOk =
-                g_ptx.driver && ENTITY::DOES_ENTITY_EXIST(g_ptx.driver);
-            if (!drvOk) {
+            // The arrival bridge (prep §3.6): the escort is
+            // out of the unit, then the first walk-to issues
+            // (PtxEscortBeginTo). The bridge's own timeout is
+            // the shipped walk timeout: an escort who never
+            // gets out degrades the current prisoner to the
+            // direct load (§3.4) instead of stranding him.
+            if (!g_ptx.driver ||
+                !ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
                 CustodyTransportFail(false);
                 return;
             }
-            if (g_ptx.step == 0) {
-                if (g_p2n.inAnyVeh &&
-                    !PED::IS_PED_IN_ANY_VEHICLE(g_ptx.driver, false)) {
-                    ProbeCustodyNatives();
-                    if (g_cun.goToEnt && g_ptx.ped[0])
-                        TASK::TASK_GO_TO_ENTITY(g_ptx.driver,
-                                                g_ptx.ped[0], -1,
-                                                1.2f, 1.0f, 2.0f, 0);
-                    g_ptx.step = 1;
-                }
-            } else {
-                const Ped lead = g_ptx.ped[g_ptx.loading];
-                if (lead && ENTITY::DOES_ENTITY_EXIST(lead)) {
-                    const float d = StopDist2D(
-                        ENTITY::GET_ENTITY_COORDS(g_ptx.driver, false),
-                        ENTITY::GET_ENTITY_COORDS(lead, false));
-                    if (d <= 2.5f) {
-                        g_ptx.stage = kPtxLoading;
-                        g_ptx.step = 0;
-                        g_ptx.at = now + kPtxEnterMs;
-                        ProbeCustodyNatives();
-                        if (g_cun.enterVeh)
-                            TASK::TASK_ENTER_VEHICLE(
-                                lead, g_ptx.veh, -1,
-                                g_ptx.loading + 1, 2.0f, 0, nullptr);
-                        else if (g_cun.warpIn)
-                            TASK::TASK_WARP_PED_INTO_VEHICLE(
-                                lead, g_ptx.veh, g_ptx.loading + 1);
-                    }
-                }
+            if (g_ptx.bus && !PtxEscortValid()) {
+                // The bus lost its escort before collection:
+                // the prisoners load directly (the driver
+                // still delivers them).
+                PtxEscortFallback(now, 2);
+                return;
             }
-            if (g_ptx.stage == kPtxWalkup &&
-                now - g_ptx.at > kPtxWalkTimeoutMs) {
-                // The walk failed; the boarding warp fallback
-                // still completes the load.
-                g_ptx.stage = kPtxLoading;
-                g_ptx.step = 0;
-                g_ptx.at = now + kPtxEnterMs;
+            if (g_ptx.step == 0) {
+                const Ped esc = PtxEscort();
+                if (g_p2n.inAnyVeh &&
+                    !PED::IS_PED_IN_ANY_VEHICLE(esc, false)) {
+                    PtxEscortBeginTo(now);
+                    return;
+                }
+                if (now - g_ptx.at > kPtxWalkTimeoutMs) {
+                    PtxEscortFallback(now, 2);
+                    return;
+                }
             }
             return;
         }
-        case kPtxLoading: {
+        case kPtxEscortTo: {
+            if (g_ptx.escStep == 99) { // validation re-issue
+                PtxEscortBeginTo(now);
+                return;
+            }
+            const int32_t i = g_ptx.loading;
+            const Ped prisoner = g_ptx.ped[i];
+            if (!prisoner || !ENTITY::DOES_ENTITY_EXIST(prisoner)) {
+                CustodyTransportFail(false);
+                return;
+            }
+            if (!g_ptx.driver ||
+                !ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
+                CustodyTransportFail(false);
+                return;
+            }
+            if (!PtxEscortValid()) {
+                // No escort to walk with: this prisoner (and,
+                // by the same check on their turns, the rest)
+                // loads directly — the fallback shape.
+                PtxEscortFallback(now, 2);
+                return;
+            }
+            const Ped esc = PtxEscort();
+            const float d = StopDist2D(
+                ENTITY::GET_ENTITY_COORDS(esc, false),
+                ENTITY::GET_ENTITY_COORDS(prisoner, false));
+            if (g_ptx.escStep == 0) {
+                // Walking to the prisoner. A §3.2 prisoner
+                // still in the officer's car is walked to at
+                // his car; within the arrival read the exit
+                // sub-step runs.
+                ProbePhase2Natives();
+                const bool inVeh =
+                    g_p2n.inAnyVeh &&
+                    PED::IS_PED_IN_ANY_VEHICLE(prisoner, false);
+                if (g_ptx.escFromCar && inVeh) {
+                    if (d <= kPtxEscArriveM) {
+                        const int32_t idx = g_ptx.idx[i];
+                        if (g_sn.leaveVeh && idx >= 0 &&
+                            idx < kCustodyCap && g_custody[idx].veh)
+                            TASK::TASK_LEAVE_VEHICLE(
+                                prisoner, g_custody[idx].veh, 0);
+                        g_ptx.escStep = 1;
+                        g_ptx.escAt = now + kPtxExitMs;
+                    } else if (PtxEscortStuck(d, kPtxEscArriveM,
+                                              now) ||
+                               now > g_ptx.escAt) {
+                        // The escort cannot reach the car: the
+                        // prisoner was never extracted, so he
+                        // simply un-commits back to his seat.
+                        PtxEscortUncommitCar(now);
+                    }
+                    return;
+                }
+                if (d <= kPtxEscArriveM) {
+                    PtxEscortTake(now);
+                    return;
+                }
+                if (PtxEscortStuck(d, kPtxEscArriveM, now) ||
+                    now > g_ptx.escAt)
+                    PtxEscortFallback(now, 0);
+                return;
+            }
+            // escStep 1: the §3.2 exit is in flight. Out of
+            // the car, the escort takes him at the car door
+            // (§3.1 step 3 resumes); the deadline un-commits
+            // him — no warp out of the player's car in v1.
+            {
+                ProbePhase2Natives();
+                const bool inVeh =
+                    g_p2n.inAnyVeh &&
+                    PED::IS_PED_IN_ANY_VEHICLE(prisoner, false);
+                if (!inVeh) {
+                    if (d <= kPtxEscArriveM) {
+                        PtxEscortTake(now);
+                    } else {
+                        // Out but not beside the escort: walk
+                        // the last metres as a standing take.
+                        g_ptx.escStep = 0;
+                        g_ptx.escFromCar = 0;
+                        ProbeCustodyNatives();
+                        if (g_cun.goToEnt)
+                            TASK::TASK_GO_TO_ENTITY(esc, prisoner,
+                                                    -1, 1.2f, 1.0f,
+                                                    2.0f, 0);
+                        PtxEscortArmSampler(d, now);
+                        g_ptx.escAt = now + kPtxWalkTimeoutMs;
+                    }
+                    return;
+                }
+                if (now > g_ptx.escAt) {
+                    PtxEscortUncommitCar(now);
+                    return;
+                }
+            }
+            return;
+        }
+        case kPtxEscortBack: {
+            const int32_t i = g_ptx.loading;
+            const Ped prisoner = g_ptx.ped[i];
+            if (!prisoner || !ENTITY::DOES_ENTITY_EXIST(prisoner)) {
+                CustodyTransportFail(false);
+                return;
+            }
+            if (!g_ptx.driver ||
+                !ENTITY::DOES_ENTITY_EXIST(g_ptx.driver)) {
+                CustodyTransportFail(false);
+                return;
+            }
+            if (!PtxEscortValid()) {
+                PtxEscortFallback(now, 1);
+                return;
+            }
+            const Ped esc = PtxEscort();
+            const Vector3 door =
+                MakeVec(g_ptx.destX, g_ptx.destY, g_ptx.destZ);
+            const float d = StopDist2D(
+                ENTITY::GET_ENTITY_COORDS(esc, false), door);
+            // The attach watchdog (§3.4): on the 500 ms
+            // sample beat, two consecutive samples unattached
+            // spend ONE re-attach (the Held leg's rule); a
+            // second loss is a sub-leg failure.
+            ProbeCustodyNatives();
+            if (g_ptx.holding && g_cun.attachedTo &&
+                now >= g_ptx.escNext) {
+                g_ptx.escNext = now + 500;
+                if (ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(prisoner,
+                                                         esc)) {
+                    g_ptx.escMiss = 0;
+                } else if (++g_ptx.escMiss >= 2) {
+                    g_ptx.escMiss = 0;
+                    if (!g_ptx.escRetried) {
+                        g_ptx.escRetried = 1;
+                        const int32_t idx = g_ptx.idx[i];
+                        if (idx >= 0 && idx < kCustodyCap &&
+                            !CustodyGrabAttach(g_custody[idx], esc))
+                            g_ptx.holding = 0;
+                    } else {
+                        PtxEscortFallback(now, 1);
+                        return;
+                    }
+                }
+            }
+            if (d <= kPtxEscDoorM) {
+                // At the door: detach, then the shipped load.
+                PtxEscortDetach();
+                PtxEscortDirectLoad(now);
+                return;
+            }
+            if (PtxEscortStuck(d, kPtxEscDoorM, now) ||
+                now > g_ptx.escAt)
+                PtxEscortFallback(now, 1);
+            return;
+        }
+        case kPtxEscortLoad: {
+            // The shipped Loading ladder, generalized to the
+            // assigned seat (prep §3.1 step 4): confirm, else
+            // at the deadline warp (step 0 -> 1), then one
+            // confirmation beat — a prisoner still not seated
+            // after the warp fails the JOB clean as today
+            // (the shipped all-or-nothing failure, §2.5).
             const int32_t i = g_ptx.loading;
             if (i >= g_ptx.count) {
-                // All aboard: the driver gets back in.
-                ProbeCustodyNatives();
-                if (g_cun.enterVeh && g_ptx.driver)
-                    TASK::TASK_ENTER_VEHICLE(g_ptx.driver, g_ptx.veh,
-                                             -1, -1, 2.0f, 0, nullptr);
-                else if (g_cun.warpIn && g_ptx.driver)
-                    TASK::TASK_WARP_PED_INTO_VEHICLE(g_ptx.driver,
-                                                     g_ptx.veh, -1);
-                g_ptx.stage = kPtxReenter;
-                g_ptx.step = 0;
-                g_ptx.at = now + kPtxEnterMs;
+                PtxCollectionDone(now);
                 return;
             }
             if (CustodyTransportSeated(i)) {
-                ++g_ptx.loading;
-                g_ptx.step = 0;
-                g_ptx.at = now + kPtxEnterMs;
-                if (g_ptx.loading < g_ptx.count) {
-                    const Ped next = g_ptx.ped[g_ptx.loading];
-                    ProbeCustodyNatives();
-                    if (g_cun.enterVeh && next)
-                        TASK::TASK_ENTER_VEHICLE(
-                            next, g_ptx.veh, -1, g_ptx.loading + 1,
-                            2.0f, 0, nullptr);
-                    else if (g_cun.warpIn && next)
-                        TASK::TASK_WARP_PED_INTO_VEHICLE(
-                            next, g_ptx.veh, g_ptx.loading + 1);
-                }
+                PtxEscortLoaded(now);
                 return;
             }
             if (now >= g_ptx.at) {
-                // The prep's warp fallback (step 0 -> 1), then
-                // one confirmation beat: a prisoner still not
-                // seated after the warp fails the call clean.
                 if (g_ptx.step == 0) {
                     ProbeCustodyNatives();
                     if (g_cun.warpIn && g_ptx.ped[i]) {
                         TASK::TASK_WARP_PED_INTO_VEHICLE(
-                            g_ptx.ped[i], g_ptx.veh, i + 1);
+                            g_ptx.ped[i], g_ptx.veh, g_ptx.seatOf[i]);
                         g_ptx.step = 1;
                         g_ptx.at = now + 3000;
                     } else {
@@ -2593,6 +3452,60 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                     return;
                 }
             }
+            return;
+        }
+        case kPtxEscortRet: {
+            // The bus escort returns to his seat (the enter
+            // task + warp fallback, the Reenter leg's shape
+            // applied to him) before the job proceeds to the
+            // dropoff. No free seat or a lost escort never
+            // strands the batch: the job drives on — the
+            // escort is released with the unit at job end.
+            const bool escOk = PtxEscortValid();
+            bool inVeh = false;
+            if (escOk && g_ptx.escSeat >= 0) {
+                ProbePhase2Natives();
+                inVeh = g_p2n.seatPed &&
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            g_ptx.veh, g_ptx.escSeat, false) ==
+                            g_ptx.escort;
+            }
+            if (inVeh || !escOk || g_ptx.escSeat < 0) {
+                const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
+                CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
+                g_ptx.stage = kPtxToDrop;
+                g_ptx.at = now;
+                return;
+            }
+            if (now >= g_ptx.at) {
+                if (g_ptx.step == 0) {
+                    ProbeCustodyNatives();
+                    if (g_cun.warpIn && g_ptx.escort) {
+                        TASK::TASK_WARP_PED_INTO_VEHICLE(
+                            g_ptx.escort, g_ptx.veh, g_ptx.escSeat);
+                        g_ptx.step = 1;
+                        g_ptx.at = now + 3000;
+                    } else {
+                        const CustodyDropDef& d =
+                            kCustodyDrops[g_ptx.drop];
+                        CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
+                        g_ptx.stage = kPtxToDrop;
+                        g_ptx.at = now;
+                    }
+                } else {
+                    const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
+                    CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
+                    g_ptx.stage = kPtxToDrop;
+                    g_ptx.at = now;
+                }
+            }
+            return;
+        }
+        case kPtxLoading: {
+            // Retired stage (option 2): no transition enters
+            // it. If a stale state ever lands here, route it
+            // into the escort load ladder rather than stall.
+            PtxEscortDirectLoad(now);
             return;
         }
         case kPtxReenter: {
@@ -2641,11 +3554,13 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                     VEHICLE::SET_VEHICLE_FORWARD_SPEED(g_ptx.veh,
                                                        0.0f);
                 // Delivery: every committed prisoner books
-                // through the same write as a hand-over.
+                // through the same write as a hand-over —
+                // each passenger through the same
+                // CustodyBookRecord path, so the booking
+                // truthfulness gate applies per prisoner.
                 const int32_t n = g_ptx.count;
-                int32_t idxs[2];
-                idxs[0] = g_ptx.idx[0];
-                idxs[1] = g_ptx.idx[1];
+                int32_t idxs[kPtxMachineCap];
+                for (int32_t i = 0; i < n; ++i) idxs[i] = g_ptx.idx[i];
                 for (int32_t i = 0; i < n; ++i)
                     CustodyBookRecord(idxs[i], 2);
                 g_ptx.count = 0;
@@ -2676,9 +3591,9 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                     // Stuck twice: deliver in place rather than
                     // strand prisoners in a van forever.
                     const int32_t n = g_ptx.count;
-                    int32_t idxs[2];
-                    idxs[0] = g_ptx.idx[0];
-                    idxs[1] = g_ptx.idx[1];
+                    int32_t idxs[kPtxMachineCap];
+                    for (int32_t i = 0; i < n; ++i)
+                        idxs[i] = g_ptx.idx[i];
                     for (int32_t i = 0; i < n; ++i)
                         CustodyBookRecord(idxs[i], 2);
                     g_ptx.count = 0;
@@ -2708,7 +3623,7 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
             if (d > kPtxDespawnDist || now - g_ptx.at > kPtxDepartMs) {
                 ProbeStopNatives();
                 if (g_sn.pedDone) {
-                    for (int32_t i = 0; i < 2; ++i) {
+                    for (int32_t i = 0; i < kPtxMachineCap; ++i) {
                         Ped p = g_ptx.ped[i];
                         if (p && ENTITY::DOES_ENTITY_EXIST(p))
                             ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
@@ -3378,6 +4293,74 @@ bool CustodyTransportSelfTest() {
         g_ptx.step = 0;
         g_ptx.stage = kPtxToDrop; // the loaded leg: locked
         ok = !CustodyTransportCancellable();
+    }
+    g_ptx = saved;
+    return ok;
+}
+// Transport options 1+2 (2026-10-29): the bus table's
+// exactness against stations.xml (2 entries — Paleto Bay
+// station 7 and LSIA station 9, positions + headings
+// verbatim), the nearest-station math landing on its own
+// points, the seat-order mapping (van 1/2 shipped; bus
+// sequential from 0), the batch/scene constants (D1(a)/D2:
+// threshold 2, radius 30 m, registry NOT raised), the
+// escort stage constants standing clear of the shipped
+// stage values, and the PtxEscort() accessor's van/bus
+// resolution on a zeroed machine (driver escorts a van job;
+// the second ped escorts a bus job). Native-free: the
+// machine struct is poked and restored whole.
+bool CustodyBusSelfTest() {
+    if (kStationBusCount != 2) return false;
+    if (kCustodyCap != 4) return false; // D1(a): not raised
+    if (kPtxBatchMin != 2) return false;
+    if (kPtxSceneRadius != 30.0f) return false;
+    if (kCustodyBusModel != 0x885F3671u) return false; // pbus
+    const CustodyBusStationDef& pb = kStationBus[0];
+    if (pb.station != 7 || pb.x != -458.76f || pb.y != 6019.04f ||
+        pb.z != 31.60f || pb.heading != 314.0f)
+        return false;
+    const CustodyBusStationDef& la = kStationBus[1];
+    if (la.station != 9 || la.x != -861.22f || la.y != -2346.49f ||
+        la.z != 14.21f || la.heading != 86.0f)
+        return false;
+    if (CustodyBusNearest(-458.76f, 6019.04f) != 0) return false;
+    if (CustodyBusNearest(-861.22f, -2346.49f) != 1) return false;
+    if (CustodyBusNearest(479.84f, -1021.21f) != 1) return false;
+    if (PtxSeatFor(0, 0) != 1 || PtxSeatFor(0, 1) != 2) return false;
+    if (PtxSeatFor(1, 0) != 0 || PtxSeatFor(1, 1) != 1 ||
+        PtxSeatFor(1, 3) != 3)
+        return false;
+    if (kPtxEscortTo != 8 || kPtxEscortBack != 9 ||
+        kPtxEscortLoad != 10 || kPtxEscortRet != 11)
+        return false;
+    if (kPtxEscStuckMs != 4000 || kPtxEscProgressM != 1.0f)
+        return false;
+    const CustodyTransport saved = g_ptx;
+    CustodyTransportReset();
+    bool ok = g_ptx.bus == 0 && g_ptx.busStation == -1 &&
+              g_ptx.escort == 0 && g_ptx.holding == 0 &&
+              g_ptx.count == 0 && g_ptx.idx[7] == -1 &&
+              g_ptx.seatOf[7] == -1;
+    if (ok) {
+        g_ptx.driver = 111; // a van job: the driver escorts
+        ok = PtxEscort() == 111;
+    }
+    if (ok) {
+        g_ptx.escort = 222; // a bus job: the second ped escorts
+        ok = PtxEscort() == 222;
+    }
+    if (ok) {
+        // The escort stages carry Loading's cancel shape:
+        // mid-escort with nobody boarded is cancellable;
+        // with a boarder confirmed it is locked.
+        g_ptx.stage = kPtxEscortBack;
+        g_ptx.count = 2;
+        g_ptx.loading = 0;
+        ok = CustodyTransportCancellable();
+        if (ok) {
+            g_ptx.loading = 1;
+            ok = !CustodyTransportCancellable();
+        }
     }
     g_ptx = saved;
     return ok;

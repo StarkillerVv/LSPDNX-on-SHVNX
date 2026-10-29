@@ -50,30 +50,25 @@
 
 // --- The locked roster (prep 0b + section 7) --------------------
 // The Callout Manager lists the WHOLE roster, not just the
-// shipped table: these are the Tier 3 / Tier 4 names from the
-// prep's tier lists, exactly as written there. They have no
-// scene builder — the row shows its lock reason (section 0b)
-// and cannot be started. Tier 3's gate is the Backup/services
-// tier (its skins were readiness-reported by the Pursuit
-// build, never built); Tier 4's gate is the heavy-choreography
-// pass. NOT rows here: the Tier 3 tail's coroner-grade
+// shipped table: these are the Tier 4 names from the prep's
+// tier lists, exactly as written there. They have no scene
+// builder — the row shows its lock reason (section 0b) and
+// cannot be started. Tier 4's gate is the heavy-choreography
+// pass. (The Tier 3 nine left this table when the Backup build
+// shipped them as real descriptors — tier field 4 in
+// kCalloutDescs. Tier 4 Build 1 — the choreography pilots —
+// took TWO rows the same way: "Hostage Situation" and "Drug
+// Transaction" are real descriptors now, tier field 5 in
+// kCalloutDescs; the remaining 48 stay locked until their own
+// batches are ordered, prep D6.) NOT rows here: the Tier 3 tail's coroner-grade
 // DeadBodyFound upgrade (an upgrade note on a shipped call,
 // not a callout), the Tier 4 list's "InjuredCop skins" (the
-// base call is the Tier 3 row below) and StarChase/explosives
+// base call is the Tier 3 Injured Cop descriptor) and
+// StarChase/explosives
 // class (a deferral class, not a callout), and Aliens (his
 // call, unmade — excluded everywhere). Display names follow
 // the shipped table's style.
 constexpr CalloutLockedDesc kCalloutLockedDescs[] = {
-    // --- Tier 3 (Backup/services tier) — "needs Backup" -----
-    {"Traffic Stop Backup", 3, "needs Backup"},
-    {"Traffic Stop Backup 2", 3, "needs Backup"},
-    {"Traffic Stop Backup 3", 3, "needs Backup"},
-    {"Traffic Stop Backup Required", 3, "needs Backup"},
-    {"K9 Backup Required", 3, "needs Backup"},
-    {"Prison Transport", 3, "needs Backup"},
-    {"Ambulance Escort", 3, "needs Backup"},
-    {"Injured Cop", 3, "needs Backup"},
-    {"Officer Shootout", 3, "needs Backup"},
     // --- Tier 4 (heavy choreography) — "needs Choreography" -
     {"Mafia 1", 4, "needs Choreography"},
     {"Mafia 2", 4, "needs Choreography"},
@@ -81,7 +76,6 @@ constexpr CalloutLockedDesc kCalloutLockedDescs[] = {
     {"Mafia 4", 4, "needs Choreography"},
     {"Prison Break", 4, "needs Choreography"},
     {"Kidnapping", 4, "needs Choreography"},
-    {"Hostage Situation", 4, "needs Choreography"},
     {"Murder Investigation", 4, "needs Choreography"},
     {"Robbery At Humane Labs", 4, "needs Choreography"},
     {"Gang Shootout", 4, "needs Choreography"},
@@ -103,7 +97,6 @@ constexpr CalloutLockedDesc kCalloutLockedDescs[] = {
     {"Animal Traffic Hazard", 4, "needs Choreography"},
     {"Cyclist On The Highway", 4, "needs Choreography"},
     {"Disturbance At Metro Station", 4, "needs Choreography"},
-    {"Drug Transaction", 4, "needs Choreography"},
     {"Illegal Dumping", 4, "needs Choreography"},
     {"Illegal Aircraft Cargo", 4, "needs Choreography"},
     {"Laser Strike Report", 4, "needs Choreography"},
@@ -171,6 +164,159 @@ constexpr int32_t kCoRoleSecond = 2;  // dispute party / partner
 constexpr int32_t kCoRoleRobber = 3;  // A7 hostile
 constexpr int32_t kCoRoleWorker = 5;  // A5 road crew (ambient)
 constexpr int32_t kCoRoleDriver = 6;  // A4 seated driver
+
+// --- Tier 4 beat sheets (CHOREOGRAPHY-PREP section 4) ---------
+// Build 1 (prep D6): the two pilot sheets. Row field order is
+// ChoreoBeat's: beat, twin, slot, action, dict, clip, iparam,
+// iparam2, uparam, fparam, advance, advSlot, timeoutMs,
+// onTimeout, onAbort. Every beat has exactly one scene-level
+// row (slot -1) carrying its advance/timeout/abort answers;
+// issuance rows repeat the beat's timeout (the section 4.4
+// invariant, asserted row by row in CalloutChoreoSelfTest).
+//
+// HOSTAGE SITUATION (grade 2 — the flagship, section 4.5's
+// worked example, timeouts trimmed to the section 4.4 sum cap).
+// D7 clip census (2026-10-29, desk): POSITIVE —
+// missprologueig_1 carries a true one-scene held-hostage pair:
+// Prologue1.sc:6040-6046 tasks Brad ("idle_loop_brad") and the
+// female hostage ("idle_loop_femalehostage") into the SAME
+// synchronized scene and loops it, and the same dict's
+// "main_brad" / "main_femalehostage" pair is the story's
+// held-hostage action (Prologue1.sc:5640-5657). Cast roles:
+// slot 0 (taker) is the scene SUBJECT by role so the shipped
+// subject machinery (CalloutSubjectPed, the threat sweep, the
+// Callout page's Arrest verb) resolves HIM; slot 1 (hostage)
+// rides kCoRoleWorker — she is nobody's threat in any
+// archetype sweep; slot 2 (accomplice) is a kCoRoleRobber.
+constexpr ChoreoBeat kChoreoBeatsHostage[] = {
+    // Beat 0 — the held-hostage tableau (sync interlock).
+    {0, false, 0, kBeatSyncScene, "missprologueig_1",
+     "idle_loop_brad", 261, 0, 0, 0.0f, kAdvNone, -1, 6000,
+     kAbortSkip, kAbortDegrade},
+    {0, false, 1, kBeatSyncScene, "missprologueig_1",
+     "idle_loop_femalehostage", 261, 0, 0, 0.0f, kAdvNone, -1,
+     6000, kAbortSkip, kAbortDegrade},
+    {0, false, 2, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
+     0, 0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortFree},
+    {0, false, -1, kBeatObjective, 0,
+     "Hostage situation - approach with care", 0, 0, 0, 0.05f,
+     kAdvPhase, 0, 6000, kAbortSkip, kAbortDegrade},
+    // Beat 0 twin — held at gunpoint, grade-1 issuance.
+    {0, true, 0, kBeatTaskGeneric, 0, 0, kGenAimAtSlot, 1, 0,
+     0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortDegrade},
+    {0, true, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1, 0,
+     0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortDegrade},
+    {0, true, 2, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
+     0, 0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortFree},
+    {0, true, -1, kBeatObjective, 0,
+     "Hostage situation - approach with care", 3000, 0, 0, 0.0f,
+     kAdvTime, -1, 6000, kAbortSkip, kAbortDegrade},
+    // Beat 1 — the approach: taker aims at the officer, the
+    // hostage held; advance when the officer closes to 12 m.
+    {1, false, 0, kBeatTaskGeneric, 0, 0, kGenAimAtPlayer, 0, 0,
+     0.0f, kAdvNone, -1, 80000, kAbortDegrade, kAbortDegrade},
+    {1, false, 1, kBeatAnim, "missprologueig_1",
+     "idle_loop_femalehostage", 1, 0, 0, 0.0f, kAdvNone, -1,
+     80000, kAbortDegrade, kAbortDegrade},
+    {1, false, -1, kBeatWait, 0, 0, 0, 0, 0, 12.0f, kAdvDistLt,
+     0, 80000, kAbortDegrade, kAbortDegrade},
+    // Beat 2 — the demand.
+    {2, false, 0, kBeatTaskGeneric, 0, 0, kGenFacePlayer, 0, 0,
+     0.0f, kAdvNone, -1, 30000, kAbortSkip, kAbortDegrade},
+    {2, false, -1, kBeatObjective, 0,
+     "The taker is demanding a way out", 0, 0, 0, 6.0f,
+     kAdvDistLt, 0, 30000, kAbortSkip, kAbortDegrade},
+    // Beat 3 — the release (sync interlock).
+    {3, false, 0, kBeatSyncScene, "missprologueig_1", "main_brad",
+     5, 0, 0, 0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortFlee},
+    {3, false, 1, kBeatSyncScene, "missprologueig_1",
+     "main_femalehostage", 5, 0, 0, 0.0f, kAdvNone, -1, 8000,
+     kAbortSkip, kAbortFlee},
+    {3, false, -1, kBeatWait, 0, 0, 0, 0, 0, 0.98f, kAdvPhase, 0,
+     8000, kAbortSkip, kAbortFlee},
+    // Beat 3 twin — taker steps back hands-up, hostage runs
+    // to the officer.
+    {3, true, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 3000, 0,
+     0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortFlee},
+    {3, true, 1, kBeatTaskGoTo, 0, 0, 0, kSlotPlayer, 0, 0.0f,
+     kAdvNone, -1, 8000, kAbortSkip, kAbortFree},
+    {3, true, -1, kBeatWait, 0, 0, 3000, 0, 0, 0.0f, kAdvTime,
+     -1, 8000, kAbortSkip, kAbortFlee},
+    // Beat 4 — resolution: hostage released to the ordinary
+    // binding rules, taker hands-up; the Callout page's Arrest
+    // verb (offered on the final beat) claims him.
+    {4, false, 1, kBeatReleaseSlot, 0, 0, 0, 0, 0, 0.0f,
+     kAdvNone, -1, 105000, kAbortDegrade, kAbortDegrade},
+    {4, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+     0.0f, kAdvNone, -1, 105000, kAbortDegrade, kAbortDegrade},
+    {4, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
+     kAdvEvent, 0, 105000, kAbortDegrade, kAbortDegrade},
+};
+
+// DRUG TRANSACTION (grade 1 as shipped). Its D7 census came
+// back EMPTY for a synchronized exchange set: no shipped
+// script drives a hand-to-hand exchange through
+// TASK_SYNCHRONIZED_SCENE — the game's exchange pair is
+// mp_common's "givetake2_a" / "givetake2_b", issued as paired
+// TASK_PLAY_ANIM in the game's own ambient code
+// (re_gangfight.sc:1368 ff.). Per D7 the sheet ships
+// grade-1-only: the twins are promoted to primary and the
+// sheet loses only the interlock (prep sections 2/6 D7).
+constexpr ChoreoBeat kChoreoBeatsDrug[] = {
+    // Beat 0 — the meet: two men standing close, talking.
+    {0, false, 0, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
+     0, 0.0f, kAdvNone, -1, 60000, kAbortSkip, kAbortDegrade},
+    {0, false, 1, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
+     0, 0.0f, kAdvNone, -1, 60000, kAbortSkip, kAbortDegrade},
+    {0, false, -1, kBeatObjective, 0,
+     "Drug transaction in progress", 0, 0, 0, 15.0f, kAdvDistLt,
+     0, 60000, kAbortSkip, kAbortDegrade},
+    // Beat 1 — the exchange (the promoted twin pair).
+    {1, false, 0, kBeatAnim, "mp_common", "givetake2_a", 0, 0,
+     0, 0.0f, kAdvNone, -1, 10000, kAbortSkip, kAbortDegrade},
+    {1, false, 1, kBeatAnim, "mp_common", "givetake2_b", 0, 0,
+     0, 0.0f, kAdvNone, -1, 10000, kAbortSkip, kAbortDegrade},
+    {1, false, -1, kBeatWait, 0, 0, 4000, 0, 0, 0.0f, kAdvTime,
+     -1, 10000, kAbortSkip, kAbortDegrade},
+    // Beat 2 — hands move again; the deal is done.
+    {2, false, 0, kBeatAnim, "mp_common", "givetake2_a", 0, 0,
+     0, 0.0f, kAdvNone, -1, 45000, kAbortSkip, kAbortDegrade},
+    {2, false, 1, kBeatAnim, "mp_common", "givetake2_b", 0, 0,
+     0, 0.0f, kAdvNone, -1, 45000, kAbortSkip, kAbortDegrade},
+    {2, false, -1, kBeatObjective, 0,
+     "The deal is done - move in or let it ride", 0, 0, 0, 5.0f,
+     kAdvDistLt, 0, 45000, kAbortSkip, kAbortDegrade},
+    // Beat 3 — resolution: both hands-up on the officer's
+    // word; the Callout page's Arrest verb claims the dealer.
+    {3, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+     0.0f, kAdvNone, -1, 90000, kAbortDegrade, kAbortDegrade},
+    {3, false, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+     0.0f, kAdvNone, -1, 90000, kAbortDegrade, kAbortDegrade},
+    {3, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
+     kAdvEvent, 0, 90000, kAbortDegrade, kAbortDegrade},
+};
+
+constexpr ChoreoSheet kChoreoSheets[] = {
+    {"Hostage Situation", kCoArchA2, kChoreoBeatsHostage, 5,
+     int32_t(sizeof(kChoreoBeatsHostage) /
+             sizeof(kChoreoBeatsHostage[0])),
+     2, 3, 1,
+     {kCoRoleSubject, kCoRoleWorker, kCoRoleRobber, kCoRoleNone},
+     {0, 0, 0, 0}, {0, 0},
+     {0x1B06D571u, 0, 0x1B06D571u, 0}, false},
+    {"Drug Transaction", kCoArchA6, kChoreoBeatsDrug, 4,
+     int32_t(sizeof(kChoreoBeatsDrug) /
+             sizeof(kChoreoBeatsDrug[0])),
+     1, 2, 1,
+     {kCoRoleSubject, kCoRoleSecond, kCoRoleNone, kCoRoleNone},
+     {0, 0, 0, 0}, {0, 0}, {0, 0, 0, 0}, false},
+};
+constexpr int32_t kChoreoSheetCount =
+    int32_t(sizeof(kChoreoSheets) / sizeof(kChoreoSheets[0]));
+int32_t ChoreoSheetCount() { return kChoreoSheetCount; }
+const ChoreoSheet& ChoreoSheetAt(int32_t idx) {
+    return kChoreoSheets[idx];
+}
 
 // --- Staged scene build (B-01, 2026-10-20) -------------------
 // CalloutModelReady's WAIT(0) busy-wait is GONE. Every callout
@@ -395,8 +541,54 @@ void ProbeCalloutNatives() {
     g_con.doorOpen = has(0x2476be9932670cadULL);
     g_con.combatHated = has(0xff4beb6cff55a013ULL);
     g_con.clockHours = has(0x09fc827691dace59ULL);
+    // Tier 4 sync family: hashes from the SDK header, each
+    // confirmed registered = true in the host native index
+    // (sdk/native-index.json) before this probe existed. The
+    // ABSOLUTE pair (0x6f106c1fa49420d0 /
+    // 0x6d9a34e5a8c709d4) is registered = false there — designed
+    // OUT per prep section 1.6: no probe, no call site, ever.
+    g_con.syncCreate = has(0x8f5f4164bf5fb513ULL);
+    g_con.syncTask = has(0x950b26f4c891073fULL);
+    g_con.syncRunning = has(0xce2c78e9fc0b01e3ULL);
+    g_con.syncPhase = has(0x54de1614490c2a83ULL);
+    g_con.syncLooped = has(0xfe1cd80c2f7cbcfbULL);
+    g_con.syncDetach = has(0x7ff9609f5d8471afULL);
+    g_con.syncEntAnim = has(0xaa8557afe4a4a184ULL);
+    g_con.syncStopEnt = has(0xa5d8ba53953077c8ULL);
+    g_con.playAnim = has(0x49d97b076e3590acULL);
+    g_con.reqDict = has(0x8fb472886552d737ULL);
+    g_con.hasDict = has(0x6f940c2636c076adULL);
+    g_con.aimGun = has(0x636b3584208a6d73ULL);
+    g_con.taskActive = has(0x7f528e84564c4d10ULL);
+    g_con.playingAnim = has(0xfcf559c8631abed7ULL);
     g_co.hasMsgText = g_con.msgText;
     g_co.hasZoneName = g_con.zoneName;
+}
+
+// Dispatch-card background (StarkillerVv's order, 2026-10-29):
+// THEFEED_SET_BACKGROUND_COLOR_FOR_NEXT_POST parks a
+// background colour on the game stream and the NEXT feed post
+// allocated consumes it — one-shot (CGameStream::AllocPost ->
+// SetPostChangeBgColor clears the flag as it stamps the post);
+// every later post keeps the default HUD_COLOUR_INGAME_BG.
+// This is the next-post family's first use in the tree, so the
+// call is probe-gated on the native's availability — the same
+// lazy one-time pattern as ThefeedRemoveReady() in core.cpp,
+// kept file-local here because the card is this file's only
+// consumer. Semantics settled in DISPATCH-CARD-SEMANTICS.md.
+constexpr uint64_t kHashThefeedSetBgColor = 0xa5d2a61128a52beeULL;
+// 63 = HUD_COLOUR_MENU_BLUE_EXTRA_DARK, the darkest blue in
+// the game's eHUD_COLOURS table (the value passed is the
+// table index; Scaleform resolves it at render).
+constexpr int32_t kCardBgColour = 63;
+bool g_cardBgProbed = false;
+bool g_cardBgOk = false;
+bool CalloutCardBgReady() {
+    if (!g_cardBgProbed) {
+        g_cardBgProbed = true;
+        g_cardBgOk = nativeIsAvailable(kHashThefeedSetBgColor);
+    }
+    return g_cardBgOk;
 }
 
 // The dispatch card (his visual spec, prep framework item 2):
@@ -452,6 +644,14 @@ void CalloutPostCard(const CalloutDesc& d, const char* zoneDisp,
     } else {
         body.Add("\nCode 4 - scene clear");
     }
+    // Dark-blue background for this card only: set BEFORE the
+    // branch so both post forms consume it — the messagetext
+    // card below and the flattened Notify() ticker fallback.
+    // Set and post are straight-line in this one call, so no
+    // other post can take the colour first.
+    if (CalloutCardBgReady())
+        HUD::THEFEED_SET_BACKGROUND_COLOR_FOR_NEXT_POST(
+            kCardBgColour);
     if (g_co.hasMsgText) {
         HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
         HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(body.buf);
@@ -606,6 +806,25 @@ const char* CalloutDetailLine(const CalloutDesc& d,
         case 65: return "RP: alarm company - silent trip";
         case 66: return "RP: bank staff - panic alarm";
         case 79: return "RP: victim driver - offender fled";
+        case 83: return "RP: unit on a stop - requests backup";
+        case 84: return "RP: unit on a stop - driver wanted, "
+                        "backup requested";
+        case 85: return "RP: unit on a stop - several "
+                        "occupants, backup requested";
+        case 86: return "RP: unit on a stop - backup required "
+                        "before proceeding";
+        case 87: return "RP: unit requests K9 for a vehicle "
+                        "search";
+        case 88: return "RP: transport unit - escort requested";
+        case 89: return "RP: ambulance crew - escort requested";
+        case 90: return "RP: officer down - assistance requested";
+        case 91: return "RP: shots fired on an officer";
+        case 92:
+            return "RP: storefront, parking behind - taker "
+                   "armed, one hostage, one accomplice";
+        case 93:
+            return "RP: two men, one car - the deal moves "
+                   "fast once hands meet";
         default: break;
     }
     switch (d.arch) {
@@ -1596,9 +1815,82 @@ void CalloutPlanScene(int32_t cls) {
     const float H = s.heading;
     const uint32_t civ = CalloutCivPedModel(cls);
     CalloutPlanBegin(kCoBuildScene, CalloutNow());
+    if (s.sheetIdx >= 0 && s.sheetIdx < kChoreoSheetCount) {
+        // Tier 4 sheet scene: the cast comes from the SHEET
+        // (prep section 4.1), not from an archetype variant —
+        // peds face each other across the anchor (the pair the
+        // beats choreograph), the vehicle parks behind them.
+        // The archetype switch below never sees variant 90.
+        const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+        static const float kPedOff[4][2] = {{0.0f, 0.0f},
+                                            {0.0f, 0.9f},
+                                            {2.2f, 2.2f},
+                                            {2.2f, -2.2f}};
+        for (int32_t i = 0; i < sh.pedCount && i < 4; ++i) {
+            const uint32_t model =
+                sh.pedModel[i] ? sh.pedModel[i]
+                               : CalloutCivPedModel(cls);
+            const float hd = i == 1 ? H + 180.0f : H;
+            int32_t step;
+            if (i == 0 && sh.seatPrincipal && sh.vehCount > 0) {
+                // Planned after the vehicle step exists; the
+                // seat step is appended below instead.
+                step = -1;
+            } else {
+                step = CalloutPlanPed(
+                    model,
+                    CalloutOffset(A, H, kPedOff[i][0],
+                                  kPedOff[i][1]),
+                    hd, sh.roles[i]);
+            }
+            if (step >= 0 && sh.weapon[i])
+                CalloutPlanFx(step, kCoFxWeapon, step,
+                              sh.weapon[i], 0, 0.0f);
+            if (i == 0) s.f[5] = float(step); // seat fixup below
+        }
+        for (int32_t v = 0; v < sh.vehCount && v < 2; ++v) {
+            const uint32_t vm =
+                sh.vehModel[v] ? sh.vehModel[v]
+                               : CalloutCivVehModel();
+            const int32_t vstep = CalloutPlanVeh(
+                vm, CalloutOffset(A, H, -3.5f, 0.0f), H, false);
+            if (sh.seatPrincipal && v == 0) {
+                const uint32_t pm =
+                    sh.pedModel[0] ? sh.pedModel[0]
+                                   : CalloutCivPedModel(cls);
+                const int32_t seat =
+                    CalloutPlanSeat(pm, vstep, sh.roles[0]);
+                if (seat >= 0 && sh.weapon[0])
+                    CalloutPlanFx(seat, kCoFxWeapon, seat,
+                                  sh.weapon[0], 0, 0.0f);
+            }
+        }
+        s.f[5] = 0.0f;
+        return;
+    }
     switch (s.arch) {
         case kCoArchA1: {
-            if (s.variant == 1 &&
+            if (s.variant == 7) {
+                // Prison Transport (Tier 3): the transport
+                // bus stopped with its crew — driver seated,
+                // guard officer standing by, and the prisoner
+                // out of the bus with his hands up under the
+                // guard's watch (the custody recipe's own
+                // presentation). The player speaks with the
+                // guard, then escorts (the observe dwell).
+                const int32_t v = CalloutPlanVeh(0x885F3671u, A,
+                                                 H, false); // pbus
+                CalloutPlanSeat(kCalloutPedRole[3], v,
+                                kCoRoleDriver);
+                CalloutPlanPed(kCalloutPedRole[3],
+                               CalloutOffset(A, H, 1.0f, 3.0f), H,
+                               kCoRoleSecond);
+                const int32_t pr = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, 4.6f), H + 180.0f,
+                    kCoRoleSubject);
+                CalloutPlanFx(pr, kCoFxHandsUp, pr, 0, 0, 0.0f);
+                s.f[3] = 20000.0f; // escort dwell goal
+            } else if (s.variant == 1 &&
                 (s.descIdx == 3 || s.descIdx == 14 ||
                  s.descIdx == 15)) {
                 // Dispute objects (Tier A): the disputed
@@ -1739,6 +2031,27 @@ void CalloutPlanScene(int32_t cls) {
                                    CalloutOffset(A, H, 2.2f, 2.2f),
                                    H - 90.0f, kCoRoleWorker);
                 }
+            } else if (s.variant == 8) {
+                // Officer Shootout (Tier 3): two armed robbers
+                // at their car — carbines, partial vests; they
+                // engage on arrival (CalloutA2Engage v8 branch)
+                // and the threat sweep resolves them.
+                const int32_t r1 = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, -1.6f), H + 90.0f,
+                    kCoRoleRobber);
+                CalloutPlanFx(r1, kCoFxWeapon, r1, 0x83BF0278u, 0,
+                              0.0f);
+                CalloutPlanFx(r1, kCoFxArmour, r1, 0, 50, 0.0f);
+                const int32_t r2 = CalloutPlanPed(
+                    CalloutCivPedModel(cls),
+                    CalloutOffset(A, H, 0, 1.6f), H - 90.0f,
+                    kCoRoleRobber);
+                CalloutPlanFx(r2, kCoFxWeapon, r2, 0x83BF0278u, 0,
+                              0.0f);
+                CalloutPlanFx(r2, kCoFxArmour, r2, 0, 50, 0.0f);
+                CalloutPlanVeh(CalloutCivVehModel(),
+                               CalloutOffset(A, H, -3.5f, 0), H,
+                               false);
             } else { // public peace: one loud drunk
                 CalloutPlanPed(civ, A, H, kCoRoleSubject);
             }
@@ -1760,6 +2073,24 @@ void CalloutPlanScene(int32_t cls) {
                 const int32_t drv = CalloutPlanSeat(civ, v,
                                                     kCoRoleDriver);
                 CalloutPlanFx(drv, kCoFxHealth, drv, 0, 40, 0.0f);
+            } else if (s.variant == 3) {
+                // Injured Cop (Tier 3): the downed officer by
+                // his patrol car, hurt but alive (the A3
+                // low-health pattern at 30), his partner
+                // standing by for the witness question. The
+                // Log & Clear verb dispatches EMS to him, and
+                // the Tier 3 package already has an ambulance
+                // rolling (BackupTier3Dispatch).
+                const int32_t hurt = CalloutPlanPed(
+                    kCalloutPedRole[3], A, H, kCoRoleSubject);
+                CalloutPlanFx(hurt, kCoFxHealth, hurt, 0, 30,
+                              0.0f);
+                CalloutPlanPed(kCalloutPedRole[3],
+                               CalloutOffset(A, H, 1.5f, 2.0f), H,
+                               kCoRoleSecond);
+                CalloutPlanVeh(0x79fbb0c5u,
+                               CalloutOffset(A, H, -3.0f, 1.0f), H,
+                               false); // police Stanier
             } else { // a body, reported
                 const int32_t body = CalloutPlanPed(civ, A, H,
                                                     kCoRoleBody);
@@ -1956,6 +2287,19 @@ void CalloutPlanScene(int32_t cls) {
                 CalloutPlanPed(kCalloutPedRole[1],
                                CalloutOffset(A, H, 4.0f, 2.0f), H,
                                kCoRoleWorker);
+            } else if (s.variant == 5) {
+                // Ambulance Escort (Tier 3): the ambulance
+                // itself, crewed — paramedic driver seated,
+                // second paramedic standing by. The player
+                // completes the escort from the action rows;
+                // the Tier 3 package's patrol unit is the
+                // second escort car.
+                const int32_t v = CalloutPlanVeh(0x45d56adau, A,
+                                                 H, true);
+                CalloutPlanSeat(0xB353629Eu, v, kCoRoleDriver);
+                CalloutPlanPed(0xB353629Eu,
+                               CalloutOffset(A, H, 1.0f, 2.6f), H,
+                               kCoRoleWorker);
             } else { // traffic control: a damaged car as the
                      // reason, its driver standing by it
                 const int32_t v = CalloutPlanVeh(
@@ -2034,6 +2378,14 @@ void CalloutPlanScene(int32_t cls) {
                     CalloutPlanFx(p, kCoFxPersonaF0, p, 0, 0,
                                   0.0f);
                 }
+            } else if (s.variant == 22) {
+                // K9 Backup Required (Tier 3): the subject
+                // standing at his car, waiting on the K9 unit
+                // the Tier 3 package dispatched — the Search
+                // verb is gated on that unit's arrival.
+                CalloutPlanVeh(CalloutCivVehModel(), A, H, false);
+                CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.4f), H,
+                               kCoRoleSubject);
             } else if (s.variant == 2) { // suspicious vehicle
                 CalloutPlanVeh(CalloutCivVehModel(), A, H, false);
                 CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.4f), H,
@@ -2064,10 +2416,22 @@ void CalloutPlanScene(int32_t cls) {
                 // S6: he is being HELD — hands up under the
                 // holder's watch, not just standing facing him.
                 CalloutPlanFx(p, kCoFxHandsUp, p, 0, 0, 0.0f);
-            } else if (s.variant == 8) { // supervisor stop
+            } else if (s.variant == 8 ||
+                       (s.variant >= 18 && s.variant <= 21)) {
+                // Supervisor stop — and, Tier 3, the traffic-
+                // stop backup family (v18-21): the same stop
+                // tableau (stopped car + its driver, the
+                // stopping officer, his patrol car behind).
+                // v19's driver is wanted (persona fx on the
+                // seat step; the warrant guarantee in the tick
+                // writes it, owner-validated like v16's).
                 const int32_t v = CalloutPlanVeh(
                     CalloutCivVehModel(), A, H, true);
-                CalloutPlanSeat(civ, v, kCoRoleDriver);
+                const int32_t drv =
+                    CalloutPlanSeat(civ, v, kCoRoleDriver);
+                if (s.variant == 19)
+                    CalloutPlanFx(drv, kCoFxPersonaF0, drv, 0, 0,
+                                  0.0f);
                 CalloutPlanPed(kCalloutPedRole[3],
                                CalloutOffset(A, H, 0, 2.4f), H,
                                kCoRoleSecond);
@@ -2378,6 +2742,7 @@ void CalloutAccept(int32_t now) {
     s.descIdx = idx;
     s.arch = g_co.offerArch;
     s.variant = g_co.offerVariant;
+    s.sheetIdx = d.sheet;
     s.ax = spot.x;
     s.ay = spot.y;
     s.az = spot.z;
@@ -2409,6 +2774,19 @@ void CalloutFinishAccept() {
     const int32_t idx = g_co.scene.descIdx;
     const CalloutDesc& d = kCalloutDescs[idx];
     CalloutScene& s = g_co.scene;
+    if (s.sheetIdx >= 0 && s.sheetIdx < kChoreoSheetCount &&
+        g_con.reqDict) {
+        // Tier 4: pre-request every anim dictionary the sheet
+        // names, at accept — the drive to the scene is the
+        // load window, so a grade-2 beat can issue the tick
+        // the officer arrives instead of falling back on a
+        // cold dictionary (prep section 3.3's create-and-use
+        // discipline starts from a loaded dict).
+        const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+        for (int32_t i = 0; i < sh.rowCount; ++i)
+            if (sh.beats[i].dict)
+                STREAMING::REQUEST_ANIM_DICT(sh.beats[i].dict);
+    }
     CalloutMakeBlip();
     g_calloutLog.accepted += 1;
     PushEvent(LxApi::EV_CALLOUT, idx, 1);
@@ -2416,7 +2794,19 @@ void CalloutFinishAccept() {
     // Backup's auto-dispatch seam (prep section 5): mapped
     // archetypes either roll units (toggle ON) or post the
     // suggestion the Dispatch page offers (toggle OFF).
-    BackupOnCalloutAccepted(s.arch, d.code);
+    // Tier 3 (tier field 4): the descriptor's own Backup
+    // package, anchored at the scene, INSTEAD of the generic
+    // mapping — the tier is about backup. f[4] records how
+    // many police units actually rolled, for the arrival
+    // beats (BackupTier3Arrived + the required/K9 gates).
+    if (d.tier == 4) {
+        Ped officer = 0;
+        PlayerReady(officer);
+        s.f[4] = float(BackupTier3Dispatch(
+            s.descIdx, s.ax, s.ay, s.az, s.heading, officer));
+    } else {
+        BackupOnCalloutAccepted(s.arch, d.code);
+    }
     // The objective panel's title bar reads just "DISPATCH"
     // (compact round, 2026-10-19); panelTitle now carries the
     // call NAME alone, drawn as the panel's second row.
@@ -2590,6 +2980,19 @@ constexpr int32_t kCoActWarnOff = 23;
 // Builds the current action list for the scene (ids + labels);
 // the menu trio (count/row/activate) all read this one builder
 // so they can never drift.
+// Tier 4 choreography band + slot-state readers (the Director
+// itself lives with the scene tick, below; these are defined
+// here because the Callout page's action builder reads them).
+constexpr int32_t kChoreoStageBase = 30;
+bool ChoreoSlotStruck(const CalloutScene& s, int32_t slot) {
+    if (slot < 0 || slot > 5) return false;
+    return (s.choreoRetired & (1u << slot)) != 0;
+}
+bool ChoreoSlotReleased(const CalloutScene& s, int32_t slot) {
+    if (slot < 0 || slot > 5) return false;
+    return (s.choreoReleased & (1u << slot)) != 0;
+}
+
 int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                             int32_t maxN) {
     const CalloutScene& s = g_co.scene;
@@ -2602,9 +3005,39 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
         }
     };
     if (!s.used) return 0;
+    if (s.stage >= kChoreoStageBase &&
+        s.stage < kChoreoStageBase + 10) {
+        // Tier 4 band: the Director's actors carry no scene
+        // verbs while the sheet runs (prep section 3.1). Two
+        // exceptions, both the sheet's own resolution door:
+        // once the principal is RELEASED (a ReleaseSlot beat
+        // ran) the officer may claim him, and on the sheet's
+        // FINAL beat the Arrest / Let Go rows are the sheet's
+        // designed ending (the claim is the event the final
+        // beat waits on; Let Go ends the scene resolved).
+        bool door = ChoreoSlotReleased(s, kSlotPrincipal);
+        if (!door && s.sheetIdx >= 0 &&
+            s.sheetIdx < kChoreoSheetCount) {
+            const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+            door = s.beatIdx + 1 >= sh.beatCount;
+        }
+        if (door && CalloutSubjectPed()) {
+            add(kCoActArrest, "Arrest");
+            add(kCoActLeave, "Let Go");
+        }
+        return n;
+    }
     switch (s.arch) {
         case kCoArchA1:
-            if (s.variant == 5) {
+            if (s.variant == 7) {
+                // Prison Transport (Tier 3): speak with the
+                // guard, then escort (the observe dwell) or
+                // hand the scene back.
+                add(kCoActQuestion, "Speak With Guard");
+                if (s.stage != 9)
+                    add(kCoActObserve, "Escort Transport");
+                add(kCoActLeave, "Leave");
+            } else if (s.variant == 5) {
                 add(kCoActWake, "Wake Up");
                 add(kCoActLeave, "Leave");
             } else if (s.variant == 6) {
@@ -2684,7 +3117,8 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
         case kCoArchA3:
             if (s.variant == 2 && s.stage == 0)
                 add(kCoActCheckDriver, "Check Driver");
-            if (s.variant == 1 || s.descIdx == 33)
+            if (s.variant == 1 || s.descIdx == 33 ||
+                s.descIdx == 90)
                 add(kCoActQuestion, "Question Witness");
             if (s.stage == 0) add(kCoActSearch, "Search Area");
             if (s.stage >= 1) {
@@ -2749,8 +3183,9 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                     }
                 }
                 add(kCoActEndDuty,
-                    s.variant == 3 ? "End Speed Trap"
-                                   : "End Traffic Duty");
+                    s.variant == 3   ? "End Speed Trap"
+                    : s.variant == 5 ? "Complete Escort"
+                                     : "End Traffic Duty");
             }
             break;
         case kCoArchA6:
@@ -2776,12 +3211,28 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                     add(kCoActArrest, "Arrest Suspect");
                     add(kCoActReleaseSuspect, "Release Suspect");
                 }
-            } else if (s.variant == 8) {
+            } else if (s.variant == 8 ||
+                       (s.variant >= 18 && s.variant <= 21)) {
                 // Tier A: speak with the stopping officer
-                // (the A1 v6 officer verb).
+                // (the A1 v6 officer verb). Tier 3: the
+                // traffic-stop backup family rides the same
+                // rows — you are the second unit on his stop.
                 add(kCoActQuestion, "Speak With Officer");
                 if (s.stage != 9) add(kCoActObserve, "Observe Stop");
                 add(kCoActLeave, "Leave");
+            } else if (s.variant == 22) {
+                // K9 Backup Required (Tier 3): question him,
+                // then the K9 search (gated on the unit's
+                // arrival in CalloutDoAction); what the dog
+                // finds unlocks the arrest.
+                if (s.stage == 0) {
+                    add(kCoActQuestion, "Question");
+                    add(kCoActSearch, "Search With K9");
+                } else {
+                    if (s.f[1] > 0)
+                        add(kCoActArrest, "Arrest (Contraband)");
+                    add(kCoActLeave, "Let Go");
+                }
             } else if (s.variant == 2) {
                 add(kCoActQuestion, "Question");
                 add(kCoActRunPlate, "Run Plate");
@@ -2881,6 +3332,9 @@ const char* CalloutQuestionLine(int32_t descIdx) {
                         "customer is refusing to leave.\"";
         case 68: return "Subject: \"It's just toilet paper - "
                         "it's a joke, officer.\"";
+        case 88: return "Guard: \"Transport's secure - he's "
+                        "cuffed and counted. We're ready to "
+                        "roll when you are.\"";
         default: return nullptr;
     }
 }
@@ -2905,6 +3359,11 @@ void CalloutDoAction(int32_t id) {
             } else if (s.arch == kCoArchA1 && s.variant == 6) {
                 Notify("Officer: \"Routine stop, Sergeant - "
                        "papers are in order.\"");
+            } else if (s.arch == kCoArchA6 &&
+                       s.variant >= 18 && s.variant <= 21) {
+                Notify("Officer: \"Thanks for rolling - watch "
+                       "him for me while I run this.\"");
+                if (s.stage == 0) s.stage = 1;
             } else if (s.arch == kCoArchA6 && s.variant == 8) {
                 Notify("Officer: \"Stopped him for speed, "
                        "Supervisor - running his details now.\"");
@@ -3133,6 +3592,27 @@ void CalloutDoAction(int32_t id) {
             break;
         }
         case kCoActSearch:
+            if (s.arch == kCoArchA6 && s.variant == 22) {
+                // K9 search (Tier 3): the dog does the work —
+                // the search waits for the dispatched K9 unit
+                // to be on scene. Nothing is coming (package
+                // denied / registry full at accept, f[4] == 0)
+                // or 120 s on the clock also opens the gate,
+                // so the scene can never soft-lock on a unit
+                // that got lost on the way.
+                const bool gateOpen =
+                    s.f[4] <= 0.0f || BackupTier3Arrived() ||
+                    CalloutNow() - int32_t(s.startedAt) > 120000;
+                if (!gateOpen) {
+                    Notify("The K9 unit has not arrived yet.");
+                    break;
+                }
+                Notify("K9 search: the dog hits on the vehicle "
+                       "- contraband inside.");
+                s.f[1] = 1.0f;
+                s.stage = 1;
+                break;
+            }
             Notify("You search the area - nothing else found.");
             s.stage = 1;
             break;
@@ -3355,9 +3835,9 @@ void DispatchMenuFooter(StrBuf& out) {
 // the menu's own close paths (B, LB + Up) are re-routed by
 // CalloutMgrMenuTick and can never leave the menu from here.
 //
-// The list is the shipped descriptor table (83 startable
+// The list is the shipped descriptor table (92 startable
 // rows) followed by the locked roster (kCalloutLockedDescs —
-// the prep's Tier 3 / Tier 4 names, showing their lock). The
+// the prep's Tier 4 names, showing their lock). The
 // panel shows 18 rows, so the page is a window over the
 // filtered list: row 0 is the Filter, rows 1..17 are entries
 // from g_co.mgrFirst, and the tick moves an absolute
@@ -3368,21 +3848,25 @@ constexpr int32_t kMgrWindow = kMenuMaxDisplayRows - 1;
 bool CalloutMgrPass(const CalloutDesc& d, int32_t f) {
     if (f == 0) return true;
     if (f >= 1 && f <= 5) {
-        // Tier view: the shipped tiers (1 = Tier 1, 2 = Tier
-        // 1.5, 3 = Tier 2 in the table) sit in filter slots
-        // 1/2/3; slots 4/5 (roster tiers 3/4) hold no shipped
+        // Tier view: descriptor tier fields 1/2/3/4 sit in
+        // filter slots 1/2/3/4 (Tier 1 / Tier 1.5 / Tier 2 /
+        // Tier 3); slot 5 (roster Tier 4) holds no shipped
         // rows.
-        const int32_t slot = d.tier == 1 ? 1 : d.tier == 2 ? 2 : 3;
+        const int32_t slot = d.tier == 1   ? 1
+                             : d.tier == 2 ? 2
+                             : d.tier == 3 ? 3
+                             : d.tier == 4 ? 4
+                                           : 5;
         return slot == f;
     }
     return d.arch == f - 5; // archetype view (slots 6..13)
 }
 bool CalloutMgrPassLocked(const CalloutLockedDesc& L, int32_t f) {
     if (f == 0) return true;
-    if (f == 4) return L.tier == 3;
     if (f == 5) return L.tier == 4;
     return false; // locked rows carry no archetype (prep 7
-                  // assigns none) — tier views only
+                  // assigns none) — tier views only; roster
+                  // Tier 3 shipped as descriptors (slot 4 above)
 }
 int32_t CalloutMgrEntryCountF(int32_t f) {
     int32_t n = 0;
@@ -3469,7 +3953,11 @@ void CalloutMgrMenuRow(int32_t row, const char*& label,
         value.Add("Callout in progress");
         return;
     }
-    value.Add(d.tier == 1 ? "T1" : d.tier == 2 ? "T1.5" : "T2");
+    value.Add(d.tier == 1   ? "T1"
+              : d.tier == 2 ? "T1.5"
+              : d.tier == 3 ? "T2"
+              : d.tier == 4 ? "T3"
+                            : "T4");
     value.Add(" - A");
     value.Num(d.arch);
 }
@@ -3665,6 +4153,23 @@ const char* CalloutNamedObjective(const CalloutScene& s) {
             default: break;
         }
     }
+    if (s.arch == kCoArchA6 &&
+        s.variant >= 18 && s.variant <= 21) {
+        if (s.stage == 9) return "Observe the stop";
+        return "Assist the stop - speak with the officer";
+    }
+    if (s.arch == kCoArchA6 && s.variant == 22)
+        return s.stage == 0 ? "K9 search - the unit is en route"
+                            : "Resolve the search";
+    if (s.arch == kCoArchA1 && s.variant == 7) {
+        if (s.stage == 9) return "Escort the transport";
+        return "Speak with the transport guard";
+    }
+    if (s.arch == kCoArchA5 && s.variant == 5)
+        return "Escort the ambulance crew";
+    if (s.arch == kCoArchA3 && s.descIdx == 90)
+        return s.stage == 0 ? "Secure the scene - officer down"
+                            : "Log the scene - EMS follows";
     if (s.arch == kCoArchA3) {
         if (s.variant == 2)
             return s.stage == 0 ? "Secure and search the scene"
@@ -3684,6 +4189,10 @@ void CalloutObjectiveRefresh() {
     }
     if (!s.arrived) {
         line.Add("Respond to the marked location");
+    } else if (s.stage >= kChoreoStageBase &&
+               s.stage < kChoreoStageBase + 10 &&
+               s.choreoObjective[0]) {
+        line.Add(s.choreoObjective); // the beat's line (4.3)
     } else if (const char* named = CalloutNamedObjective(s)) {
         line.Add(named);
     } else {
@@ -3862,6 +4371,27 @@ void CalloutA2Engage(Ped officer) {
             s.stage = 3;
             Notify("Shots fired - armored gunman!");
         }
+        return;
+    }
+    if (s.variant == 8) {
+        // Officer Shootout (Tier 3): no compliance roll —
+        // both robbers open on the officer on arrival; the
+        // threat sweep + custody resolve them. A robber who
+        // never spawned leaves the stage-1 fallback its
+        // siblings carry (the G-11 v7 pattern).
+        bool any = false;
+        for (int32_t i = 0; i < 4; ++i)
+            if (s.peds[i] && s.roles[i] == kCoRoleRobber &&
+                ENTITY::DOES_ENTITY_EXIST(s.peds[i])) {
+                CalloutCombatPed(s.peds[i], officer);
+                any = true;
+            }
+        if (!any) {
+            s.stage = 1;
+            return;
+        }
+        s.stage = 3;
+        Notify("Shots fired - officers under fire!");
         return;
     }
     if (s.descIdx == 26) {
@@ -4085,6 +4615,605 @@ void CalloutBlipKeep() {
     if (s.blip) StopLogCp("callout blip re-asserted");
 }
 
+// --- The Scene Director (Tier 4, CHOREOGRAPHY-PREP section 3)
+// Rides CalloutSceneTick500: while the scene's stage is in the
+// reserved band 30-39, CalloutChoreoTick500 owns stage
+// advancement and the archetype machines stand down. Actors are
+// registry slots only; the Director owns no entities, creates
+// no blip, and invents no outcome — every exit lands in the
+// degrade target's machine or in CalloutEndScene's existing
+// outcomes. Interruption checks run BEFORE advance checks on
+// every tick (section 3.5), and every beat carries a mandatory
+// timeout, so no sheet can wait forever. (kChoreoStageBase and
+// the slot-state readers are defined with the action builder,
+// above.)
+
+Ped ChoreoSlotPed(const CalloutScene& s, int32_t slot) {
+    if (slot < 0 || slot > 3) return 0;
+    Ped p = s.peds[slot];
+    return (p && ENTITY::DOES_ENTITY_EXIST(p)) ? p : 0;
+}
+int32_t ChoreoSlotEnt(const CalloutScene& s, int32_t slot,
+                      Ped officer) {
+    if (slot == kSlotPlayer) return int32_t(officer);
+    if (slot >= 0 && slot <= 3) return int32_t(s.peds[slot]);
+    if (slot == kSlotVeh0) return int32_t(s.vehs[0]);
+    if (slot == kSlotVeh1) return int32_t(s.vehs[1]);
+    return 0;
+}
+// The current run's scene-level row (advance/timeout/abort
+// answers), or nullptr.
+const ChoreoBeat* ChoreoSceneRow(const CalloutScene& s,
+                                 const ChoreoSheet& sh) {
+    for (int32_t i = 0; i < sh.rowCount; ++i) {
+        const ChoreoBeat& r = sh.beats[i];
+        if (r.beat == s.beatIdx && r.twin == s.choreoTwin &&
+            r.slot == kSlotNone)
+            return &r;
+    }
+    return nullptr;
+}
+bool ChoreoRunHasSync(const CalloutScene& s,
+                      const ChoreoSheet& sh) {
+    for (int32_t i = 0; i < sh.rowCount; ++i) {
+        const ChoreoBeat& r = sh.beats[i];
+        if (r.beat == s.beatIdx && r.twin == s.choreoTwin &&
+            r.action == kBeatSyncScene)
+            return true;
+    }
+    return false;
+}
+bool ChoreoBeatHasTwin(const ChoreoSheet& sh, int32_t beat) {
+    for (int32_t i = 0; i < sh.rowCount; ++i)
+        if (sh.beats[i].beat == beat && sh.beats[i].twin)
+            return true;
+    return false;
+}
+bool g_choreoLogMute = false; // the §7 dry run sets this
+void ChoreoLogLine(const char* kind, const ChoreoSheet& sh,
+                   int32_t beat) {
+    if (g_choreoLogMute) return;
+    StrBuf line;
+    line.Add("choreo ");
+    line.Add(kind);
+    line.Add(" sheet=");
+    line.Add(sh.name);
+    line.Add(" beat=");
+    line.Num(beat);
+    StopLogCp(line.buf);
+    g_stationLogDirty = true;
+}
+void ChoreoStopSync(CalloutScene& s) {
+    if (s.syncScene != 0) {
+        if (g_con.syncDetach)
+            PED::DETACH_SYNCHRONIZED_SCENE(s.syncScene);
+        s.syncScene = 0;
+    }
+}
+// DEGRADE_TO_ARCHETYPE (section 3.4): beats abort, issuances
+// stop, surviving actors are freed to the archetype's own
+// behaviour, and the scene continues under its degrade
+// machine. The callout KEEPS its Tier 4 name/card (D5); the
+// stations log records the degrade per sheet + beat.
+void ChoreoDegrade(int32_t now, bool logIt) {
+    CalloutScene& s = g_co.scene;
+    if (s.sheetIdx < 0 || s.sheetIdx >= kChoreoSheetCount) return;
+    const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+    ChoreoStopSync(s);
+    for (int32_t i = 0; i < 4; ++i) {
+        Ped p = ChoreoSlotPed(s, i);
+        if (!p || ChoreoSlotReleased(s, i)) continue;
+        TASK::CLEAR_PED_TASKS(p);
+    }
+    if (logIt) ChoreoLogLine("degrade", sh, s.beatIdx);
+    s.sheetIdx = -1;
+    s.choreoStarted = false;
+    // The degrade stage: A2/A7 read stage 1 as their engaged /
+    // menu state (the threat sweep owns endings from there);
+    // every other archetype starts from its stage 0 verbs.
+    s.stage = (sh.degradeArch == kCoArchA2 ||
+               sh.degradeArch == kCoArchA7)
+                  ? 1
+                  : 0;
+    s.stageAt = uint32_t(now);
+    s.choreoObjective[0] = 0;
+}
+// One beat's abort answer (section 3.4's per-beat rows).
+// Returns true when the sheet is over (degraded / ended).
+bool ChoreoAbortRun(int32_t abortKind, int32_t iparam,
+                    int32_t slot, int32_t now) {
+    CalloutScene& s = g_co.scene;
+    Ped officer = 0;
+    PlayerReady(officer);
+    switch (abortKind) {
+        case kAbortFlee: {
+            Ped p = ChoreoSlotPed(s, slot);
+            if (p && officer) CalloutFleePed(p, officer);
+            return false;
+        }
+        case kAbortDegrade:
+            ChoreoDegrade(now, true);
+            return true;
+        case kAbortEndScene:
+            ChoreoStopSync(s);
+            CalloutEndScene(iparam, true);
+            return true;
+        case kAbortFree:
+        default: {
+            Ped p = ChoreoSlotPed(s, slot);
+            if (p) TASK::CLEAR_PED_TASKS(p);
+            return false;
+        }
+    }
+}
+// Issue one row of the current run (entry action — issued
+// ONCE, never re-issued per tick: the arm-pump lesson).
+void ChoreoIssueRow(const ChoreoBeat& r, Ped officer) {
+    CalloutScene& s = g_co.scene;
+    if (r.slot >= 0 && r.slot <= 5 &&
+        (ChoreoSlotStruck(s, r.slot) ||
+         ChoreoSlotReleased(s, r.slot)))
+        return; // struck/released slots are no longer tasked
+    switch (r.action) {
+        case kBeatAnim: {
+            Ped p = ChoreoSlotPed(s, r.slot);
+            if (!p || !r.dict || !r.clip) return;
+            if (g_con.reqDict)
+                STREAMING::REQUEST_ANIM_DICT(r.dict);
+            if (!g_con.playAnim) return;
+            if (g_con.hasDict &&
+                !STREAMING::HAS_ANIM_DICT_LOADED(r.dict))
+                return; // cold dict: the beat's clock still runs
+            TASK::TASK_PLAY_ANIM(p, r.dict, r.clip, 8.0f, -8.0f,
+                                 -1, r.iparam & 1, 0.0f, false, 0,
+                                 false);
+            return;
+        }
+        case kBeatTaskGoTo: {
+            Ped p = ChoreoSlotPed(s, r.slot);
+            const int32_t tgt =
+                ChoreoSlotEnt(s, r.iparam2, officer);
+            if (!p || !tgt || !g_cun.goToEnt) return;
+            TASK::TASK_GO_TO_ENTITY(p, Entity(tgt), -1, 1.2f,
+                                    2.0f, 2.0f, 0);
+            return;
+        }
+        case kBeatTaskDrive: {
+            const int32_t veh = ChoreoSlotEnt(s, r.slot, officer);
+            Ped drv = ChoreoSlotPed(s, r.iparam2);
+            if (!veh || !drv || !g_sn.driveWander) return;
+            TASK::TASK_VEHICLE_DRIVE_WANDER(
+                drv, Vehicle(veh), r.fparam,
+                r.iparam ? r.iparam : 786469);
+            return;
+        }
+        case kBeatTaskGeneric: {
+            Ped p = ChoreoSlotPed(s, r.slot);
+            if (!p) return;
+            switch (r.iparam) {
+                case kGenHandsUp:
+                    if (g_cun.handsUp)
+                        TASK::TASK_HANDS_UP(p, r.iparam2, officer,
+                                            -1, 0);
+                    return;
+                case kGenAimAtPlayer:
+                    if (g_con.aimGun && officer)
+                        TASK::TASK_AIM_GUN_AT_ENTITY(p, officer,
+                                                     -1, false);
+                    return;
+                case kGenAimAtSlot: {
+                    const int32_t tgt =
+                        ChoreoSlotEnt(s, r.iparam2, officer);
+                    if (g_con.aimGun && tgt)
+                        TASK::TASK_AIM_GUN_AT_ENTITY(
+                            p, Entity(tgt), -1, false);
+                    return;
+                }
+                case kGenFlee:
+                    if (officer) CalloutFleePed(p, officer);
+                    return;
+                case kGenCombat:
+                    if (officer) CalloutCombatPed(p, officer);
+                    return;
+                case kGenStandStill:
+                    if (g_sn.standStill)
+                        TASK::TASK_STAND_STILL(p, r.iparam2);
+                    return;
+                case kGenLeaveVeh: {
+                    Vehicle v = PED::GET_VEHICLE_PED_IS_IN(
+                        p, false);
+                    if (v) TASK::TASK_LEAVE_VEHICLE(p, v, 0);
+                    return;
+                }
+                case kGenFacePlayer:
+                    if (g_cun.turnFace && officer)
+                        TASK::TASK_TURN_PED_TO_FACE_ENTITY(p,
+                                                           officer,
+                                                           -1);
+                    return;
+                case kGenClearTasks:
+                    TASK::CLEAR_PED_TASKS(p);
+                    return;
+                default:
+                    return;
+            }
+        }
+        case kBeatFx: {
+            // A CalloutBuildFx-shaped effect on the slot's
+            // handle, through the build executor's own applier
+            // shapes (weapon / armour / health / hands-up).
+            const int32_t h = ChoreoSlotEnt(s, r.slot, officer);
+            if (!h) return;
+            switch (r.iparam) {
+                case kCoFxWeapon:
+                    CalloutGiveWeapon(Ped(h), r.uparam);
+                    return;
+                case kCoFxArmour:
+                    PED::SET_PED_ARMOUR(Ped(h), r.iparam2);
+                    return;
+                case kCoFxHealth:
+                    ENTITY::SET_ENTITY_HEALTH(h, r.iparam2, 0);
+                    return;
+                case kCoFxHandsUp:
+                    if (g_cun.handsUp && officer)
+                        TASK::TASK_HANDS_UP(Ped(h), 60000, officer,
+                                            -1, 0);
+                    return;
+                default:
+                    return;
+            }
+        }
+        case kBeatReleaseSlot:
+            if (r.slot >= 0 && r.slot <= 5)
+                s.choreoReleased |= (1u << r.slot);
+            return;
+        case kBeatObjective:
+            if (r.clip)
+                CalloutStrCpy(s.choreoObjective,
+                              int32_t(sizeof(s.choreoObjective)),
+                              r.clip);
+            return;
+        default:
+            return;
+    }
+}
+// Enter a beat: stop the previous beat's synced scene, snapshot
+// actor health (the damaged-event reference), and issue the
+// run's rows ONCE. A grade-2 run whose scene cannot be created
+// or tasked (probes missing, cold dict, creation failure)
+// re-enters as its twin run in the same tick — BEAT_FALLBACK,
+// the sheet continues (section 3.3 rule 3).
+void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
+    CalloutScene& s = g_co.scene;
+    const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+    ChoreoStopSync(s);
+    s.beatIdx = beat;
+    s.beatAt = uint32_t(now);
+    s.choreoTwin = twin;
+    s.choreoStarted = true;
+    for (int32_t i = 0; i < 4; ++i) {
+        Ped p = ChoreoSlotPed(s, i);
+        s.choreoHealth[i] =
+            p ? ENTITY::GET_ENTITY_HEALTH(p) : 0;
+    }
+    Ped officer = 0;
+    PlayerReady(officer);
+    const bool wantSync =
+        !twin && ChoreoRunHasSync(s, sh);
+    if (wantSync) {
+        bool viable = g_con.syncCreate && g_con.syncTask &&
+                      g_con.syncRunning && g_con.syncPhase;
+        if (viable && g_con.hasDict) {
+            for (int32_t i = 0; i < sh.rowCount && viable; ++i) {
+                const ChoreoBeat& r = sh.beats[i];
+                if (r.beat == beat && !r.twin &&
+                    r.action == kBeatSyncScene && r.dict &&
+                    !STREAMING::HAS_ANIM_DICT_LOADED(r.dict))
+                    viable = false;
+            }
+        }
+        if (viable) {
+            const Vector3 org = MakeVec(s.ax, s.ay, s.az);
+            const Vector3 rot = MakeVec(0.0f, 0.0f, s.heading);
+            const int32_t id =
+                PED::CREATE_SYNCHRONIZED_SCENE(org, rot, 2);
+            if (id > 0) {
+                s.syncScene = id;
+                bool looped = false;
+                for (int32_t i = 0; i < sh.rowCount; ++i) {
+                    const ChoreoBeat& r = sh.beats[i];
+                    if (r.beat != beat || r.twin ||
+                        r.action != kBeatSyncScene)
+                        continue;
+                    Ped p = ChoreoSlotPed(s, r.slot);
+                    if (!p || ChoreoSlotStruck(s, r.slot) ||
+                        ChoreoSlotReleased(s, r.slot))
+                        continue;
+                    // Shipped-script arguments (Prologue1.sc):
+                    // blends -1.0 / 1.0 in enum terms
+                    // ride as 8.0 / -8.0 floats here per the
+                    // tree's TASK_PLAY_ANIM calls; playback
+                    // flags from the row (USE_PHYSICS |
+                    // DONT_INTERRUPT = 5 in the census pair).
+                    TASK::TASK_SYNCHRONIZED_SCENE(
+                        p, id, r.dict, r.clip, 8.0f, -8.0f,
+                        r.iparam & ~kSyncFlagLoopBit, 0, 1000.0f,
+                        0);
+                    if (r.iparam & kSyncFlagLoopBit) looped = true;
+                }
+                if (looped && g_con.syncLooped)
+                    PED::SET_SYNCHRONIZED_SCENE_LOOPED(id, true);
+            } else {
+                viable = false;
+            }
+        }
+        if (!viable) {
+            // BEAT_FALLBACK at issuance: run the twin instead.
+            ChoreoLogLine("fallback", sh, beat);
+            if (ChoreoBeatHasTwin(sh, beat)) {
+                ChoreoEnterBeat(now, beat, true);
+                return;
+            }
+            // No twin authored (a table error the self-test
+            // rejects): degrade rather than hang.
+            ChoreoDegrade(now, true);
+            return;
+        }
+    }
+    for (int32_t i = 0; i < sh.rowCount; ++i) {
+        const ChoreoBeat& r = sh.beats[i];
+        if (r.beat != beat || r.twin != twin) continue;
+        if (r.action == kBeatSyncScene) continue; // tasked above
+        ChoreoIssueRow(r, officer);
+    }
+}
+bool ChoreoCustodyClaimed(Ped p) {
+    if (!p) return false;
+    for (int32_t ci = 0; ci < kCustodyCap; ++ci)
+        if (g_custody[ci].state != kCustFree &&
+            g_custody[ci].ped == p &&
+            g_custody[ci].base == kCustArrested)
+            return true;
+    return false;
+}
+bool ChoreoAdvanceFired(const ChoreoBeat& sc, Ped officer,
+                        int32_t now) {
+    CalloutScene& s = g_co.scene;
+    switch (sc.advance) {
+        case kAdvTime:
+            return now - int32_t(s.beatAt) >= sc.iparam;
+        case kAdvDistLt:
+        case kAdvDistGt: {
+            const int32_t e = ChoreoSlotEnt(s, sc.advSlot, officer);
+            if (!e || !ENTITY::DOES_ENTITY_EXIST(Entity(e)))
+                return false;
+            Vector3 ep = ENTITY::GET_ENTITY_COORDS(Entity(e), true);
+            Vector3 base = sc.advance == kAdvDistLt
+                               ? ENTITY::GET_ENTITY_COORDS(
+                                     officer, true)
+                               : MakeVec(s.ax, s.ay, s.az);
+            const float dx = ep.x - base.x, dy = ep.y - base.y;
+            const float d = DoorSqrt(dx * dx + dy * dy);
+            return sc.advance == kAdvDistLt ? d < sc.fparam
+                                            : d > sc.fparam;
+        }
+        case kAdvPhase:
+            if (s.syncScene == 0 || !g_con.syncPhase) return false;
+            return PED::GET_SYNCHRONIZED_SCENE_PHASE(
+                       s.syncScene) >= sc.fparam;
+        case kAdvAnimDone: {
+            Ped p = ChoreoSlotPed(s, sc.advSlot);
+            if (!p) return false;
+            if (!g_con.playingAnim) return false;
+            const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+            for (int32_t i = 0; i < sh.rowCount; ++i) {
+                const ChoreoBeat& r = sh.beats[i];
+                if (r.beat == s.beatIdx &&
+                    r.twin == s.choreoTwin &&
+                    r.slot == sc.advSlot &&
+                    r.action == kBeatAnim && r.dict && r.clip)
+                    return !ENTITY::IS_ENTITY_PLAYING_ANIM(
+                        p, r.dict, r.clip, 3);
+            }
+            return false;
+        }
+        case kAdvEvent: {
+            Ped p = ChoreoSlotPed(s, sc.advSlot);
+            if (!p) return false;
+            switch (sc.iparam) {
+                case kEvDamaged:
+                    return ENTITY::GET_ENTITY_HEALTH(p) <
+                           s.choreoHealth[sc.advSlot];
+                case kEvArrivedAnchor: {
+                    Vector3 pp =
+                        ENTITY::GET_ENTITY_COORDS(p, true);
+                    const float dx = pp.x - s.ax, dy = pp.y - s.ay;
+                    return dx * dx + dy * dy < 3.0f * 3.0f;
+                }
+                case kEvCustodyClaim:
+                    return ChoreoCustodyClaimed(p);
+                case kEvEnteredVeh:
+                    return PED::IS_PED_IN_ANY_VEHICLE(p, false);
+                case kEvExitedVeh:
+                    return !PED::IS_PED_IN_ANY_VEHICLE(p, false);
+                default:
+                    return false;
+            }
+        }
+        case kAdvTaskState: {
+            Ped p = ChoreoSlotPed(s, sc.advSlot);
+            if (!p || !g_con.taskActive) return false;
+            return TASK::GET_IS_TASK_ACTIVE(p, sc.iparam);
+        }
+        default:
+            return false;
+    }
+}
+// The Director's 500 ms tick. Precondition: stage in 30-39,
+// build landed, officer alive (the caller's gates).
+void CalloutChoreoTick500(int32_t now) {
+    CalloutScene& s = g_co.scene;
+    if (s.sheetIdx < 0 || s.sheetIdx >= kChoreoSheetCount) {
+        // Unreachable by construction (the band is only set
+        // with a valid sheet); never hang in the band.
+        s.stage = 0;
+        s.stageAt = uint32_t(now);
+        return;
+    }
+    const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
+    Ped officer = 0;
+    if (!PlayerReady(officer)) return;
+    if (!s.choreoStarted) {
+        ChoreoEnterBeat(now, 0, false);
+        return;
+    }
+    const ChoreoBeat* sc = ChoreoSceneRow(s, sh);
+    if (!sc) { // table error at runtime: never hang
+        ChoreoDegrade(now, true);
+        return;
+    }
+    // --- Interruption checks BEFORE advance checks (3.5) ---
+    // Sync death: a grade-2 beat whose scene died early
+    // re-issues as its grade-1 twin; the sheet continues.
+    if (!s.choreoTwin && s.syncScene != 0 && g_con.syncRunning &&
+        now - int32_t(s.beatAt) > 1000 &&
+        !PED::IS_SYNCHRONIZED_SCENE_RUNNING(s.syncScene)) {
+        ChoreoLogLine("fallback", sh, s.beatIdx);
+        if (ChoreoBeatHasTwin(sh, s.beatIdx)) {
+            ChoreoEnterBeat(now, s.beatIdx, true);
+            return;
+        }
+        ChoreoDegrade(now, true);
+        return;
+    }
+    Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+    for (int32_t i = 0; i < 4; ++i) {
+        if (i >= sh.pedCount) break;
+        if (ChoreoSlotStruck(s, i) || ChoreoSlotReleased(s, i))
+            continue;
+        Ped p = s.peds[i];
+        if (p && !ENTITY::DOES_ENTITY_EXIST(p)) {
+            // Handle invalid / entity gone.
+            if (i == kSlotPrincipal) {
+                ChoreoStopSync(s);
+                CalloutEndScene(0, false); // END_VANISHED
+                return;
+            }
+            s.choreoRetired |= (1u << i);
+            continue;
+        }
+        if (!p) continue;
+        if (ENTITY::IS_ENTITY_DEAD(p, false)) {
+            if (i == kSlotPrincipal) {
+                // The beat's own abort answer governs (the
+                // section 4.5 reading: Hostage's taker death
+                // degrades to the A2 sweep, it does not end
+                // the scene from the Director).
+                if (ChoreoAbortRun(sc->onAbort, sc->iparam, i,
+                                   now))
+                    return;
+                s.choreoRetired |= (1u << i);
+                continue;
+            }
+            s.choreoRetired |= (1u << i);
+            continue;
+        }
+        Vector3 pp = ENTITY::GET_ENTITY_COORDS(p, true);
+        const float dx = pp.x - s.ax, dy = pp.y - s.ay;
+        if (dx * dx + dy * dy > 300.0f * 300.0f) {
+            if (i == kSlotPrincipal) {
+                ChoreoStopSync(s);
+                CalloutEndScene(2, true); // END_FLED
+                return;
+            }
+            s.choreoRetired |= (1u << i);
+            continue;
+        }
+        // Player engages early: an actor's health dropped
+        // under the beat-entry snapshot, or an actor is in
+        // melee with the officer — beats abort, the archetype
+        // owns the fight (section 3.4, first row).
+        const bool damaged =
+            ENTITY::GET_ENTITY_HEALTH(p) < s.choreoHealth[i];
+        const float ox = pp.x - op.x, oy = pp.y - op.y;
+        const bool melee =
+            ox * ox + oy * oy < 2.0f * 2.0f &&
+            PED::IS_PED_IN_MELEE_COMBAT(p);
+        if (damaged || melee) {
+            ChoreoDegrade(now, true);
+            return;
+        }
+    }
+    // A retired counterpart the current beat NEEDS: degrade
+    // the beat to its twin run, or skip past it.
+    {
+        bool needsStruck = false;
+        for (int32_t i = 0; i < sh.rowCount; ++i) {
+            const ChoreoBeat& r = sh.beats[i];
+            if (r.beat == s.beatIdx && r.twin == s.choreoTwin &&
+                r.slot >= 0 && r.slot <= 3 &&
+                ChoreoSlotStruck(s, r.slot))
+                needsStruck = true;
+        }
+        if (needsStruck) {
+            if (!s.choreoTwin &&
+                ChoreoBeatHasTwin(sh, s.beatIdx)) {
+                ChoreoEnterBeat(now, s.beatIdx, true);
+                return;
+            }
+            if (s.beatIdx + 1 < sh.beatCount) {
+                ChoreoEnterBeat(now, s.beatIdx + 1, false);
+                return;
+            }
+            ChoreoDegrade(now, true);
+            return;
+        }
+    }
+    // --- Advance checks ---
+    if (ChoreoAdvanceFired(*sc, officer, now)) {
+        if (s.beatIdx + 1 < sh.beatCount) {
+            ChoreoEnterBeat(now, s.beatIdx + 1, false);
+        } else {
+            // Sheet complete: hand the scene to its degrade
+            // machine in its resolved posture (not a failure —
+            // no degrade log line; D5's line is for degrades).
+            ChoreoDegrade(now, false);
+        }
+        return;
+    }
+    // --- The beat's own clock (BEAT_TIMEOUT) ---
+    if (now - int32_t(s.beatAt) > int32_t(sc->timeoutMs)) {
+        switch (sc->onTimeout) {
+            case kAbortSkip:
+                if (s.beatIdx + 1 < sh.beatCount) {
+                    ChoreoEnterBeat(now, s.beatIdx + 1, false);
+                } else {
+                    ChoreoDegrade(now, false);
+                }
+                return;
+            case kAbortDegrade:
+                ChoreoDegrade(now, true);
+                return;
+            case kAbortEndScene:
+                ChoreoStopSync(s);
+                CalloutEndScene(sc->iparam, true);
+                return;
+            case kAbortFlee:
+            case kAbortFree:
+            default:
+                if (ChoreoAbortRun(sc->onTimeout, sc->iparam,
+                                   kSlotPrincipal, now))
+                    return;
+                if (s.beatIdx + 1 < sh.beatCount) {
+                    ChoreoEnterBeat(now, s.beatIdx + 1, false);
+                } else {
+                    ChoreoDegrade(now, false);
+                }
+                return;
+        }
+    }
+}
+
 void CalloutSceneTick500(int32_t now) {
     CalloutScene& s = g_co.scene;
     if (!s.used) return;
@@ -4109,6 +5238,35 @@ void CalloutSceneTick500(int32_t now) {
     if (!PlayerReady(officer)) return;
     if (ENTITY::IS_ENTITY_DEAD(officer, false)) {
         CalloutEndScene(6, false);
+        return;
+    }
+    // Tier 4 choreography band (30-39, prep section 3.1): the
+    // Scene Director owns the scene here — this fork must sit
+    // AHEAD of the chase fork (which claims every stage >= 20).
+    // The band inherits the shipped bounds verbatim: the same
+    // 12-minute deadline and the same 650 m / 10 s abandon rule
+    // the stages below run.
+    if (s.stage >= kChoreoStageBase &&
+        s.stage < kChoreoStageBase + 10) {
+        if (uint32_t(now) > s.deadline) {
+            CalloutEndScene(5, false);
+            Notify("Dispatch: call timed out - cleared");
+            return;
+        }
+        Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+        const float dx = op.x - s.ax, dy = op.y - s.ay;
+        const float dist = DoorSqrt(dx * dx + dy * dy);
+        if (dist > 650.0f) {
+            if (!s.awayAt) s.awayAt = uint32_t(now);
+            else if (now - int32_t(s.awayAt) > 10000) {
+                CalloutEndScene(4, false);
+                Notify("Dispatch: call abandoned - cleared");
+                return;
+            }
+        } else {
+            s.awayAt = 0;
+        }
+        CalloutChoreoTick500(now);
         return;
     }
     // Tier 2 chase stages (20 pursuit-linked, 21 HSP intercept,
@@ -4144,15 +5302,25 @@ void CalloutSceneTick500(int32_t now) {
         m.Add("On scene: ");
         m.Add(kCalloutDescs[s.descIdx].name);
         Notify(m.buf);
+        if (s.sheetIdx >= 0 && s.stage == 0) {
+            // Tier 4: arrival enters the choreography band —
+            // the archetype engage calls below must NOT fire
+            // for a sheet scene (the Director owns its actors
+            // until a degrade hands them over).
+            s.stage = kChoreoStageBase;
+            s.stageAt = uint32_t(now);
+        }
         if ((s.arch == kCoArchA5 && s.variant <= 2) ||
             (s.arch == kCoArchA3 && s.variant <= 1) ||
             (s.arch == kCoArchA4 && s.variant == 7)) {
             CalloutPlaceDutyProps();
             if (s.buildPhase == kCoBuildProps) return;
         }
-        if (s.arch == kCoArchA2 && s.stage == 0)
+        if (s.arch == kCoArchA2 && s.stage == 0 &&
+            s.sheetIdx < 0)
             CalloutA2Engage(officer);
-        if (s.arch == kCoArchA7 && s.stage == 0)
+        if (s.arch == kCoArchA7 && s.stage == 0 &&
+            s.sheetIdx < 0)
             CalloutA7Engage(officer);
         if (s.stage == 0 && CalloutIsChaseDesc())
             CalloutChaseFlee();
@@ -4168,6 +5336,16 @@ void CalloutSceneTick500(int32_t now) {
             }
         }
     }
+    // Tier 3 arrival beat: the first tick the scene's Backup
+    // package has a unit on scene, say so once (f[5] is the
+    // note latch; it is unused scratch for every Tier 3
+    // archetype/variant). The Required skin's gate itself
+    // lives in the dwell block below.
+    if (s.descIdx >= 83 && s.f[5] <= 0.0f &&
+        BackupTier3Arrived()) {
+        s.f[5] = 1.0f;
+        Notify("Dispatch: backup unit on scene");
+    }
     // Warrant guarantee (A6 v0/v7; T2 Manhunt v16 rides it):
     // once the persona exists, write wanted into the live
     // persona AND the record. C-F2: for v16 the promotion is
@@ -4182,7 +5360,8 @@ void CalloutSceneTick500(int32_t now) {
     // guarantee proceeds in that same tick, as before.
     // Variants 0/7 are not chase descriptors: unchanged.
     if (s.arch == kCoArchA6 &&
-        (s.variant == 0 || s.variant == 7 || s.variant == 16) &&
+        (s.variant == 0 || s.variant == 7 || s.variant == 16 ||
+         s.variant == 19) &&
         s.stage == 0 && (s.variant != 16 || s.arrived)) {
         const int32_t slot = int32_t(s.f[0]);
         if (slot >= 0 && slot < 16) {
@@ -4236,7 +5415,17 @@ void CalloutSceneTick500(int32_t now) {
     // A5 duty dwell / observe dwell.
     if ((s.arch == kCoArchA5 && s.variant <= 2 && s.arrived) ||
         s.stage == 9) {
-        if (dist < 30.0f) {
+        // Traffic Stop Backup Required (Tier 3): the observe
+        // dwell is the stop proceeding under backup cover —
+        // it does not run until a package unit is on scene.
+        // Nothing sent at accept (f[4] == 0) or 120 s on the
+        // clock opens the gate, so a lost unit cannot
+        // soft-lock the scene inside its 12-minute deadline.
+        const bool t3GateClosed =
+            s.descIdx == 86 && s.stage == 9 && s.f[4] > 0.0f &&
+            !BackupTier3Arrived() &&
+            now - int32_t(s.startedAt) <= 120000;
+        if (dist < 30.0f && !t3GateClosed) {
             s.dwellMs += 500;
             if (s.f[3] > 0 && int32_t(s.dwellMs) >= int32_t(s.f[3])) {
                 CalloutEndScene(0, true);
@@ -4530,7 +5719,7 @@ void CalloutsTick() {
 // Tier 1.5 shape + the generated zone table's count (asserted
 // against regions.xml by the generator) + the MVA tables.
 bool CalloutsTableSelfTest() {
-    int32_t t1 = 0, t15 = 0, t2 = 0;
+    int32_t t1 = 0, t15 = 0, t2 = 0, t3 = 0, t4 = 0;
     int32_t arch[8] = {};
     bool ok = true;
     auto nameEq = [](const char* a, const char* b) {
@@ -4546,6 +5735,8 @@ bool CalloutsTableSelfTest() {
         if (d.tier == 1) ++t1;
         else if (d.tier == 2) ++t15;
         else if (d.tier == 3) ++t2; // Tier 2 (Pursuit unlock)
+        else if (d.tier == 4) ++t3; // Tier 3 (Backup unlock)
+        else if (d.tier == 5) ++t4; // Tier 4 (Choreography)
         else ok = false;
         if (d.arch >= 1 && d.arch <= 8) ++arch[d.arch - 1];
         else ok = false;
@@ -4556,10 +5747,15 @@ bool CalloutsTableSelfTest() {
         for (int32_t j = i + 1; j < kCalloutDescCount; ++j)
             if (nameEq(d.name, kCalloutDescs[j].name)) ok = false;
     }
-    if (t1 != 60 || t15 != 9 || t2 != 14) ok = false;
+    if (t1 != 60 || t15 != 9 || t2 != 14 || t3 != 9 || t4 != 2)
+        ok = false;
     // Arch counts include the Tier 2 skins (A2 +1 armored, A4 +3
-    // moving offences, A6 +10 stolen/manhunt/HSP).
-    const int32_t want[8] = {22, 9, 4, 12, 6, 25, 4, 1};
+    // moving offences, A6 +10 stolen/manhunt/HSP), the Tier 3
+    // skins (A1 +1 transport, A2 +1 shootout, A3 +1 injured,
+    // A5 +1 escort, A6 +5 backup family/K9) and the Tier 4
+    // pilots (A2 +1 Hostage Situation, A6 +1 Drug Transaction —
+    // the arch field is the sheets' degrade target).
+    const int32_t want[8] = {23, 11, 5, 12, 7, 31, 4, 1};
     for (int32_t a = 0; a < 8; ++a)
         if (arch[a] != want[a]) ok = false;
     if (kCalloutZoneCount != 94) ok = false;
@@ -4568,6 +5764,8 @@ bool CalloutsTableSelfTest() {
     g_testReport.coT1 = t1;
     g_testReport.coT15 = t15;
     g_testReport.coT2 = t2;
+    g_testReport.coT3 = t3;
+    g_testReport.coT4 = t4;
     for (int32_t a = 0; a < 8; ++a) g_testReport.coArch[a] = arch[a];
     return ok;
 }
@@ -4643,7 +5841,7 @@ bool CalloutsMachineSelfTest() {
 }
 
 // (4) The Callout Manager's roster (prep 0b): the locked
-// table's integrity (tiers 3/4 only, names + locks present, no
+// table's integrity (tier 4 only now, names + locks present, no
 // name colliding with a shipped descriptor or a sibling), and
 // the filter walks over the unified list — All sees every row
 // exactly once, the tier views partition the list, and the
@@ -4674,10 +5872,12 @@ bool CalloutMgrSelfTest() {
             if (nameEq(L.name, kCalloutLockedDescs[j].name))
                 ok = false;
     }
-    if (lt3 != 9 || lt4 != 50) ok = false;
+    if (lt3 != 0 || lt4 != 48) ok = false; // 2 Tier 4 pilots shipped
     const int32_t total = kCalloutDescCount + kCalloutLockedCount;
     if (CalloutMgrEntryCountF(0) != total) ok = false;
-    // Tier views partition the unified list.
+    // Tier views partition the unified list. The Tier 4 view
+    // (filter 5) now holds 2 STARTABLE descriptors (the
+    // choreography pilots) + the 48 locked rows = 50.
     const int32_t wantTier[5] = {60, 9, 14, 9, 50};
     int32_t tierSum = 0;
     for (int32_t f = 1; f <= 5; ++f) {
@@ -4687,7 +5887,7 @@ bool CalloutMgrSelfTest() {
     }
     if (tierSum != total) ok = false;
     // Archetype views = the shipped table's arch counts.
-    const int32_t wantArch[8] = {22, 9, 4, 12, 6, 25, 4, 1};
+    const int32_t wantArch[8] = {23, 11, 5, 12, 7, 31, 4, 1};
     for (int32_t a = 0; a < 8; ++a)
         if (CalloutMgrEntryCountF(6 + a) != wantArch[a])
             ok = false;
@@ -4719,6 +5919,219 @@ bool CalloutMgrSelfTest() {
         ok = false;
     g_testReport.coMgrRows = total;
     g_testReport.coMgrLocked = kCalloutLockedCount;
+    return ok;
+}
+
+// (5) Tier 4 sheet-format integrity (prep section 7): the
+// descriptor<->sheet 1:1 binding for the shipped pilots (the
+// §7 "for all 50" form lands with the last batch — this test
+// asserts the shipped set exactly), every sheet inside the
+// section 4.4 sizing rules, every beat carrying exactly one
+// scene row with a mandatory in-range timeout and valid
+// advance/abort kinds, every row's slot inside the registry
+// budget, and every grade-2 (sync) run carrying its fallback
+// twin run for the same beat (D1/D7).
+bool CalloutChoreoSelfTest() {
+    bool ok = true;
+    auto nameEq = [](const char* a, const char* b) {
+        while (*a && *b) {
+            if (*a != *b) return false;
+            ++a;
+            ++b;
+        }
+        return *a == *b;
+    };
+    // Descriptor side: every sheet-bearing descriptor binds a
+    // distinct sheet whose name matches, and every sheet is
+    // bound exactly once.
+    int32_t bound = 0;
+    bool sheetUsed[8] = {};
+    for (int32_t i = 0; i < kCalloutDescCount; ++i) {
+        const CalloutDesc& d = kCalloutDescs[i];
+        if (d.sheet < 0) continue;
+        ++bound;
+        if (d.sheet >= kChoreoSheetCount) {
+            ok = false;
+            continue;
+        }
+        if (sheetUsed[d.sheet]) ok = false;
+        sheetUsed[d.sheet] = true;
+        if (!nameEq(d.name, kChoreoSheets[d.sheet].name))
+            ok = false;
+        // The descriptor's arch is the sheet's degrade target.
+        if (d.arch != kChoreoSheets[d.sheet].degradeArch)
+            ok = false;
+    }
+    if (bound != kChoreoSheetCount) ok = false;
+    if (kChoreoSheetCount != 2) ok = false; // Build 1: 2 pilots
+    int32_t syncSheets = 0;
+    for (int32_t si = 0; si < kChoreoSheetCount; ++si) {
+        const ChoreoSheet& sh = kChoreoSheets[si];
+        if (!sh.name || !sh.name[0]) ok = false;
+        if (sh.degradeArch < 1 || sh.degradeArch > 8) ok = false;
+        if (sh.beatCount < 1 || sh.beatCount > 24) ok = false;
+        if (sh.pedCount < 1 || sh.pedCount > 4) ok = false;
+        if (sh.vehCount < 0 || sh.vehCount > 2) ok = false;
+        if (sh.grade != 1 && sh.grade != 2) ok = false;
+        bool hasSync = false;
+        uint32_t timeoutSum = 0;
+        for (int32_t b = 0; b < sh.beatCount; ++b) {
+            for (int32_t tw = 0; tw < 2; ++tw) {
+                const bool twin = tw == 1;
+                int32_t sceneRows = 0, rows = 0;
+                uint32_t runTimeout = 0;
+                for (int32_t i = 0; i < sh.rowCount; ++i) {
+                    const ChoreoBeat& r = sh.beats[i];
+                    if (r.beat != b || r.twin != twin) continue;
+                    ++rows;
+                    // Every row repeats the beat's timeout,
+                    // in the section 4.4 range.
+                    if (r.timeoutMs < 1000 || r.timeoutMs > 60000)
+                        ok = false;
+                    if (runTimeout == 0) runTimeout = r.timeoutMs;
+                    else if (r.timeoutMs != runTimeout) ok = false;
+                    if (r.slot < kSlotNone || r.slot > kSlotPlayer)
+                        ok = false;
+                    if (r.slot >= 0 && r.slot <= 3 &&
+                        r.slot >= sh.pedCount)
+                        ok = false; // outside the staged cast
+                    if (r.slot >= 4 && r.slot <= 5 &&
+                        r.slot - 4 >= sh.vehCount)
+                        ok = false;
+                    if (r.action < kBeatNone ||
+                        r.action > kBeatObjective)
+                        ok = false;
+                    if (r.action == kBeatSyncScene) {
+                        hasSync = true;
+                        if (twin) ok = false; // twins are grade 1
+                        if (!r.dict || !r.clip) ok = false;
+                        // Playback flags are the shipped 5,
+                        // optionally with the loop bit.
+                        const int32_t fl =
+                            r.iparam & ~kSyncFlagLoopBit;
+                        if (fl != 5) ok = false;
+                    }
+                    if (r.action == kBeatAnim &&
+                        (!r.dict || !r.clip))
+                        ok = false;
+                    if (r.action == kBeatTaskGeneric &&
+                        (r.iparam < kGenNone ||
+                         r.iparam > kGenClearTasks))
+                        ok = false;
+                    if (r.action == kBeatFx && r.slot < 0)
+                        ok = false;
+                    if (r.action == kBeatObjective && !r.clip)
+                        ok = false;
+                    if (r.slot == kSlotNone) {
+                        ++sceneRows;
+                        if (r.advance < kAdvNone ||
+                            r.advance > kAdvTaskState)
+                            ok = false;
+                        if (r.advance == kAdvEvent &&
+                            (r.iparam < kEvNone ||
+                             r.iparam > kEvExitedVeh))
+                            ok = false;
+                        if (r.onTimeout < kAbortFree ||
+                            r.onTimeout > kAbortEndScene)
+                            ok = false;
+                        if (r.onAbort < kAbortFree ||
+                            r.onAbort > kAbortEndScene)
+                            ok = false;
+                        if (r.advSlot < kSlotNone ||
+                            r.advSlot > kSlotPlayer)
+                            ok = false;
+                    }
+                }
+                if (rows == 0) {
+                    if (!twin) ok = false; // primary run required
+                    continue;
+                }
+                if (sceneRows != 1) ok = false;
+                if (!twin) timeoutSum += runTimeout;
+            }
+            // Every sync beat carries its twin run (D1).
+            bool beatSync = false, beatTwin = false;
+            for (int32_t i = 0; i < sh.rowCount; ++i) {
+                const ChoreoBeat& r = sh.beats[i];
+                if (r.beat != b) continue;
+                if (!r.twin && r.action == kBeatSyncScene)
+                    beatSync = true;
+                if (r.twin) beatTwin = true;
+            }
+            if (beatSync && !beatTwin) ok = false;
+        }
+        if (timeoutSum > 240000) ok = false; // section 4.4 cap
+        if (hasSync != (sh.grade == 2)) ok = false;
+        if (hasSync) ++syncSheets;
+    }
+    // D7's outcome, asserted: exactly one shipped sheet still
+    // carries sync rows (Hostage Situation); Drug Transaction's
+    // census was empty and it ships grade-1-only.
+    if (syncSheets != 1) ok = false;
+    g_testReport.coChoreoSheets = kChoreoSheetCount;
+    g_testReport.coChoreoSync = syncSheets;
+    return ok;
+}
+
+// (6) The Director's machine dry run (prep section 7): native
+// free — sheet start state, the timeout path forced through a
+// synthetic clock into the degrade posture, and the completion
+// path's stage landing. The native-carrying halves (issuance,
+// interruption on live actors) are the hardware rows.
+bool CalloutChoreoMachineSelfTest() {
+    CalloutScene saved = g_co.scene;
+    CalloutScene& s = g_co.scene;
+    s = CalloutScene{};
+    s.used = true;
+    int32_t di = -1;
+    for (int32_t i = 0; i < kCalloutDescCount; ++i)
+        if (kCalloutDescs[i].sheet == 0) di = i;
+    if (di < 0) {
+        g_co.scene = saved;
+        return false;
+    }
+    s.descIdx = di;
+    s.sheetIdx = 0;
+    s.arch = kChoreoSheets[0].degradeArch;
+    bool ok = true;
+    g_choreoLogMute = true; // no stations-log lines from a test
+    // Sheet start: the first tick enters beat 0.
+    CalloutChoreoTick500(1000);
+    if (!s.choreoStarted) {
+        // No live officer ped in this environment: the tick
+        // stood down at its PlayerReady gate. Fall back to the
+        // data-level invariants the tick would have used.
+        ok = ChoreoSceneRow(s, kChoreoSheets[0]) != nullptr &&
+             ChoreoBeatHasTwin(kChoreoSheets[0], 0) &&
+             ChoreoBeatHasTwin(kChoreoSheets[0], 3);
+        g_choreoLogMute = false;
+        g_testReport.coChoreoOk = ok ? 1 : 0;
+        g_co.scene = saved;
+        return ok;
+    }
+    if (s.beatIdx != 0) ok = false;
+    // Drive beat 0 forward: whether the sync scene lived
+    // (timeout Skip) or died and fell back to its twin (Time
+    // advance), the machine must reach beat 1 — it must not
+    // hang, whatever the actors are doing.
+    int32_t t = 1000;
+    for (int32_t k = 0; k < 5 && s.beatIdx != 1 && s.sheetIdx >= 0;
+         ++k) {
+        t += 7000;
+        CalloutChoreoTick500(t);
+    }
+    if (s.beatIdx != 1 || s.sheetIdx < 0) ok = false;
+    // Force beat 1's clock past its timeout: its answer is
+    // Degrade — the sheet must hand the scene to the archetype
+    // (sheet cleared, stage out of the band, on the A2 engaged
+    // stage its degrade target reads).
+    const int32_t t2 = t + 80000 + 500;
+    CalloutChoreoTick500(t2);
+    if (s.sheetIdx != -1) ok = false;
+    if (s.stage != 1) ok = false;
+    g_choreoLogMute = false;
+    g_testReport.coChoreoOk = ok ? 1 : 0;
+    g_co.scene = saved;
     return ok;
 }
 

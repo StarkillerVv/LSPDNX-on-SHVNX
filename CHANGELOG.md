@@ -2,6 +2,63 @@
 
 All notable changes to LSPDNX, per release.
 
+## v0.9.2 — 2026-10-29
+
+The accumulated line since v0.9.1, under the new version designation.
+
+- Welcome-screen version badge now reads `v0.9.2`
+  (`kWelcomeVersion`, `src/core.cpp` only — the chrome-blue chip is
+  unchanged). Build report: `docs/V092-BADGE-REPORT.md`.
+- **Custody — Transport Options 1+2.** Escorted handoff: the
+  transport driver walks each prisoner to the vehicle (grab, walk to
+  a rear door point, shipped enter/warp/confirm ladder), with a
+  progress sampler and a silent per-prisoner fallback to the direct
+  load if the escort stalls. Prison bus: at 2 or more prisoners a
+  prison bus is dispatched from the nearest bus station (Paleto Bay
+  or LSIA) instead of the van — seat count read from the vehicle
+  itself at first spawn, per-passenger booking on delivery, whole-job
+  cancel. Report: `docs/TRANSPORT-OPTIONS12-REPORT.md`.
+- **Tier 3 callouts — all 9 startable.** Traffic Stop Backup,
+  Traffic Stop Backup 2, Traffic Stop Backup 3, Traffic Stop Backup
+  Required, K9 Backup Required, Prison Transport, Ambulance Escort,
+  Injured Cop and Officer Shootout are real callouts now, each
+  dispatching its own package of Backup units anchored at the scene.
+  Report: `docs/TIER3-CALLOUTS-REPORT.md`.
+- **Tier 4 choreography — Build 1.** The scene Director (beat sheets
+  as data, run on the scene tick, with per-beat timeouts and an
+  interruption contract) plus the first two sheets: **Hostage
+  Situation** (grade 2 — true synchronized-scene interlock, with
+  grade-1 fallback twins) and **Drug Transaction** (grade 1 — its
+  clip census found no synchronized exchange in the game, so the
+  twins are the sheet). The other 48 Tier 4 callouts remain locked
+  for later batches. Report: `docs/TIER4-CHOREOGRAPHY-REPORT.md`;
+  design: `docs/CHOREOGRAPHY-PREP.md`.
+- **Dispatch card background.** The callout offer card — and the two
+  Code 4 cards, which share its post — now posts with a dark-blue
+  background (`HUD_COLOUR_MENU_BLUE_EXTRA_DARK`); icon, title,
+  lines, keybind glyphs and lifetime are identical. Report:
+  `docs/DISPATCH-CARD-REPORT.md`; semantics:
+  `docs/DISPATCH-CARD-SEMANTICS.md`.
+- **ID card.** Asking for ID at a stop now also posts LSPDFR's
+  STATE ISSUED IDENTIFICATION card on the genuine handover —
+  `char_multiplayer` icon, the persona's name as subtitle and blue
+  body line, and the gender / born line under it, from the persona
+  the records system already carries. Report:
+  `docs/ID-CARD-REPORT.md`.
+
+Build: 966,656 B, SHA-256
+`b599a078416435b142e9d2d86ec9a02a2d3f9cbd931c274e87bbc83a6352fa2b`,
+ModuleId `112afc0ec2562bde93af48f27cf91a4dea907489`.
+
+Status: pre-release. Built and gated (audits 5/5, signature PASS,
+post-checks PASS, boot self-test census 172); the source in this
+repository reproduces this exact NRO byte-for-byte. Features are
+hardware-verified up to the `71984a4b` pin (v0.9); everything
+accumulated since — this release included — awaits StarkillerVv's
+source reviews and the consolidated Switch pass. Branches that
+cannot be deliberately staged stay NOT FORCED: untested, never
+counted as passed.
+
 ## v0.9.1 — 2026-10-29
 
 Welcome-screen version badge.
