@@ -1,58 +1,206 @@
-# LSPDNX — foundation rewrite (one NRO, API-first)
+# LSPDNX
 
-From-scratch rewrite of LSPDNX on ScriptHookV-NX, based on the LSPDFR
-0.4.9 decompilation's architecture — **not** a port of the SanScript mod
-(that build, and the C++ slices 1–4 prototype in `~/workspace/lspdnx-shvnx/`,
-are references only).
+**An LSPDFR-style police roleplay mod for GTA V on Nintendo Switch.**
 
-Spec: `~/workspace/goals/build-lspdfr-nx-for-switch/files/LSPDNX-FOUNDATION-SPEC.md`
+LSPDNX turns the Switch port of GTA V (title `0100b00b51230000`, build
+2699) into a full patrol simulator: go on duty at a station, take a
+loadout and a patrol car, run traffic stops, work callouts, book
+prisoners, file citations that go to court, and call backup — all from
+the controller, all in one plugin.
 
-## Phase 0 — foundation (hardware-proven 2026-10-17)
+- **Platform:** Nintendo Switch · GTA V (GTA5NX port)
+- **Host:** [ScriptHookV-NX](https://github.com/Geekmaxxer/ScriptHookV-NX)
+  by Geekmaxxer — LSPDNX is a single freestanding C++17 AArch64 plugin
+  (one `.nro`, subsdk5), with no external plugins, no `.nsc` scripts and
+  no .NET/ASI components
+- **Status:** in active development. The source in this repository is
+  the frozen, source-reviewed candidate `9a992f69` (NRO 937,984 B),
+  awaiting its consolidated hardware pass on Switch; `FEATURES.md`
+  remains pinned to the last hardware-documented build, `71984a4b`
+- **Repository:** private, single author — see [Credits](#credits) and
+  the [AI disclaimer](#ai-disclaimer) at the bottom of this page
 
-- One plugin, id `lspdnx`, hand-written descriptor with an `Initialize`
-  that registers the custom natives in `src/api.h` (the public
-  contract, hashes frozen): API version, duty get/set (queued),
-  agency/station getters, persona ensure/get/set, event count/get.
-- Handlers are thin by design: they touch core state only. Anything
-  needing game natives (persona generation, duty side effects) is
-  queued and executed by the core tick.
-- **Data tables** extracted mechanically from the decomp XML
-  (`src/data_tables.h`): 16 agencies, 11 stations with entrance /
-  drop-off / garage / spawn positions and headings.
-- **Persona store**: 16 stored records (name indices, gender, license
-  state per LSPDFR's ELicenseState, wanted, citations, times stopped,
-  contraband, identified). Generated deterministically on first sight,
-  then stored and mutable through the API.
-- **Event journal**: ring buffer of the last 32 events, polled via
-  natives — the SHVNX translation of LSPDFR's Events.cs.
-- Duty state persists via journaled SavedSettings (`state-a/b.bin`).
+## About
 
-## Phase 1 (current) — Core/Duty complete
+LSPDNX is a clean-room reimplementation modelled on the architecture of
+**LSPDFR 0.4.9** and the best PC LSPDFR plugins (see
+[CREDITS.md](CREDITS.md)). Nothing from the PC mods runs here — their
+systems were studied and rebuilt natively against the Switch build's own
+native table and ScriptHookV-NX's plugin ABI, inside one cooperative
+tick in one resident NRO.
 
-See `PHASE1-REPORT.md` for the full report and hardware test script.
+It is the successor of the original SanScript-era LSPDNX (`.sc` →
+`.nsc`, built on the MG-Menu SDK). That build is retired as a reference;
+this repository is the C++ rewrite and the only live line.
 
-- **Station-gated duty**: on/off duty (menu + RB+Y) only within 30 m
-  of one of the 11 stations; out of range refuses with a notification.
-- **Civilian snapshot**: model, 12 components, 8 props, all owned
-  weapons + ammo, vitals — captured and journaled to
-  `civ-a/b.bin` *before* the loadout is applied; restored exactly on
-  go-off-duty; boot recovery after an interrupted shift.
-- **Loadouts**: generated tables (`src/loadout_tables.h`, via
-  `tools/gen_loadout_tables.py`) from the decomp `agency.xml` /
-  `inventory.xml` — 30 loadouts, 5 inventories; duty-on applies the
-  selected loadout's ped model + inventory (staged model swap).
-- **Duty menu** (LB + D-pad Up): Go On/Off Duty, Agency and Loadout
-  selection (off duty, at a station), nearest-station display.
-- **API v1**: SET_AGENCY / GET_LOADOUT / GET_SNAPSHOT_STATE + journal
-  events EV_AGENCY_CHANGED / EV_SNAPSHOT_SAVED / EV_SNAPSHOT_RESTORED.
-- `build.sh` stamps the NRO ModuleId (SHA1 of file @ 0x40) — a zero
-  ModuleId makes every plugin after the first fail to load.
+## Features
 
-Build: `./build.sh` → `build/lspdnx.nro` (SDK post-checks included).
-Status: builds clean (49,152 B, post-checks PASS), NOT yet
-hardware-tested. Phase 1 acceptance is the HARDWARE-TEST.md script.
+- **Core & duty** — station-gated shifts at 11 stations for 16 agencies
+  and 30 loadouts; your civilian character (model, outfit, face,
+  weapons, vitals) is snapshotted before the shift and restored exactly
+  when you go off duty, including recovery after an interrupted shift
+- **Police Locker & Vehicle Selector** — get dressed and pick a patrol
+  car at the station duty point
+- **DLS lighting** — a real Dynamic Lighting System engine on stock
+  cars: XML configs with stages 0–2 authored per car plus the reserved
+  Stage 3 (the car's stock siren setting, and the default on entry),
+  per-stage sequences, siren audio Auto/Off, BPM, head/tail behaviour,
+  steady-burn sets and brightness — with embedded, SD-card and
+  Livelights-authored configs in one cycle
+- **Traffic stops** — pullover by horn/siren at Stage 3, the Traffic
+  Stop menu at the driver's window (D-pad Right), the Pullover menu
+  (LB + D-pad Left), Stop The Ped interactions with any approached ped,
+  and a Vehicle menu for any approached car
+- **Custody** — detain, grab/escort, seat, transport by van or yourself,
+  and book prisoners at the station into their persistent record
+- **Records & Court — CompuTeLink** — the in-car computer: ped and
+  vehicle records, citations and charges from the full penal-code list,
+  arrest reports, and a court docket that hears your cases over time;
+  every record persists across sessions
+- **Tools** — Speed Radar (per-vehicle capture, BejoIjo's SpeedRadarLite
+  spec) and ALPR plate scanning with flag weights, sharing one radius
+- **Traffic Manager** — scene building, road closures, per-prop speed
+  zones, and DUI checkpoints with their own detain/release flow
+- **DoorLock** — the single door-state authority: doors unlocked by
+  default, your toggles win and persist
+- **Dispatch & Callouts** — dispatch offers on the game's own feed card
+  with real A/B button glyphs, 83 playable callouts across 8 archetypes
+  plus 14 Tier 2 chase callouts, and a 142-row Callout Manager to
+  force-start any playable call
+- **Backup** — patrol, K9, SWAT, state, air support and a persistent
+  partner, drawn from the 8 unit types × 6 regions matrix; EMS, fire
+  and coroner services; automatic panic dispatch when you're shot
+- **Pursuit** — fleeing-driver pursuits with phases, judged PITs and
+  per-person evading charges filed to the record
+- **Persistence everywhere** — personas, records, docket, duty state,
+  settings and scenes are journaled A/B stores on the SD card, so a
+  torn write never produces a half state
 
-## Attribution
+The full, line-by-line feature list with hardware status per item is in
+[FEATURES.md](FEATURES.md).
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| D-pad Right at a station duty point | Open the Police Locker / go on or off duty |
+| LB + D-pad Up | Main menu (Scene · Tools · Dispatch) |
+| D-pad Right at the driver's window | Traffic Stop menu |
+| LB + D-pad Left (during a stop) | Pullover menu |
+| LB + D-pad Right | Backup menu |
+| A / B on a dispatch card | Accept / refuse a callout |
+| D-pad Up (on duty) | CompuTeLink computer |
+
+Every other menu is context-anchored — Stop The Ped, Vehicle, Custody,
+Callout — and closes when its context ends. While any LSPDNX menu is
+open, the game never sees the bumpers, D-pad, A or B.
+
+## Development phases
+
+- **Phase 0 — Foundation** ✅ hardware-proven 2026-10-17. One plugin,
+  an internal subsystem bus (custom natives + a polled event journal),
+  agency/station data (16 agencies, 11 stations), the persona store,
+  journaled persistence and a boot self-test.
+- **Phase 1 — Core & Duty** ✅ hardware-verified. Station-gated duty,
+  the civilian snapshot/restore, loadouts and the duty menu.
+- **Phase 2 — Lighting** ✅ fleet-tested 16/16. Started as an ELS
+  design, replaced by the real DLS memory-route engine on stock cars
+  (ELS was dropped entirely on 2026-10-17).
+- **Phase 3 — Traffic & Interaction** ✅ built on the Phase 1/2 stack.
+  Pullovers, traffic-stop and Stop The Ped interaction, Speed Radar
+  and ALPR.
+- **Phase 4 — Custody, Records & Court** ✅. Arrest/escort/transport/
+  booking, and CompuTeLink with citations, charges and the court loop.
+- **Phase 5 — Callouts** ✅. The dispatch-offer lifecycle and the
+  merged callout pool (Simple/AC/Assorted/ChillLS and more), tiered
+  from everyday calls to chase callouts.
+- **Phase 6 — Backup & Pursuit** ✅. The region/agency backup matrix,
+  partner, services, auto-panic, and the pursuit system.
+- **Phase 7 — World systems** ✅. Traffic Manager scenes and DUI
+  checkpoints, DoorLock, Better EMS, welcome screen and menu chrome.
+- **Phase 8 — Hardening (current)** 🔧. The `main.cpp` split into 15
+  units, the dependency-graph campaign (every gate byte-identical to
+  the shipped baseline), and the deep gameplay audit (G-01 → G-14)
+  closed at source level. Output: the frozen candidate `9a992f69`,
+  awaiting the consolidated Switch pass that promotes it.
+
+## Repository layout
+
+```
+src/       the plugin source (core, duty, dls, dls_mem, pullover,
+           ped_menus, custody, records_computelink, callouts,
+           backup_pursuit, traffic_manager, doorlock, tools,
+           selftest, menu) plus the table headers the tools generate
+tools/     the ten Python generators that produce src/*_tables.h
+docs/      design preps, audits, fix reports and test sheets
+build.sh   full build · build-inc.sh / build-inc.py  incremental build
+FEATURES.md  the feature list, pinned per verified build
+CREDITS.md   every creator this project builds on
+```
+
+## Building
+
+Requirements:
+
+- devkitPro **devkitA64** (the 2024-08-27 toolchain the builds are
+  verified with)
+- A clone of **ScriptHookV-NX** (SDK v1.4.1; plugin ABI 1)
+- The GTA5NX game ELF, for `build.sh`'s fingerprint audits, which check
+  the DLS memory tables against both Bap's SDK profile and the game
+  binary before anything compiles
+
+```sh
+./build.sh        # -> build/lspdnx.nro, SDK post-checks included
+```
+
+`build.sh` stamps the NRO's ModuleId from the file hash — a zero
+ModuleId makes every plugin after the first fail to load on this host.
+Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
+
+## Installation
+
+1. Install ScriptHookV-NX on the Switch (its own instructions).
+2. Copy the built `lspdnx.nro` with the other ScriptHookV-NX plugins
+   on the SD card (`switch/gtav-scripthook/`).
+3. Launch GTA V. LSPDNX keeps its settings and records in
+   `switch/gtav-scripthook/settings/`, namespaced per plugin; optional
+   DLS configs for individual cars go in the same folder.
+
+## Documentation
+
+- [FEATURES.md](FEATURES.md) — what the current build does, item by item
+- [CREDITS.md](CREDITS.md) — attribution for every creator and tool
+- `docs/` — the working record: `MIGRATION-v141-PREP.md` (SDK v1.4.1),
+  `MAIN-CPP-SPLIT-PLAN.md` and `TABLES.md` (source structure),
+  `STAGE1-STANIER-SPEC.md` (the declared steady-look lighting spec),
+  the `G01`–`G14` fix reports and `WEEKEND-ACCEPTANCE-SHEET.md`
+  (the hardware pass for the frozen candidate)
+
+## Not in this build yet
+
+- Tier 3 / Tier 4 callouts (listed locked in the Callout Manager)
+- Transport options 1 + 2 (prison bus batch pickup, escorted handoff) —
+  prepped in `docs/TRANSPORT-OPTIONS12-PREP.md`, transport ships as
+  the van flow
+- The Deadly Weapons damage model (research-gated; its Auto-Panic half
+  is in), dispatch scanner audio, and megaphone speech — the polish tail
+- The EUP locker / freemode duty character and the police DLC packs —
+  parked, code and catalogues preserved
+
+## Contributing
+
+This is a private, single-author project and is not accepting
+contributions. Bug reports from testers with a Switch, the port and
+ScriptHookV-NX installed are welcome through the author.
+
+## Licence
+
+No licence is granted for the LSPDNX source in this private repository
+— all rights reserved by the author. Third-party works LSPDNX builds on
+keep their own licences; see [CREDITS.md](CREDITS.md), in particular
+ScriptHookV-NX (Attribution License 1.0) and the MG-Menu SDK (GPL-2.0).
+
+## Credits
 
 **Built on ScriptHookV-NX by Geekmaxxer** ("Bap", MEGATARD) — the host
 framework, SDK and runtime this mod runs on. LSPDNX would not exist on
