@@ -5,7 +5,7 @@
 // locker-room duty points, the Police Locker (the restored
 // original uniform selection), and a vehicle selection scene
 // at the garage (PHASE4-DUTYFLOW.md).
-// From-scratch rewrite on the LSPDFR 0.4.9 decompilation's architecture:
+// Built from scratch on the LSPDFR 0.4.9 decompilation's architecture:
 // core state + custom-native API + stored personas + data tables +
 // locker-room duty with a civilian character snapshot, station /
 // agency / loadout selection, and context menus.
@@ -385,7 +385,7 @@ DlsPickStore* g_dlsPickStore = nullptr;
 // (0 = 8 m, 1 = 12 m, 2 = 18 m), w[1] follow style (0 Cautious,
 // 1 Normal, 2 Assertive), w[2] mimic side (0 Right, 1 Left),
 // w[3] reposition (0 New Spot, 1 Behind Me). Defaults are the
-// original SanScript LSPDNX's own values, so an untouched install
+// original LSPDNX's own values, so an untouched install
 // behaves exactly like the original. Every knob wires to a real
 // branch in the pullover machinery — see the section 12 table.
 CpStore* g_cpStore = nullptr;
@@ -413,7 +413,7 @@ CpStore* g_cpStore = nullptr;
 // record outside is dropped at load). The layout is frozen: a
 // future return of the outfits reads these files unchanged.
 // The 2026-10-19 restore of the outfit selection (StarkillerVv)
-// brought back the ORIGINAL LSPDNX (SanScript-era) selection —
+// brought back the ORIGINAL LSPDNX (original) selection —
 // NOT this catalog — and the original persisted nothing, so
 // this store stays dormant exactly as shipped (PHASE4-
 // DUTYFLOW.md §2.3).
@@ -423,15 +423,15 @@ CpStore* g_cpStore = nullptr;
 OutfitStore* g_outfitStore = nullptr;
 
 // ---------- uniform selection (the original LSPDNX, restored 2026-10-19) -----
-// The SanScript-era build's outfit selection (StarkillerVv's
+// The original build's outfit selection (StarkillerVv's
 // correction, 2026-10-19 17:01: "No.. not lspdfr, lspdnx"),
-// recovered from the final SanScript tree
+// recovered from the final original tree
 // (~/workspace/lspdfr-nx/upstream/source, = reference/
-// last-sc-build) and converted by tools/gen_uniform_tables.py
+// original-build) and converted by tools/gen_uniform_tables.py
 // into src/uniform_tables.h. PHASE4-DUTYFLOW.md §2.3 carries
 // the full recovery record (§2.3). In the original:
 //   * the Duty tab's "Duty Uniform" row opened a character
-//     creator (duty.sc LSPDNX_CHAR_*): agency x gender picked
+//     creator (the original LSPDNX_CHAR_*): agency x gender picked
 //     one of 9 uniform ped models (the LSPDNX_UNIFORM_MODEL
 //     picker), and seven sliders dressed it — Top (JBIB),
 //     Head, Arms, Accessories, Gear, Insignia, Props — each
@@ -453,7 +453,7 @@ OutfitStore* g_outfitStore = nullptr;
 // Outfit = the uniform model (Default = no override, the
 // shipped character flow), then the seven sliders in the
 // creator's own order after Top. The state below mirrors the
-// original's globals one for one (defaults from globals.sc).
+// original's globals one for one (defaults from the original).
 CharLookState g_charLook;
 
 // The model's live drawable count for one slot (the count

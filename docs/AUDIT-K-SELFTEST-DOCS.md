@@ -6,7 +6,7 @@ lives in this doc only — `docs/AUDIT-FLAW-REGISTER.md` was not touched.
 
 ## Pin (verified on disk this audit)
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro` — **798,720 B**, SHA256
   `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2` ✓
   matches the brief's pin byte-for-byte.
@@ -146,7 +146,7 @@ verified on disk (§Pin). The tow build's re-pin is accurate.**
 | 3 | 16 agencies, 30 loadouts | holds | Self-test equality pins (11970ff) |
 | 4 | Phone fully disabled on duty | holds | `DutyPhoneTick` in Run order |
 | 5 | Duty only at a station duty point, on foot within 2 m, D-pad Right, no range toggle/quick key | holds | `kDutyPointRange = 2.0f` (1292) |
-| 6 | Locker: 9 uniforms (the named SanScript set), Last Duty Outfit (LXP13), six sliders + Top, Inventory = all 30 + Random, R3 face camera, MRPD point z 30.69 | holds | Uniform table equality-pinned (12279ff); `LockerFaceCamera` (10770); points pin (12185ff) |
+| 6 | Locker: 9 uniforms (the named script set), Last Duty Outfit (LXP13), six sliders + Top, Inventory = all 30 + Random, R3 face camera, MRPD point z 30.69 | holds | Uniform table equality-pinned (12279ff); `LockerFaceCamera` (10770); points pin (12185ff) |
 | 7 | Selector: 9 of 11 garage stations, MRPD garage bay, full 17-car roster police-first, 12 named colours + Default (factory pair, writes nothing), latched Extra-row count, Select & Continue in the bay, washed/fixed, engine/brakes/transmission Level 4 | holds | Roster pin (12210ff); `kSceneColors` = 12 entries + Default stop (11147ff); garage == 9 asserted; Level-4 spawn spec (10060, 11118, 11318) |
 | 8 | 11 station blips sprite 60 short-range, self-healing; MRPD wanted-free 65 m | holds | `kMrpdZoneRadius = 65.0f` (4589); blip keeper § in stations code |
 | 9 | DoorLock: 746-model catalog, unlocked by default, toggles remembered, paired doors, 1.5 m, same floor, yields to other D-pad Right contexts | holds | `kDoorModelCount = 746` (door_models.h:12); `kDoorInteractRange = 1.5f` (4806); yield lattice at toggle site (5562ff) |

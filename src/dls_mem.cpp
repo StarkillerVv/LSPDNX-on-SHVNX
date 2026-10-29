@@ -1368,7 +1368,7 @@ bool g_sceneSirenOwnsSync = false;
 // detach (no desire),
 // the active id changes, the config object changes, and a
 // default-siren stage taking over a written id. A stage change on
-// the same id + config needs no restore-first: ApplyMode rewrites
+// the same id + config needs no restore-first: ApplyMode overwrites
 // every record word it owns (all but the never-written white lamps).
 // The stage argument is a stage NUMBER (0..3, stages[stage] 1:1)
 // or kDlsStageOff for no desire (LIVELIGHTS-STAGE-PREP §1).
@@ -1554,7 +1554,7 @@ bool HeadlightProbesSelfTest() {
 // 21.8: the walk-up gate logged why=onfoot at every window while
 // the officer stood on the pavement), so the fetch is gated on
 // IS_PED_IN_ANY_VEHICLE — the in-vehicle test the original
-// (traffic.sc) and shipped MG code use as the gate everywhere,
+// (the original) and shipped MG code use as the gate everywhere,
 // and the one DoorLock already used in this tree. Returns 0
 // when he is on foot, whatever he last sat in.
 Vehicle OfficerVehicle(Ped ped) {
@@ -2049,7 +2049,7 @@ struct DlsPinState {
     // two-word header spot-check (DlsPinHeaderPlausible) and
     // re-locates only when the key changes or the check fails.
     // The 80 word writes per frame are untouched — holding the
-    // buffer against the game's rewrite is the pin's function.
+    // buffer against the game's rework is the pin's function.
     uint64_t cacheVeh = 0;
     const DlsCfg* cacheCfg = nullptr;
     int32_t cacheStage = -1;
@@ -3237,7 +3237,7 @@ void DlsMenuFooter(StrBuf& out) {
 // End state (complete or aborted): stage 0 restored, the test car
 // deleted, and a fresh police Stanier spawned at a clear spot with
 // the player in it (the state his save starts in). The full record
-// lands in settings/lspdnx-fleettest.txt, rewritten as the test
+// lands in settings/lspdnx-fleettest.txt, overwritten as the test
 // progresses.
 //
 // riot2 (the RCV) rides along as a spawn-only census at walk index
@@ -3336,7 +3336,7 @@ void FleetNoteFailed(const char* name) {
     t.failedList.Add(name);
 }
 // One fielded result line, appended to the report (which is then
-// rewritten to settings/): the shape StarkillerVv reads back.
+// overwritten to settings/): the shape StarkillerVv reads back.
 void FleetAppendLine(const char* name, int32_t id, const char* spawn,
                      const char* cfg, int32_t rate, const char* s1,
                      const char* s2, const char* s3, const char* restore,

@@ -256,8 +256,8 @@ strings are copied into a per-model cache), then the fleet table's
 key, then "unlisted" — never null (the CR-02 site's guard stays).
 A session cache (24 slots) keyed by plate text
 (`GET_VEHICLE_NUMBER_PLATE_TEXT` — verified in dev_ng, registered
-in the host index, and used by the original SanScript
-computer.sc). One generator, two readers, so the stop flow and
+in the host index, and used by the original script
+the original). One generator, two readers, so the stop flow and
 the computer can never disagree about a car:
 
 - At Request ID, the stop consults the cache **before** rolling

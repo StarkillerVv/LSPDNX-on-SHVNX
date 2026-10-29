@@ -12,10 +12,9 @@ the controller, all in one plugin.
 - **Host:** [ScriptHookV-NX](https://github.com/Geekmaxxer/ScriptHookV-NX)
   by Geekmaxxer — LSPDNX is a single freestanding C++17 AArch64 plugin
   (one `.nro`, subsdk5) — no external plugins and no .NET/ASI components
-- **Status:** in active development. The source in this repository is
-  the frozen, source-reviewed candidate `9a992f69` (NRO 937,984 B),
-  awaiting its consolidated hardware pass on Switch; `FEATURES.md`
-  remains pinned to the last hardware-documented build, `71984a4b`
+- **Status:** in active development — built and source-reviewed, with
+  the latest accumulated build **not yet hardware-tested**; see
+  [Project status](#project-status)
 - **Repository:** private, single author — see [Credits](#credits) and
   the [AI disclaimer](#ai-disclaimer) at the bottom of this page
 
@@ -27,6 +26,32 @@ LSPDNX is built from scratch in C++, modelled on the architecture of
 systems were studied and built natively against the Switch build's own
 native table and ScriptHookV-NX's plugin ABI, inside one cooperative
 tick in one resident NRO.
+
+## Project status
+
+**Built.** The plugin is complete through every development phase
+below, including the hardening campaign. The source in this repository
+builds to the current candidate, `9a992f69` (NRO 937,984 B): it
+compiles clean, passes the build's fingerprint and signature audits
+(5/5) and its boot self-test design (census 169, passed=8), and every
+change in it has passed source review — most recently the deep
+gameplay audit, G-01 through G-14, closed at source level.
+
+**Hardware-tested.** Everything documented in
+[FEATURES.md](FEATURES.md) up to its pinned build, `71984a4b`
+(2026-10-25), is verified working on a real Switch — that pin is
+deliberately kept at the last hardware-documented build, so a feature
+marked ✅ there means it ran, not that it compiled.
+
+**Not tested yet.** The accumulated changes since `71984a4b` — the
+self-test state fix, the persisted-data hardening and the G-series
+audit fixes, and the custody-booking fix — have **not** been run on
+hardware. They are frozen as the single candidate `9a992f69`, and one
+consolidated pass on Switch (the checklist in
+`docs/WEEKEND-ACCEPTANCE-SHEET.md`) is the gate: on a PASS verdict,
+FEATURES.md re-pins to `9a992f69`. Rare branches that cannot be
+deliberately staged are recorded as NOT FORCED — untested, never
+counted as passed.
 
 ## Features
 

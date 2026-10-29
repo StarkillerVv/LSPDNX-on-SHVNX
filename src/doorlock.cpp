@@ -14,11 +14,11 @@
 // doorlock mod so we can lock and unlock doors and jails." This is the
 // jail-door mechanism the future Custody phase builds on, and a
 // general officer tool meanwhile. The interaction design is his own
-// DoorLock spec (goal: doorlock; the .nsc doorlock.sc): menu-free, aim
+// DoorLock spec (goal: doorlock; the original doorlock script): menu-free, aim
 // at a door, Right D-pad (FRONTEND_RIGHT, group 2) toggles it, and
 // toggled doors are remembered per session and re-enforced while the
 // player is near. Reimplemented fresh in the plugin's idiom, with the
-// one upgrade the NRO allows over the .nsc version, and one fix his
+// one upgrade the NRO allows over the original version, and one fix his
 // hardware testing demanded: target acquisition on BOTH paths is
 // gated to the player's own floor (|door.z - player.z| <=
 // kDoorSameFloorZ) — a door one storey up or down can never be
@@ -32,7 +32,7 @@
 //     hit whose model is in the door catalog (src/door_models.h) and
 //     that stands within kDoorInteractRange of the player is the
 //     target.
-//     The .nsc script could only probe from the ped along its forward
+//     The original script could only probe from the ped along its forward
 //     vector, because its camera natives were never the issue — its
 //     probe origin was. If the ray finds nothing (or the camera /
 //     probe natives are unregistered), his original fallback runs
@@ -64,7 +64,7 @@
 //
 // Toggling addresses the door by model + entity coords through both
 // of the port's proven patterns: SET_STATE_OF_CLOSEST_DOOR_OF_TYPE
-// (the .nsc DoorLock's native; dev_ng commands_object.sch) and
+// (the original DoorLock's native; dev_ng commands_object.sch) and
 // SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE — the native the OAI helper
 // OAI_SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE wraps (by-hash
 // 0x82ef7f252a48dc41 in oai/natives.sc) — so streamed and unstreamed
@@ -543,7 +543,7 @@ void DoorRayTick(Ped ped, const Vector3& ppos, int32_t now) {
     d.lastRayAt = now;
 }
 
-// His .nsc targeting, kept as the fallback: the nearest catalog door
+// His original targeting, kept as the fallback: the nearest catalog door
 // object within kDoorInteractRange in front of the player. The
 // catalog is swept in
 // slices — a full sweep lands every ~16 ticks — because 746 proximity

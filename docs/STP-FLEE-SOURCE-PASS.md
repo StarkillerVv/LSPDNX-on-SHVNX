@@ -2,7 +2,7 @@
 
 **Desk pass ONLY.** No code was written, no candidate produced, and no
 file in the LSPDNX tree was edited. The 48-file `src/` manifest of
-`~/workspace/lspdnx-rewrite` was hashed before and after this pass and
+`~/workspace/LSPDNX-on-SHVNX` was hashed before and after this pass and
 is **byte-identical** to the accepted **9a992f69** source ZIP (§5).
 The frozen candidate 9a992f69, `dc2eb6f0`, and the v2 line are
 unaffected; the shipped scenario roll remains in force until
@@ -11,7 +11,7 @@ StarkillerVv rules on the design note in §3.
 **Sources.** Game side: the build 2699 tree at
 `~/workspace/gtav-source/GTAV Source/src/dev_ng/` (all game citations
 below are relative to that `src/dev_ng/` root). LSPDNX side: the
-verified 9a992f69 tree at `~/workspace/lspdnx-rewrite/src/`.
+verified 9a992f69 tree at `~/workspace/LSPDNX-on-SHVNX/src/`.
 
 ---
 
@@ -45,7 +45,7 @@ with its design record in the block comment at `pullover.cpp:1167–1200`.
   the roll fails closed to comply and still posts its one
   `EV_SCENARIO` journal event (`pullover.cpp:1213–1225`).
 - **Provenance (per the in-tree record).** The 10% total is inherited
-  from the original SanScript LSPDNX's own flee chance; the 7/3 split
+  from the original LSPDNX's own flee chance; the 7/3 split
   is a documented v1 choice — "the sources carry no foot probability"
   (`pullover.cpp:1174–1176`). LSPDFR's `ScenarioMult` INI multiplier
   (default 1.0) is deliberately not applied.
@@ -576,7 +576,7 @@ or fails to support:
 
 1. **"No source concretely supports a driver-factor modifier"
    (`pullover.cpp:1177–1179`) — superseded, not wrong when
-   written.** It was true of the sources then mined (SanScript
+   written.** It was true of the sources then mined (script
    and the LSPDFR decompilation). The game source now on disk
    *does* concretely support driver factors: the armament
    rule, personality weights keyed to threat armament, group
@@ -626,7 +626,7 @@ or fails to support:
 ## 5. Constraints verified
 
 - **Baseline integrity:** the 48-file `src/` manifest of
-  `~/workspace/lspdnx-rewrite` was hashed before this pass and
+  `~/workspace/LSPDNX-on-SHVNX` was hashed before this pass and
   matched the accepted 9a992f69 source ZIP exactly; re-hashed
   after, it is **byte-identical** — this pass changed no
   source file. Its only writes are this report and its root

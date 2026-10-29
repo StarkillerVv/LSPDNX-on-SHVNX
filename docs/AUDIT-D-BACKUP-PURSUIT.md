@@ -5,7 +5,7 @@ design docs only — no edits under `src/`, no build, no fix.
 
 ## Pin
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro` SHA256
   `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2`
   — **re-verified by hash in this audit, matches the pin.**

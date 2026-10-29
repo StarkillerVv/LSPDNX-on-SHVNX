@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate src/uniform_tables.h — the ORIGINAL LSPDNX uniform
-selection, converted from the SanScript-era sources.
+selection, converted from the original sources.
 
-Source of truth (StarkillerVv's working tree, final SanScript
+Source of truth (StarkillerVv's working tree, final original
 build): ~/workspace/lspdfr-nx/upstream/source/ — byte-identical
-to this project's reference/last-sc-build/ snapshot. NOT the
+to this project's reference/original-build/ snapshot. NOT the
 LSPDFR outfits.xml catalog (that stays parked, his correction
 2026-10-19 17:01: "No.. not lspdfr, lspdnx").
 
 Recovered from:
-  lspdnx/duty.sc    LSPDNX_UNIFORM_MODEL (the 9-model picker,
+  the original (duty)     LSPDNX_UNIFORM_MODEL (the 9-model picker,
                     :23-38), LSPDNX_CHAR_MODEL +
                     LSPDNX_CHAR_SYNC_INDEX (the character
                     creator's agency x gender map, :486-527),
@@ -17,12 +17,12 @@ Recovered from:
                     slots + clamp rules, :529-584),
                     LSPDNX_CHAR_NUDGE (wrap ranges, -1 = None
                     slots, :589-672)
-  lspdnx/menu.sc    LSPDNX_DRAW_UNIFORM_ROWS (display names,
+  the original (menu)     LSPDNX_DRAW_UNIFORM_ROWS (display names,
                     :577-596) + the submenu-1 descriptions
                     (:405-417)
-  lspdnx/globals.sc the g_char_* defaults (:33-41)
+  the original (globals)  the g_char_* defaults (:33-41)
 
-Component/prop ids are numeric in the rewrite; the .sc names
+Component/prop ids are numeric in this project; the original names
 them by dev_ng enum. Id table verified against dev_ng
 commands_ped.sch:284 (ANCHOR_HEAD = 0) and :297-308
 (PED_COMP_HEAD = 0 ... PED_COMP_JBIB = 11) on 2026-10-19.
@@ -42,9 +42,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SC = Path.home() / "workspace/lspdfr-nx/upstream/source"
 OUT = ROOT / "src/uniform_tables.h"
 
-duty = (SC / "lspdnx/duty.sc").read_text()
-menu = (SC / "lspdnx/menu.sc").read_text()
-globals_sc = (SC / "lspdnx/globals.sc").read_text()
+duty = (SC / "lspdnx/the original").read_text()
+menu = (SC / "lspdnx/the original").read_text()
+globals_sc = (SC / "lspdnx/the original").read_text()
 # the ped-gender table (name comments) lives in the parked
 # header since the LSPDFR catalog's removal — it is still the
 # in-tree authority for these models' hashes
@@ -69,21 +69,21 @@ def func_body(text: str, header: str) -> str:
     return text[i:j]
 
 
-# ---- the 9-model picker (duty.sc LSPDNX_UNIFORM_MODEL) --------------------
+# ---- the 9-model picker (the original LSPDNX_UNIFORM_MODEL) --------------------
 body = func_body(duty, "FUNC MODEL_NAMES LSPDNX_UNIFORM_MODEL")
 picker = {}
 for case, model in re.findall(r"CASE (\d+) RETURN (\w+)", body):
     picker[int(case)] = model
 assert sorted(picker) == list(range(9)), picker
 
-# ---- display names (menu.sc LSPDNX_DRAW_UNIFORM_ROWS) ---------------------
+# ---- display names (the original LSPDNX_DRAW_UNIFORM_ROWS) ---------------------
 body = func_body(menu, "PROC LSPDNX_DRAW_UNIFORM_ROWS")
 names = {}
 for case, name in re.findall(r'CASE (\d+) LSPDNX_ROW\(y, "([^"]+)"', body):
     names[int(case)] = name
 assert sorted(names) == list(range(9)), names
 
-# ---- descriptions (menu.sc, the submenu-1 block) ---------------------------
+# ---- descriptions (the original, the submenu-1 block) ---------------------------
 i = menu.index('g_selected_description = "Standard LSPD patrol officer."')
 i = menu.rindex("\n", 0, i)  # the CASE 0 line's start
 descs = {}
@@ -94,7 +94,7 @@ for case, desc in re.findall(
 assert sorted(descs) == list(range(9)), descs
 assert descs[0] == "Standard LSPD patrol officer."
 
-# ---- creator map (duty.sc LSPDNX_CHAR_MODEL) -------------------------------
+# ---- creator map (the original LSPDNX_CHAR_MODEL) -------------------------------
 body = func_body(duty, "FUNC MODEL_NAMES LSPDNX_CHAR_MODEL")
 blocks = re.split(r"IF g_char_agency = (\d+)", body)
 # blocks: [prefix, agency, text, agency, text, ...]; the last
@@ -114,7 +114,7 @@ by_model = {m: i for i, m in picker.items()}
 char_idx = {a: (by_model[m], by_model[f]) for a, (m, f) in char_map.items()}
 female_ok = {a: int(char_map[a][0] != char_map[a][1]) for a in char_map}
 
-# agency display names + creator row labels (duty.sc
+# agency display names + creator row labels (the original
 # LSPDNX_CHAR_LABEL; row 7's label sits on its own line)
 body = func_body(duty, "PROC LSPDNX_CHAR_LABEL")
 agencies = ["LSPD", "LSSD", "SAHP", "SAPR", "FIB", "SWAT"]
@@ -125,7 +125,7 @@ for row, name in re.findall(
         r'IF row = (\d+)\s*\n?\s*name = "([^"]+)"', body):
     row_labels[int(row)] = name
 
-# ---- slots (duty.sc LSPDNX_CHAR_APPLY + LSPDNX_CHAR_NUDGE) ------------------
+# ---- slots (the original LSPDNX_CHAR_APPLY + LSPDNX_CHAR_NUDGE) ------------------
 PED_COMP = {"PED_COMP_HEAD": 0, "PED_COMP_BERD": 1, "PED_COMP_HAIR": 2,
             "PED_COMP_TORSO": 3, "PED_COMP_LEG": 4, "PED_COMP_HAND": 5,
             "PED_COMP_FEET": 6, "PED_COMP_TEETH": 7, "PED_COMP_SPECIAL": 8,
@@ -157,7 +157,7 @@ for enum, var in apply_slots:
 slot_defs.append(("ANCHOR_HEAD", "g_char_prop", var_label["g_char_prop"], 1))
 assert len(slot_defs) == 7, slot_defs
 
-# ---- defaults (globals.sc) --------------------------------------------------
+# ---- defaults (the original) --------------------------------------------------
 defaults = {}
 for var, val in re.findall(r"INT (g_char_\w+) = (-?\d+)", globals_sc):
     defaults[var] = int(val)
@@ -179,24 +179,24 @@ L = []
 L.append("// Single-definition tables (inline) - see docs/TABLES.md.")
 L.append("#pragma once")
 L.append("// Uniform tables — GENERATED by tools/gen_uniform_tables.py")
-L.append("// from the ORIGINAL LSPDNX SanScript sources")
+L.append("// from the ORIGINAL LSPDNX sources")
 L.append("// (~/workspace/lspdfr-nx/upstream/source — byte-identical")
-L.append("// to this project's reference/last-sc-build/ snapshot).")
+L.append("// to this project's reference/original-build/ snapshot).")
 L.append("// Do not hand-edit; re-run the generator.")
 L.append("//")
-L.append("// The SanScript-era build's outfit selection, restored")
-L.append("// into the rewrite's Police Locker 2026-10-19 at")
+L.append("// The original build's outfit selection, restored")
+L.append("// into this project's Police Locker 2026-10-19 at")
 L.append("// StarkillerVv's order — his correction the same day:")
 L.append("// the source is the original LSPDNX (this data), NOT")
 L.append("// the LSPDFR outfits.xml catalog (which stays parked in")
 L.append("// src/parked/outfits_parked.h).")
 L.append("//")
-L.append("// Sources: duty.sc LSPDNX_UNIFORM_MODEL (the picker),")
+L.append("// Sources: the original LSPDNX_UNIFORM_MODEL (the picker),")
 L.append("// LSPDNX_CHAR_MODEL / LSPDNX_CHAR_SYNC_INDEX (the")
 L.append("// creator's agency x gender map), LSPDNX_CHAR_APPLY")
 L.append("// (slots + clamps), LSPDNX_CHAR_NUDGE (wrap ranges);")
-L.append("// menu.sc LSPDNX_DRAW_UNIFORM_ROWS (names) + submenu-1")
-L.append("// descriptions; globals.sc g_char_* defaults.")
+L.append("// the original LSPDNX_DRAW_UNIFORM_ROWS (names) + submenu-1")
+L.append("// descriptions; the original g_char_* defaults.")
 L.append("// Component ids are dev_ng's PED_COMPONENT enum")
 L.append("// (commands_ped.sch:297-308; ANCHOR_HEAD = 0 at :284),")
 L.append("// verified 2026-10-19. Model hashes are JOAAT, each")
@@ -204,10 +204,10 @@ L.append("// asserted by the generator against in-tree data.")
 L.append("")
 L.append("#include <stdint.h>")
 L.append("")
-L.append("// ---- the uniform picker (duty.sc:23-38) ---------------------------")
+L.append("// ---- the uniform picker (the original, lines 23-38) ---------------------------")
 L.append("struct UniformDef {")
-L.append("    const char* name;  // menu.sc's row label")
-L.append("    const char* desc;  // menu.sc's submenu description")
+L.append("    const char* name;  // the original's row label")
+L.append("    const char* desc;  // the original's submenu description")
 L.append("    uint32_t model;    // the uniform's ped model")
 L.append("};")
 L.append("inline const UniformDef kUniforms[] = {")
@@ -218,7 +218,7 @@ L.append("};")
 L.append(f"static const int32_t kUniformCount = {len(picker)};")
 L.append("")
 L.append("// ---- the character creator's agency x gender map ------------------")
-L.append("// duty.sc LSPDNX_CHAR_MODEL, resolved through the picker")
+L.append("// the original LSPDNX_CHAR_MODEL, resolved through the picker")
 L.append("// (LSPDNX_CHAR_SYNC_INDEX states the same map in indices).")
 L.append("// Agencies: 0 LSPD, 1 LSSD, 2 SAHP, 3 SAPR, 4 FIB, 5 SWAT.")
 L.append("// Gender exists only where the agency has a female model")
@@ -239,7 +239,7 @@ L.append("// order (Head / Arms / Accessories / Gear / Insignia /")
 L.append("// Props). kind: 0 = component, 1 = prop anchor. allowNone")
 L.append("// = the slot's range includes -1 (\"None\"): the -1 slots")
 L.append("// are skipped at apply for components and CLEAR the prop")
-L.append("// (duty.sc LSPDNX_CHAR_APPLY verbatim).")
+L.append("// (the original LSPDNX_CHAR_APPLY verbatim).")
 L.append("struct CharSlotDef {")
 L.append("    const char* label;")
 L.append("    int32_t kind, id, allowNone;")
@@ -251,7 +251,7 @@ for enum, var, label, none in slot_defs:
     L.append(f'    {{"{label}", {kind}, {cid}, {none}}}, // {enum} ({var})')
 L.append("};")
 L.append(f"static const int32_t kCharSlotCount = {len(slot_defs)};")
-L.append("// The g_char_* defaults (globals.sc:35-41), same order.")
+L.append("// The g_char_* defaults (the original, lines 35-41), same order.")
 L.append("inline const int32_t kCharDefaults[] = {")
 L.append("    " + ", ".join(str(v) for v in slot_defaults) + "};")
 L.append("")

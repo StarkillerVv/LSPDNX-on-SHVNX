@@ -778,7 +778,7 @@ acceptance passes against the accumulated candidate
 +                }
                  // Report: capture the boot results for the file
                  // writer (the writer adds the DLS memory backend's
-                 // live rows; Run() rewrites the file when they
+                 // live rows; Run() writes the file again when they
 ```
 
 ---

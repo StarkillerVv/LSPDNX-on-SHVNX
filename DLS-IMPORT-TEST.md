@@ -145,7 +145,7 @@ the flag).
    matching kept as the no-group fallback. Header comment updated.
 2. **Engine — handover flag honored at any stage** (`DlsRunInstance`):
    the `in.stage == 3` term removed from `wantSiren`; comment
-   rewritten to state the any-stage rule.
+   overwritten to state the any-stage rule.
 3. **Self-test** (boot, `lspdnx-selftest.txt`): added a second sample
    pinning both behaviors — reversed declared cycle (slot 1 = Stage
    2's item, slot 2 = the sequences-free handover Stage 1, dormant 0)

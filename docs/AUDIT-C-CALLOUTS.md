@@ -4,7 +4,7 @@ Date: 2026-10-20. Auditor: audit child C (of 11). No source edited, no build run
 
 ## Pin
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro` SHA256 `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2` (re-hashed, matches)
 - `src/main.cpp` 39,226 lines (matches); `src/callout_tables.h` 687 lines
 - Design claims checked against: `CALLOUTS.md` (repo root, 440 lines — not under `docs/`),

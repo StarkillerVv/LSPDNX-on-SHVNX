@@ -7,7 +7,7 @@ re-run.
 
 ## Pin
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro`: 798,720 B, SHA256
   `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2`
   (verified on disk this pass — matches the brief).
@@ -74,7 +74,7 @@ Signature shape (second pass): SDK wrapper parameter lists were
 compared against dev_ng declarations for all 257 natives by width
 class (INT / BOOL / F32 / PTR / VEC). **0 argc mismatches,
 0 hard divergences.** The 18 apparent width diffs are one benign
-class: dev_ng writes out-parameters as plain SanScript values
+class: dev_ng writes out-parameters as plain script values
 where the SDK correctly types them as pointers — `ENTITY::DELETE_PED`
 / `DELETE_VEHICLE` / `SET_PED_AS_NO_LONGER_NEEDED` /
 `SET_VEHICLE_AS_NO_LONGER_NEEDED` / `HUD::REMOVE_BLIP` (handle-out),

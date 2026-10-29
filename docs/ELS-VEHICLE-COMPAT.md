@@ -365,7 +365,7 @@ extras that aren't lights.
   (base-game limits: 20 sirens/vehicle, setting IDs ≤255).
 - Bap's SDK, `~/workspace/ScriptHookV-NX/include/natives.h` — siren
   native census (§1.4) and SET_VEHICLE_EXTRA / IS_VEHICLE_EXTRA_TURNED_ON.
-- `~/workspace/lspdnx-rewrite/src/main.cpp` — kVehicleNames (2618),
+- `~/workspace/LSPDNX-on-SHVNX/src/main.cpp` — kVehicleNames (2618),
   ElsResolveVcf (3201), sirenLtsAtLstg parse (3144) vs hardcoded
   stage-3 siren (3789–3796), extras application (3513–3530).
 

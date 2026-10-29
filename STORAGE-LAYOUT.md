@@ -3,7 +3,7 @@
 Question (StarkillerVv, 2026-10-16): "Where will be stored the catalog files and
 other utils and config files? Romfs/....?"
 
-**Rewritten 2026-10-20 (campaign item 16, AUDIT-H H-08).** The previous
+**Reworked 2026-10-20 (campaign item 16, AUDIT-H H-08).** The previous
 version of this doc described a design that was never built (`court-a/b.bin`,
 a tier-2 `config.txt`, ELS VCF files, the civ snapshot at 105 words). This
 version describes the shipped design only; every tag, filename and word
@@ -86,7 +86,7 @@ words used of the 128. (The never-built draft in the old doc said
 105; the shipped serializer is the 128-word record above.)
 
 Two journal-adjacent facts carried over from the 2026-10-20
-addendum this rewrite replaces:
+addendum this document replaces:
 
 - **H-02** — `CivStore::Invalidate()` honours its Save result: a
   failed invalidate write is retried ONCE immediately, and a
@@ -115,7 +115,7 @@ writes the file that does NOT hold the newest valid record.
   initialization ran end-to-end. Nothing reads it. Since H-09
   (2026-10-20) its write is **non-fatal**: a failed write is
   silently dropped and the plugin still loads.
-- **Text logs, rewritten whole** (there is no append API):
+- **Text logs, overwritten whole** (there is no append API):
   `selftest.txt` (boot self-test report), `stations.txt` (the
   live subsystem log), `fleettest.txt` (the DLS fleet test's
   report, only while that test runs).

@@ -776,7 +776,7 @@ cause, fixed the same day in the combined fix build
   a tree canopy; StarkillerVv's "shared rig" read closed
   when the research (§ docs/LOCKER-CAMERA-FINDINGS.md)
   showed both scenes carried the same defect class.
-- Fix: the locker camera rewritten to LSPDFR's extracted
+- Fix: the locker camera overwritten to LSPDFR's extracted
   transform (findings §6 — set once at open, MakeVec /
   game-built vectors only); the selector rig deleted whole
   (his direction — its three sites die with it). Post-fix
@@ -815,9 +815,9 @@ cause, fixed the same day in the combined fix build
   302 INPUT_REPLAY_RECORD; on this pad the secondary
   control reads held with D-pad Down), and NO capture in
   the tree disabled any of them. Conviction precedent: the
-  SanScript build's own menu capture disabled exactly
-  288 / 289 / 302 against the same leak (lspdnx/globals.sc,
-  `LSPDNX_MENU_CAPTURE_INPUT`); the rewrite's capture was
+  original build's own menu capture disabled exactly
+  288 / 289 / 302 against the same leak (lspdnx/the original,
+  `LSPDNX_MENU_CAPTURE_INPUT`); this project's capture was
   written without them.
 - Fix: one shared `CaptureReplayControls()` disables the
   whole family in groups 0+2 — 170 INPUT_SAVE_REPLAY_CLIP,

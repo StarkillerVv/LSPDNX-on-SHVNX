@@ -1,6 +1,6 @@
 # AUDIT F — TRAFFIC SYSTEMS (read-only)
 
-**Pin.** Tree `~/workspace/lspdnx-rewrite`; `build/lspdnx.nro`
+**Pin.** Tree `~/workspace/LSPDNX-on-SHVNX`; `build/lspdnx.nro`
 SHA256 `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2`
 (verified by `sha256sum` at audit start — matches the brief);
 `src/main.cpp` 39,226 lines (verified by `wc -l`).

@@ -112,7 +112,7 @@ entering another DLS vehicle / garage store-delete); the active
 setting id changes (previous id restored first); the resolved
 config object changes (cache recycle); a default-siren stage
 takes over a written id. A stage change on the same id + config
-needs no restore-first — application rewrites all 20 FlashSeq
+needs no restore-first — application overwrites all 20 FlashSeq
 words. Config *source* changes reach the engine as a different
 `DlsCfg` pointer/source via `DlsResolve`, which the reconciler's
 tuple compare catches.
@@ -171,7 +171,7 @@ engine's treatment (a mode replaces the whole light show).
 ## Diagnostics (lspdnx-selftest.txt)
 
 All pre-existing rows are unchanged. Two rows are added, and the
-file is now **rewritten** whenever the backend's diagnostics
+file is now **overwritten** whenever the backend's diagnostics
 change (scan completion, each stage application, each restore), so
 the sent-back file shows the final state, not the boot state:
 
@@ -772,7 +772,7 @@ remainder, stated at the end.
 | Site | Writes | Verdict |
 |---|---|---|
 | `HeadlightFireTap` / `HeadlightFireHold` (HeadlightTick) | `SET_VEHICLE_LIGHTS` FORCE pair, `SET_VEHICLE_FULLBEAM` — the ONLY `SET_VEHICLE_LIGHTS`/`SET_VEHICLE_FULLBEAM` call sites in the tree (grep + hash census: probes at `g_p2n.setLights`/`setFullbeam` are the only other mentions) | The player's own control; primitives verified correct (below), but its state READ had an unverifiable link — hardened (§3) |
-| `DlsMemApplyMode` (DLS memory engine) | FlashSeq u32 per lamp record, all config sources (embedded / SD / extra) | **Defect**: white lamps outside settings 2/12 were rewritten every stage — fixed by the color rule (§2) |
+| `DlsMemApplyMode` (DLS memory engine) | FlashSeq u32 per lamp record, all config sources (embedded / SD / extra) | **Defect**: white lamps outside settings 2/12 were overwritten every stage — fixed by the color rule (§2) |
 | `DlsRunInstance` indicator specials | `SET_VEHICLE_INDICATOR_LIGHTS` on the bound car | Indicators only; head/tail specials inert since the independence fix. The flagged seam — untouched, per his rule (headlights named, indicators not) |
 | Pullover hazards (stop code) | `SET_VEHICLE_INDICATOR_LIGHTS` on the **target** car only | Not the officer's car, not headlights. Clean |
 | Garage preview / vehicle scene | No lights native at all; preview engine OFF (`SET_VEHICLE_ENGINE_ON(pv, false, …)`) | The claim cannot set or inherit a forced light state. Clean |
@@ -820,7 +820,7 @@ settings 5/6/8; the 2/12 pair was protected only because the skip sat
 in the same loop.)
 
 **Mechanism.** The 2026-10-18 low-beam fix hardcoded (setting 2|12,
-ids 10|11). The fleet's other white lamps kept being rewritten at
+ids 10|11). The fleet's other white lamps kept being overwritten at
 every stage application on the generated choreography: unnamed →
 0 (stage 1), "white/amber ride the red phase" → the WigA word
 (stage 2). Setting 5's lamp 4 is the conviction-grade case: a live

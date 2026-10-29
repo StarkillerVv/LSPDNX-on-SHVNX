@@ -239,7 +239,7 @@ counted, printed lines is a flaw — register G-03):
   (14 rows; the self-test at 23851 names it). Code and test
   agree; only the comments lag.
 - Retired mechanisms with live remnants: **none found**.
-  The Route A DLS code, the ELS engine, and the SanScript
+  The Route A DLS code, the ELS engine, and the script
   era are absent from the tree (earlier sections' comments
   document their removal at the time).
 

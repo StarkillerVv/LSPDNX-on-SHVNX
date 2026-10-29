@@ -12,7 +12,7 @@ claim — only on a retest.
 
 - **Native census**: every native call in the tree checked against
   the SHVNX headers/EXACT table — signature widths, BOOL vs INT,
-  handle types, return-value handling. (The SanScript lesson in
+  handle types, return-value handling. (The script lesson in
   C++ form; this error class cost the most cycles all project.)
 - **Budgets**: image + BSS vs the 2 MiB per-plugin caps with the
   full feature set in; static allocation inventory — every fixed

@@ -4,7 +4,7 @@ StarkillerVv's direction: *"we'll have to add a doorlock mod so we can
 lock and unlock doors and jails."* A built-in DoorLock subsystem in
 `src/main.cpp` (new `DoorLockTick()` in the Run loop, after
 `StationAccessTick()`), implemented fresh in the plugin's C++ idiom
-from his own DoorLock design (goal: doorlock; the .nsc `doorlock.sc`).
+from his own DoorLock design (goal: doorlock; the original doorlock script).
 This is the jail-door mechanism the future Custody phase builds on.
 
 **Design note honored:** *"The marker wasn't very good in OAI."* —
@@ -17,12 +17,12 @@ feedback is the context prompt line only.
   line `Right D-pad: Lock door` or `Right D-pad: Unlock door`
   (reflecting the door's state) via
   `BEGIN/END_TEXT_COMMAND_DISPLAY_HELP` — slot 0, duration 1, the
-  per-frame pattern the SanScript build used for its own help text.
+  per-frame pattern the original build used for its own help text.
 - **Toggle:** Right D-pad (`FRONTEND_RIGHT` 190, group 2, just
   pressed, read through the existing `CtrlJust`) while a target is
   active and the menu is closed. The prompt flips to the other action
   on the same frame.
-- **Targeting — camera raycast (the NRO upgrade).** The .nsc version
+- **Targeting — camera raycast (the NRO upgrade).** The original version
   probed from the ped along its facing; this one aims with the
   gameplay camera: `CAMERA::GET_GAMEPLAY_CAM_COORD` +
   `GET_GAMEPLAY_CAM_ROT(2)` give the ray (direction computed with
@@ -43,11 +43,11 @@ feedback is the context prompt line only.
   a chunked sweep of `OBJECT::GET_CLOSEST_OBJECT_OF_TYPE` over the
   catalog (48 models per tick, full sweep every ~16 ticks) picks the
   nearest door object within **3 m in front of the player** (forward
-  dot > 0.3), the .nsc script's on-foot rule.
+  dot > 0.3), the original script's on-foot rule.
 - **Toggle native path.** The door is addressed by model + entity
   coords through **both** of the port's proven patterns:
   `OBJECT::SET_STATE_OF_CLOSEST_DOOR_OF_TYPE` (0x798E4BBA7A3C56AE —
-  the .nsc DoorLock's native) and
+  the original DoorLock's native) and
   `OBJECT::SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE`
   (0x82EF7F252A48DC41 — the exact native the OAI helper
   `OAI_SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE` wraps, per
@@ -68,7 +68,7 @@ feedback is the context prompt line only.
   then on the record is the truth — the prompt is **never seeded
   from the game's own door state** (`GET_STATE_OF_CLOSEST_DOOR_OF_
   TYPE` is no longer called at all; the earlier build seeded from
-  it, as `doorlock.sc` did). Toggling flips the record's flag.
+  it, as the original did). Toggling flips the record's flag.
   Table full → the entry farthest from the player is evicted.
 - **Enforcement (his `DL_ENFORCE`).** The game re-opens script-set
   door states as interiors stream, so tracked doors within 80 m are
@@ -106,9 +106,9 @@ unique, and spot hashes present (`V_ILEV_PH_CELLGATE`,
 
 ## Deliberate v1 limits
 
-- On foot only; no vehicle/gate mode (his .nsc had a 10 m vehicle
+- On foot only; no vehicle/gate mode (the original had a 10 m vehicle
   mode — later if wanted).
-- One door per toggle. `doorlock.sc` treated double doors as a pair
+- One door per toggle. the original treated double doors as a pair
   (sideways pair probe); v1 targets single doors — a pair is two
   toggles. **Superseded 2026-10-17: pair toggling is implemented —
   see PHASE1-DOORPAIR.md.**

@@ -6,10 +6,10 @@ either leaf applies the new state to both leaves in the same tick
 and records both. This closes the v1 limit PHASE1-DOORLOCK.md
 shipped with ("a pair is two toggles").
 
-## The pairing rule — sourced from his .nsc
+## The pairing rule — sourced from the original
 
-The rule is `DL_PROBE_PAIR` in `~/workspace/doorlock.sc:105-144`,
-with the pair toggle at `doorlock.sc:223-234`:
+The rule is `DL_PROBE_PAIR` in `~/workspace/the original, lines 105-144`,
+with the pair toggle at `the original, lines 223-234`:
 
 - Right vector from the forward being aimed with:
   `r = (fwd.y, -fwd.x)`.
@@ -22,10 +22,10 @@ with the pair toggle at `doorlock.sc:223-234`:
   (`DL_IS_DOOR`), and its position is **> 0.6 m** from the targeted
   door's own position (so the offset ray clipping the primary leaf
   itself doesn't self-pair).
-- The probe is throttled while aiming (`.nsc`: re-probe every 10
+- The probe is throttled while aiming (original: re-probe every 10
   ticks), and the result is authoritative per probe — a pair not
   seen is not paired.
-- On toggle, `.nsc` applies `DL_SET_DOOR` + `DL_RECORD` to the
+- On toggle, original applies `DL_SET_DOOR` + `DL_RECORD` to the
   partner with the SAME new lock state as the targeted leaf.
 
 ## As implemented (`src/main.cpp`, DoorLock section)
@@ -33,7 +33,7 @@ with the pair toggle at `doorlock.sc:223-234`:
 `DoorPairTick()` runs while a door is targeted, mirroring that
 rule with the plugin's own plumbing:
 
-- **Geometry (the .nsc's):** probes start at the player position
+- **Geometry (the original's):** probes start at the player position
   offset ±`kDoorPairOffset` = 0.9 m along the right vector, at
   `player.z + 1.0`, and cast forward `kDoorUseRange`. Two probes,
   one per side, run as a cycle through the same async shape-test
@@ -43,12 +43,12 @@ rule with the plugin's own plumbing:
   completed cycle is cached against the targeted door's identity
   (model + rounded coords) and is authoritative per cycle, like
   `DL_PAIR_FOUND`.
-- **Direction (the plugin's idiom):** the .nsc aimed along the
+- **Direction (the plugin's idiom):** the original aimed along the
   ped's facing because that was its only aim; the plugin targets
   with the gameplay camera, so the forward is the camera's
   horizontal look direction (yaw from `GET_GAMEPLAY_CAM_ROT`), and
-  the right vector is built from it with the .nsc's formula.
-- **Acceptance (the .nsc's, plus the plugin's gates):** same model
+  the right vector is built from it with the original's formula.
+- **Acceptance (the original's, plus the plugin's gates):** same model
   as the targeted leaf (catalog membership is the plugin's
   door test — the targeted model is in the catalog by
   construction), > `kDoorPairMinDist` = 0.6 m from the targeted

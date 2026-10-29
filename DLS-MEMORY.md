@@ -50,7 +50,7 @@ but **no offset in this section is Switch-proven yet**:
 - PC DLS's model: a per-vehicle "SirensData" block hangs off CVehicle
   (`CVehicle_SirensDataOffset`); the engine function
   `ApplySirenSettingsToEmergencyLighting` binds a `CSirenSettings` to
-  the vehicle's emergency-lighting state; **DLS rewrites the per-light
+  the vehicle's emergency-lighting state; **DLS overwrites the per-light
   sequencer state in that per-vehicle block each beat** and re-syncs
   (`SirenApply`/`SyncSirens`) when the game re-applies defaults.
 
@@ -1294,7 +1294,7 @@ coverage irrelevant.
   validation before reads; the pool-descriptor resolution
   (only to log the current vehicle's model + sirenSettings
   id in the report header — the scan does not depend on
-  it); staged verdict files via scriptSaveFile rewritten
+  it); staged verdict files via scriptSaveFile overwritten
   as the scan progresses; unique non-zero ModuleId;
   build-time fingerprint audit.
 - **Scan set.** Every region the walk enumerates with a
@@ -2045,7 +2045,7 @@ strictly chronologically into the 384-slot store; once it
 fills — and 7.85M weaks fill it early — every later
 candidate, strong or weak, is only *counted*
 (`++g.candOverflow`). Strongs still trigger an immediate
-staged-verdict rewrite and still capture while slots
+staged-verdict rework and still capture while slots
 remain, and the capture policy reserves slots 24–31 for
 them (`kWeakCaptureSlots=24`) — so **the first 8 strongs
 survive as captures cand-24…cand-31, with no address,
@@ -3626,7 +3626,7 @@ the proof from a different anchor as the walk crosses them.
 
 ### 7.5 New log fields
 
-- stations.txt gains a line, rewritten with the file:
+- stations.txt gains a line, overwritten with the file:
   `DLS table: scan=found ms=<n> early=<0|1> blocks=<n> tbl=<anchor id> rej=<n>`
   (`scan=running` / `scan=notfound` forms otherwise). `ms=` is
   time-to-found on the game timer, first `DlsMemTick` to

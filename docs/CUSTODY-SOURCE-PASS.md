@@ -9,7 +9,7 @@ required, and the shipped code receives a clean bill (§6.1).
 `~/workspace/gtav-source/GTAV Source/` (read-only for this pass).
 All game citations are `src/dev_ng/…` paths inside that tree.
 
-**Subject tree:** `~/workspace/lspdnx-rewrite`, verified before the
+**Subject tree:** `~/workspace/LSPDNX-on-SHVNX`, verified before the
 pass against the accepted candidate **9a992f69** source ZIP: the
 48-file `src/` manifest is byte-identical to the ZIP (§7). The
 unreviewed candidate `dc2eb6f0` was not touched, not stacked on,
@@ -721,7 +721,7 @@ recommendation to adopt either.
 ## 7. Constraints verified
 
 - **Baseline integrity:** the 48-file `src/` manifest of
-  `~/workspace/lspdnx-rewrite` was hashed before this pass and
+  `~/workspace/LSPDNX-on-SHVNX` was hashed before this pass and
   matched the accepted 9a992f69 source ZIP exactly; it was
   re-hashed after this pass and is **byte-identical** — this
   pass changed no source file.

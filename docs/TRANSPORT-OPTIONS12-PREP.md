@@ -605,7 +605,7 @@ tick.
 ## 6. Build order + self-test notes
 
 **Build 2 (escorts) BEFORE 1 (bus)** — recommendation, firmly:
-option 2 rewrites the Walkup/Loading span that option 1 then
+option 2 overwrites the Walkup/Loading span that option 1 then
 generalizes to N seats; building 1 first means writing the batch
 load loop twice (once direct-load, once escort). Option 2 is also
 fully testable on the van alone (every hardware script below runs

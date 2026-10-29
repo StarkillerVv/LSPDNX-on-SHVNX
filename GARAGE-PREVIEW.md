@@ -10,13 +10,13 @@ preview machinery changed.
 
 ## 1. The vehicle list — from the original LSPDNX
 
-Source (verbatim): the original SanScript LSPDNX's patrol vehicle
+Source (verbatim): the original LSPDNX's patrol vehicle
 picker, `LSPDNX_VEHICLE_MODEL(INT index)` in
-`~/workspace/lspdfr-nx/upstream/source/lspdnx/duty.sc`, **lines
+`~/workspace/lspdfr-nx/upstream/source/lspdnx/the original`, **lines
 294–313** (index → MODEL_NAMES), with the picker's own display names
-from the duty-menu renderer, **duty.sc lines 828–841**. The index was
-cycled with wraparound 0..13 in the original (`duty.sc:769–771`,
-stored in `globals.sc:58`) — a single flat picker, **not** organized
+from the duty-menu renderer, **the original lines 828–841**. The index was
+cycled with wraparound 0..13 in the original (`the original, lines 769–771`,
+stored in `the original, lines 58`) — a single flat picker, **not** organized
 per agency — so the Garage page lists it flat too, all 14 rows at
 every station/agency (the footer still shows the current agency, as
 before). Hashes below are JOAAT of the model name — the values the
@@ -53,10 +53,10 @@ polimpaler5/6, poldorado, polterminus, … — evidently don't spawn on
 the port; they no longer appear in the garage).
 
 **Flagged choice — which original list:** the original has other
-vehicle lists (backup.sc's AI backup-unit rosters, callout/traffic
-suspect vehicles). The duty.sc picker is the player's own duty/garage
+vehicle lists (the original's AI backup-unit rosters, callout/traffic
+suspect vehicles). The the original picker is the player's own duty/garage
 roster — the one the player cycled and spawned from
-(`LSPDNX_SPAWN_CRUISER`, duty.sc:315) — so it is the one used.
+(`LSPDNX_SPAWN_CRUISER`, the original, lines 315) — so it is the one used.
 
 **Flagged choice — row labels:** rows show the original's own picker
 names ("Police Cruiser", "FIB Granger", "RCV", …) rather than raw

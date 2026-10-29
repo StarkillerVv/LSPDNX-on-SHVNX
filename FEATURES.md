@@ -1,7 +1,7 @@
 # LSPDNX — Feature list
 
-Single ScriptHookV-NX plugin: one all-C++ NRO, no .nsc anywhere, no
-external plugins. Current build (2026-10-25): **921,600 B**,
+Single ScriptHookV-NX plugin: one all-C++ NRO, no external
+plugins. Current build (2026-10-25): **921,600 B**,
 SHA256 `71984a4bb6e444b034ef85d4d8c990c89fb38b8e15c6911caa3817134c1aa45c`,
 ModuleId `3220d858e638f4b60eac43175640479922ced22b`, built against
 the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). The v1.4.1
@@ -60,7 +60,7 @@ on the `Duty` prompt. There is no range toggle and no quick key.
 - **Police Locker**: you're posed at the point under a scripted
   camera and dressed live as you choose — **Outfit** (the
   original LSPDNX uniform selection, restored 2026-10-19: the 9
-  uniforms from the SanScript build — Cop Male / Female,
+  uniforms from the original build — Cop Male / Female,
   Highway, Sheriff / Female, FIB Agent, SWAT, Ranger / Female) ·
   **Last Duty Outfit** (one press re-wears the exact look of
   your previous shift — uniform + every slider — saved when a
@@ -151,7 +151,7 @@ on the `Duty` prompt. There is no range toggle and no quick key.
 
 - **Real DLS on stock cars**: at boot the engine scans memory for
   the game's own siren-settings table (heap-first, early exit —
-  a few seconds, no boot hitch) and rewrites the flash sequences
+  a few seconds, no boot hitch) and overwrites the flash sequences
   in place, live, per beat. Stock bytes are snapshotted before the
   first write and restored when a stage ends — fail-dark on any
   verification miss

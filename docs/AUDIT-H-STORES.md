@@ -1,6 +1,6 @@
 # AUDIT H — Stores + Persistence (READ-ONLY)
 
-**Tree pin:** `~/workspace/lspdnx-rewrite`; `build/lspdnx.nro` SHA256
+**Tree pin:** `~/workspace/LSPDNX-on-SHVNX`; `build/lspdnx.nro` SHA256
 `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2` (re-verified
 at audit close); `src/main.cpp` 39,226 lines (re-verified). Audit date
 2026-10-20. No source was edited, nothing was built; this doc is the only
@@ -175,7 +175,7 @@ Struct main.cpp:552. Record 308 B. Per-model DLS config pick
 ## 5. LXP4 CpStore — `cp-a/b.bin`, `SavedSettings<8>`, schema 1
 
 Struct main.cpp:622. Record 52 B. Pullover behaviour knobs, defaults
-1/1/0/0 (the original SanScript values).
+1/1/0/0 (the original script values).
 
 | Word | Owner / field | Load validation |
 |---|---|---|

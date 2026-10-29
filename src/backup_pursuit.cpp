@@ -55,7 +55,7 @@
 // + unmuted at drive-in, off at park / dismiss — which is the
 // model's own carcols sequencer, the same show the DLS engine
 // choreographs for the player (and exactly what the original
-// SanScript backup.sc shipped). Code 2 units and services run
+// script the original shipped). Code 2 units and services run
 // dark.
 //
 // PIPELINE per unit: request -> staged model load (one unit's
@@ -126,7 +126,7 @@ BackupStore* g_backupStore = nullptr;
 // --- Natives (probed once; every hash verified in dev_ng AND
 // cross-checked: the SDK wrapper exists for each, and the spawn /
 // drive / siren calls mirror shipped usage — the original
-// backup.sc's CREATE_PED_INSIDE_VEHICLE + SET_VEHICLE_SIREN +
+// the original's CREATE_PED_INSIDE_VEHICLE + SET_VEHICLE_SIREN +
 // TASK_VEHICLE_DRIVE_TO_COORD pattern, and this tree's custody /
 // callout service machinery) --------------------------------------
 struct BackupNatives {

@@ -350,7 +350,7 @@ void GeneratePersona(PersonaRec& p) {
 // ---------- station access log ----------------------------------------------
 // Station outcomes are only known when the player visits each station,
 // long after the boot self-test file is written, so station access keeps
-// its own live log in the settings folder: stations.txt is rewritten
+// its own live log in the settings folder: stations.txt is overwritten
 // from state on every station event (SaveStationLog, in the
 // station-access section below).
 bool g_stationLogDirty = false;
@@ -422,13 +422,13 @@ WelcomeLogState g_welcomeLog;
 // Mission Row's full interior (locker room, cells, back rooms) lives in
 // the heist police-station IPL, which is part of the MP changeset: single
 // player never mounts it, so REQUEST_IPL alone can never stream the
-// interior. The old .nsc mods (mpld/oai) hit the same wall and solved it
+// interior. The old script mods (mpld/oai) hit the same wall and solved it
 // by entering the MP map mode once at boot; the plugin does the same
 // from inside, with DLC::ON_ENTER_MP() before the first IPL request.
 //
 // ON_ENTER_MP triggers the game's MP transition — roughly a 10 s freeze
 // with the loading circle and an "entering online" notice. That is the
-// healthy signature of the call (hardware-verified for the .nsc mods),
+// healthy signature of the call (hardware-verified for the original mods),
 // not a hang, and it is one-shot per session. The IPL request only fires
 // on a later tick, once the transition has had its frame. After the
 // changeset is mounted the IPL streams normally: request it once the
@@ -534,7 +534,7 @@ void MrpdIplTick() {
 // one-time nativeIsAvailable probe: a native the runtime does not
 // register skips its step silently and is counted in stations.txt
 // instead of breaking the tick. (SET_INTERIOR_ACTIVE, absent from the
-// SanScript-era headers, IS present in the C++ SDK: STREAMING
+// original headers, IS present in the C++ SDK: STREAMING
 // namespace, hash 0x28a0a1eb9d59910d.)
 
 constexpr uint64_t kHashRequestIpl = 0x13a763a67ba2a95bULL;
@@ -1709,7 +1709,7 @@ void ProbeStationBlipNatives() {
 // Set station i's sprite on `blip`, recording the invoke status and
 // the GET_BLIP_SPRITE readback in the diag. Marks the station log
 // dirty when either value changes, so stations.txt always carries
-// the latest truth without being rewritten every pass.
+// the latest truth without being overwritten every pass.
 void ApplyStationBlipSprite(int32_t i, Blip blip) {
     const StationBlipNatives& n = g_stationBlipNat;
     StationBlipDiag& d = g_stationBlipDiag[i];
@@ -1933,7 +1933,7 @@ constexpr float kGarageRange = 12.0f;     // 3D zone radius (garages sit
                                           // below/inside the stations)
 
 // Phase 4 note: this section used to carry the Garage PAGE — the
-// original SanScript LSPDNX's flat 14-car patrol roster behind a
+// original LSPDNX's flat 14-car patrol roster behind a
 // menu page with Take/Store rows. The vehicle selection SCENE
 // (Phase 4 section, PHASE4-DUTYFLOW.md) replaced it whole: the
 // scene cycles the agency's own duty-selection list at the same
@@ -2324,7 +2324,7 @@ void GarageTick() {
 // locker no longer changes, and the 36 named presets' table
 // stays as data only. The LSPDFR outfit catalog stays removed
 // (2026-10-19, parked) and the LXP5 store stays dormant: the
-// restored selection is the SanScript-era one, which persisted
+// restored selection is the original one, which persisted
 // nothing — the worn look's LXP13 record (Last Duty Outfit) is
 // the one deliberate addition. The vehicle selection scene below replaces
 // the Garage page at the same stations: a scripted camera on

@@ -99,7 +99,7 @@ never touches `main + 0x308e3a0`.
    - **Hash match:** get the exact 64-bit hashes for
      `VEHICLE::SET_VEHICLE_SIREN`, `IS_VEHICLE_SIREN_ON` (and neighbours
      `SET_VEHICLE_SIREN_ON_TIME` / `SET_VEHICLE_HAS_SIREN` if present in
-     this build) from a reference `.nsc` compiled with our own pipeline
+     this build) from a reference original compiled with our own pipeline
      that calls only those natives, and extract its native-hash table —
      in-house 2699 hashes, no PC data. (Verify the table extraction on a
      known native first, e.g. one whose handler we already know.)

@@ -1,9 +1,9 @@
 # LSPDNX Phase 1 — Core/Duty complete: implementation report
 
 Built 2026-10-17. Everything below is written from scratch for the
-ScriptHookV-NX rewrite (API-first monolith, queued effects), modeled on
+ScriptHookV-NX build (API-first monolith, queued effects), modeled on
 the LSPDFR 0.4.9 decompilation's duty flow. No code was copied from the
-SanScript build or the parked slices prototype.
+original build or the parked slices prototype.
 
 ## Build under test
 

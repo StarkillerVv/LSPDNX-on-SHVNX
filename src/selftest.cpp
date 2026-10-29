@@ -41,7 +41,7 @@
 //
 // The report's boot results are captured into g_testReport when the
 // test finishes; WriteSelfTestFile() composes selftest.txt from them
-// plus the DLS memory backend's LIVE rows, and Run() rewrites the
+// plus the DLS memory backend's LIVE rows, and Run() overwrites the
 // file whenever the backend flags a diagnostics change — the boot
 // scan finishes long after the boot test, and stage applications /
 // restores are the events worth seeing in the sent-back file. The
@@ -1759,7 +1759,7 @@ void SelfTest::Step() {
                 // LXP13 last-duty store loaded with its record
                 // inside the uniform range. The uniform
                 // selection is the ORIGINAL LSPDNX's
-                // (SanScript-era), restored 2026-10-19 and
+                // (original), restored 2026-10-19 and
                 // checked below against its converted tables;
                 // the LSPDFR outfit catalog stays parked and
                 // the dormant LXP5 store still loads, its
@@ -1792,7 +1792,7 @@ void SelfTest::Step() {
                 Check2(lockerOk);
                 // The restored uniform selection (the original
                 // LSPDNX's, converted by tools/gen_uniform_
-                // tables.py from the SanScript sources): the
+                // tables.py from the original sources): the
                 // 9-model picker with its names, descriptions
                 // and model hashes pinned; the creator map
                 // resolving every agency x gender into the
@@ -2529,7 +2529,7 @@ void SelfTest::Step() {
                        StopTicketClassify(1, 0) == kStopTicketNone);
                 // Report: capture the boot results for the file
                 // writer (the writer adds the DLS memory backend's
-                // live rows; Run() rewrites the file when they
+                // live rows; Run() writes the file again when they
                 // change).
                 g_testReport.passed = passed;
                 g_testReport.failed = failed;

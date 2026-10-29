@@ -1,6 +1,6 @@
 # Next NRO — stage feed single-instance + self-test buffer fix (2026-10-18)
 
-Build: [build/lspdnx.nro](sandbox://workspace/lspdnx-rewrite/build/lspdnx.nro) — **131,072 B, SHA256 `90234c1f10e62471db84c0219b28d92f18853cd565f515be4b19b5693a72cedd`, ModuleId `119be458577beb550c100e4f58d7c5b39e048456`** — fingerprint audit 5/5 PASS, signature audit PASS, post-checks PASS, byte-identical across two consecutive rebuilds. Two scoped changes only; Phase 1, the DLS memory write path, and the garage rework are untouched.
+Build: [build/lspdnx.nro](sandbox://workspace/LSPDNX-on-SHVNX/build/lspdnx.nro) — **131,072 B, SHA256 `90234c1f10e62471db84c0219b28d92f18853cd565f515be4b19b5693a72cedd`, ModuleId `119be458577beb550c100e4f58d7c5b39e048456`** — fingerprint audit 5/5 PASS, signature audit PASS, post-checks PASS, byte-identical across two consecutive rebuilds. Two scoped changes only; Phase 1, the DLS memory write path, and the garage rework are untouched.
 
 ## 1. Stage feed text is single-instance
 
@@ -16,7 +16,7 @@ StarkillerVv's spec: "delete previous stage text when hitting a new one."
 
 **Diagnosis ( byte-exact ):** StarkillerVv's latest `lspdnx-selftest.txt` is **639 bytes** — precisely the 640-byte `StrBuf` filled to capacity−1, clipped right after `"\nPHASE2 "`. The garage-roster and dlsmem rows grew the composed report past 640.
 
-**Change:** `StrBuf` is now `StrBufT<kCap>` (capacity as a template parameter; `using StrBuf = StrBufT<640>` keeps every existing user — menu rows, feed messages — byte-identical in size and behavior). The self-test writer composes into `ReportBuf = StrBufT<2048>`. Both writers of the file (boot self-test completion and the live dlsmem rewrite on state change) call the same `WriteSelfTestFile()`, so both paths get the new capacity.
+**Change:** `StrBuf` is now `StrBufT<kCap>` (capacity as a template parameter; `using StrBuf = StrBufT<640>` keeps every existing user — menu rows, feed messages — byte-identical in size and behavior). The self-test writer composes into `ReportBuf = StrBufT<2048>`. Both writers of the file (boot self-test completion and the live dlsmem rework on state change) call the same `WriteSelfTestFile()`, so both paths get the new capacity.
 
 **Fit, verified by construction:** his clipped file (639 B) + the clipped tail (`PASS\nPHASE1 PASS\n`, 17 B) = **656 B** for the full report as composed today; at the absolute widest field widths (16-digit Hex64 anchor, 10-digit counters) it stays ≈710 B. Capacity 2048 = ~3.1× headroom, so the written file now ends with the complete `PHASE2 PASS\nPHASE1 PASS\n` tail.
 
@@ -30,7 +30,7 @@ StarkillerVv's spec: "delete previous stage text when hitting a new one."
 
 ## 3. Verify-gate fix: the +0x2C word is a per-setting rate, not 220 (2026-10-18)
 
-Build: [build/lspdnx.nro](sandbox://workspace/lspdnx-rewrite/build/lspdnx.nro) — **135,168 B, SHA256 `c788fce0e9a2c2dbcdd122694e691a6b4c6956a8878b92cc01c1bf211d79caa6`, ModuleId `ddf7660bb6a41de6ff73909d083471ae4282a9c9`** — fingerprint audit 5/5 PASS, signature audit PASS, post-checks PASS, byte-identical across two consecutive rebuilds. §1 (stage feed) and §2 (buffer) are unchanged in this build; this section is the only delta on top of `90234c1f…`.
+Build: [build/lspdnx.nro](sandbox://workspace/LSPDNX-on-SHVNX/build/lspdnx.nro) — **135,168 B, SHA256 `c788fce0e9a2c2dbcdd122694e691a6b4c6956a8878b92cc01c1bf211d79caa6`, ModuleId `ddf7660bb6a41de6ff73909d083471ae4282a9c9`** — fingerprint audit 5/5 PASS, signature audit PASS, post-checks PASS, byte-identical across two consecutive rebuilds. §1 (stage feed) and §2 (buffer) are unchanged in this build; this section is the only delta on top of `90234c1f…`.
 
 **The bug.** `DlsMemVerifyBlock` — the §6 first-write gate — required the settings-block header word at +0x2C to equal **220** for every setting id. That value came from Stanier-only probing (setting 13) and was over-generalized into an identity check. The word is a **per-setting sequencer rate**, not a constant.
 
@@ -77,7 +77,7 @@ On top of everything in §1–§3 (same NRO line, nothing replaced): an automate
 
 **riot2 census (17th entry, spawn-only, never scored).** After the 16, the test tries the RCV the same way. StarkillerVv's ground truth: riot2's DLC isn't loaded in the port, so the expected line is exactly `riot2 spawn=LOADFAIL EXPECTED (DLC not loaded)`; the summary keeps the 16-model score and notes the census separately (`| riot2 census: …`). If the model ever does load, the spawn is proven, the car deleted, and the line records it as present — riot2 has no DLS setting, so no stage walk either way.
 
-**Report — `settings/lspdnx-fleettest.txt`** (rewritten as the test progresses, finalized at the end; the only table writes in the whole run go through the normal stage machinery):
+**Report — `settings/lspdnx-fleettest.txt`** (overwritten as the test progresses, finalized at the end; the only table writes in the whole run go through the normal stage machinery):
 
 ```
 LSPDNX fleet test (phase 2)

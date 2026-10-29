@@ -49,7 +49,7 @@ Constants (`targets/6e3e9b3af5746e74b615bd981080c9271bc22662/bindings.hpp`):
 
 ## 4. Probe NRO spec (Stage B, read-only first pass)
 
-Build exactly like `lspdnx-rewrite/build.sh` (same flags, ModuleId stamp),
+Build exactly like `LSPDNX-on-SHVNX/build.sh` (same flags, ModuleId stamp),
 units = `plugin_api.cpp` + `plugin_start.s` + one new stub unit + probe main:
 
 1. Stub unit: copy the host's `sh_query_memory` sequence verbatim from
@@ -75,6 +75,6 @@ units = `plugin_api.cpp` + `plugin_start.s` + one new stub unit + probe main:
   `native_registry = 0x3dd6220`, `native_register = 0x2635d08` (main-relative,
   RW segment). Tracing the registered handler for SET_VEHICLE_SIREN /
   IS_VEHICLE_SIREN_ON in `out_main/` should land in the vehicle
-  siren-state code, one hop from the siren-data block DLS rewrites.
+  siren-state code, one hop from the siren-data block DLS overwrites.
 - Handle→entity-pointer resolution path: also still to derive (needed for
   pass 2 regardless of the offset).

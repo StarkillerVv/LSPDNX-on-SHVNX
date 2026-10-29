@@ -90,7 +90,7 @@ Both are now captured on every application and logged (below).
   `name: handle=<h> spriteSet=<status> spriteNow=<readback>`
   (`-` = never called/read). The log is marked dirty on creation
   and whenever a status/readback value changes, so the file
-  carries the latest truth without being rewritten every pass.
+  carries the latest truth without being overwritten every pass.
 - **Native safety:** all nine HUD hashes (the original seven +
   `DOES_BLIP_EXIST` + `GET_BLIP_SPRITE`) verified in
   `include/natives.h`, probed once into `StationBlipNatives`.

@@ -1,7 +1,7 @@
 // Single-definition tables (inline) - see docs/TABLES.md.
 #pragma once
-// Ped identity name tables — extracted mechanically from the SanScript
-// build's identity.sc (100 male + 100 female first names, 100 last names).
+// Ped identity name tables — extracted mechanically from the script
+// build's the original (100 male + 100 female first names, 100 last names).
 // Identity is a pure function of a deterministic seed: same ped, same name.
 inline const char* const kFirstMale[100] = {
     "James", "John", "Robert", "Michael", "David",

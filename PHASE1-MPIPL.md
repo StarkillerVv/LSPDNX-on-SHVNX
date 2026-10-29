@@ -6,7 +6,7 @@ The MRPD heist interior IPL (`hei_dt1_19_interior_0_heist_police_dlc_milo`)
 never loaded on hardware. As StarkillerVv suspected, `hei_*` IPLs live in
 the **MP changeset**, which single player never mounts — `REQUEST_IPL`
 alone cannot stream content that is not in the SP world. There is no
-bypass on this port; the SanScript mods (mpld/oai) hit the same wall and
+bypass on this port; the script mods (mpld/oai) hit the same wall and
 solved it the same way this build now does, from inside the plugin.
 
 ## Change (`src/main.cpp` only)
@@ -46,7 +46,7 @@ Shortly after loading into SP, the game performs its **MP transition:
 roughly a 10 s freeze, camera/player locked, rotating loading circle
 bottom-right, a brief "entering online" notice** — then control returns.
 That freeze is the healthy signature of `ON_ENTER_MP` (the same one the
-.nsc scripts produced), not a hang. It happens exactly once per session.
+original scripts produced), not a hang. It happens exactly once per session.
 The heist interior streams in afterwards.
 
 ## Build

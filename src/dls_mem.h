@@ -64,7 +64,7 @@ struct DlsMemState {
     bool failLatched = false;
     int32_t failId = 0, failStage = 0;
     const DlsCfg* failCfg = nullptr;
-    // diagnostics (self-test rows; diagDirty asks Run() to rewrite
+    // diagnostics (self-test rows; diagDirty asks Run() to rework
     // lspdnx-selftest.txt with the new values)
     int32_t applies = 0, restores = 0, verifyFails = 0;
     bool restoreFailed = false;

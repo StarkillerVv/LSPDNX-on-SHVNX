@@ -266,7 +266,7 @@ not just a build.
     CR-03 chapter (5 firings, diet, acceptance pointer), C-03 retired set,
     W-04/W-09, FEATURES "Not in this build" (transport 1+2), CALLOUTS.md
     archetype counts, RADAR-ALPR.md header, MENU-CHROME.md light band,
-    PHASE3 §12 superseded mark, STORAGE-LAYOUT/BUDGET rewrite (H-08).
+    PHASE3 §12 superseded mark, STORAGE-LAYOUT/BUDGET rework (H-08).
 17. **Self-test pin hardening (K-02/K-03)** — pin page count 25, custody
     cap 4, persons 40, docket 48, duty points 11; tighten the transport
     band + PIT inequalities to equalities; add the missing DoorLock /
@@ -278,14 +278,14 @@ not just a build.
 
 ## 6. Area docs
 
-- [AUDIT-A-NATIVES.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-A-NATIVES.md) — 366 lines
-- [AUDIT-B-STATE-MACHINES.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-B-STATE-MACHINES.md) — 790 lines
-- [AUDIT-C-CALLOUTS.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-C-CALLOUTS.md) — 365 lines
-- [AUDIT-D-BACKUP-PURSUIT.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-D-BACKUP-PURSUIT.md) — 537 lines
-- [AUDIT-E-CUSTODY-TRANSPORT.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-E-CUSTODY-TRANSPORT.md) — 226 lines
-- [AUDIT-F-TRAFFIC.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-F-TRAFFIC.md) — 251 lines
-- [AUDIT-G-CORE-FLOWS.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-G-CORE-FLOWS.md) — 174 lines
-- [AUDIT-H-STORES.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-H-STORES.md) — 652 lines
-- [AUDIT-I-INPUT-UI.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-I-INPUT-UI.md) — 645 lines
-- [AUDIT-J-LEAKS.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-J-LEAKS.md) — 173 lines
-- [AUDIT-K-SELFTEST-DOCS.md](sandbox://workspace/lspdnx-rewrite/docs/AUDIT-K-SELFTEST-DOCS.md) — 340 lines
+- [AUDIT-A-NATIVES.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-A-NATIVES.md) — 366 lines
+- [AUDIT-B-STATE-MACHINES.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-B-STATE-MACHINES.md) — 790 lines
+- [AUDIT-C-CALLOUTS.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-C-CALLOUTS.md) — 365 lines
+- [AUDIT-D-BACKUP-PURSUIT.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-D-BACKUP-PURSUIT.md) — 537 lines
+- [AUDIT-E-CUSTODY-TRANSPORT.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-E-CUSTODY-TRANSPORT.md) — 226 lines
+- [AUDIT-F-TRAFFIC.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-F-TRAFFIC.md) — 251 lines
+- [AUDIT-G-CORE-FLOWS.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-G-CORE-FLOWS.md) — 174 lines
+- [AUDIT-H-STORES.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-H-STORES.md) — 652 lines
+- [AUDIT-I-INPUT-UI.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-I-INPUT-UI.md) — 645 lines
+- [AUDIT-J-LEAKS.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-J-LEAKS.md) — 173 lines
+- [AUDIT-K-SELFTEST-DOCS.md](sandbox://workspace/LSPDNX-on-SHVNX/docs/AUDIT-K-SELFTEST-DOCS.md) — 340 lines

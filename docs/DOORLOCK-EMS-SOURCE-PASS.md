@@ -7,7 +7,7 @@ layer against the game's medic code.
 
 - **Game side (read-only):** `~/workspace/gtav-source/GTAV Source/src/dev_ng/` (GTA V
   build 2699 source). All game citations are `src/dev_ng/...` relative to that root.
-- **LSPDNX side (read-only):** `~/workspace/lspdnx-rewrite`, the verified **9a992f69**
+- **LSPDNX side (read-only):** `~/workspace/LSPDNX-on-SHVNX`, the verified **9a992f69**
   tree. The 48-file `src/` manifest was hashed before this pass and re-verified
   byte-identical after it (see the closing statement).
 - **Method:** read the game implementation, state what it does, then grade the shipped
@@ -322,7 +322,7 @@ untracked door silently applies unlock through both natives and records
 {locked=false}; the state is never seeded from the game's own door state.
 Source fact: placement can author a door locked (`m_startsLocked`, `Door.h:30`,
 applied in `AddPhysics`, `Door.cpp` ~970–996). Consequence: for any catalog door the
-player targets, v5's first touch rewrites an authored-locked door to unlocked and its
+player targets, v5's first touch overwrites an authored-locked door to unlocked and its
 record thereafter describes v5's policy, not the placement's data. This is
 StarkillerVv's declared rule ("unlocked by default"), recorded here as a
 policy-vs-data divergence, **not** as a defect — but it is by construction: v5 has no

@@ -137,7 +137,7 @@ sheriff doors it used to unlock belong to DoorLock now.)
 | IS_INTERIOR_DISABLED | INTERIORS | 0xb45cdd8a96e17099 | |
 | IS_INTERIOR_CAPPED | INTERIORS | 0xa7e703fa558cb0a2 | |
 | PIN_INTERIOR_IN_MEMORY | INTERIORS | 0x62eb051f5ed6dd41 | |
-| SET_INTERIOR_ACTIVE | STREAMING | 0x28a0a1eb9d59910d | **present in the C++ SDK** despite being absent from the SanScript-era headers (its hash matches OAI's by-hash redeclaration exactly) |
+| SET_INTERIOR_ACTIVE | STREAMING | 0x28a0a1eb9d59910d | **present in the C++ SDK** despite being absent from the original headers (its hash matches OAI's by-hash redeclaration exactly) |
 | DISABLE_INTERIOR | INTERIORS | 0x219e451df8882834 | |
 | CAP_INTERIOR | INTERIORS | 0x1bca778ece172164 | |
 | SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE | OBJECT | 0x82ef7f252a48dc41 | hash matches OAI's `oai/natives.sc` declaration exactly; the MRPD lobby doors only |
@@ -149,7 +149,7 @@ by member assignment (`MakeVec`), never aggregate literals.
 ## Where the log lives
 
 `stations.txt` in the plugin settings folder (same folder as
-`selftest.txt`), rewritten from state on every station event. It
+`selftest.txt`), overwritten from state on every station event. It
 cannot be a section of `selftest.txt`: that file is written once at
 boot, before any station has been visited, so no station outcome can
 exist at write time. Sample shape:

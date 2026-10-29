@@ -6,7 +6,7 @@ nothing was fixed. This document is the audit's only write.
 
 ## Pin
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro` SHA256
   `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2`
   (re-hashed at audit start — matches the brief)

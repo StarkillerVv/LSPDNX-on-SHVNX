@@ -474,7 +474,7 @@ each file's own Stages group defines its cycle.
     line is sirenOn=1 audioOn=0 muted=1 actAsIf=0
     hasSirenOn=0.
   * 4 new counted checks (134 -> 138): the siren
-    transition table rewritten to the corrected
+    transition table overwritten to the corrected
     plan (Off entry/steady: mute true + ACT_AS_IF
     false only; exits: mute = toggle latent,
     ACT_AS_IF = engagement; Auto rows write

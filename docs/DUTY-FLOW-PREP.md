@@ -16,10 +16,10 @@
 > **UPDATE (2026-10-19 16:59 + 17:01, his orders): a selection
 > is RESTORED — the ORIGINAL LSPDNX's** ("implement the outfit
 > selection i had in the original lspdnx… No.. not lspdfr,
-> lspdnx"). The SanScript-era uniform picker + character
+> lspdnx"). The original uniform picker + character
 > creator is back as locker rows (Agency · Character · Outfit
 > · Top · Head · Arms · Accessories · Gear · Insignia · Props
-> · Inventory · Confirm), converted from the .sc sources by
+> · Inventory · Confirm), converted from the original sources by
 > `tools/gen_uniform_tables.py`; session state only (the
 > original persisted nothing), LXP5 stays dormant, the LSPDFR
 > catalog stays parked. An earlier build the same evening

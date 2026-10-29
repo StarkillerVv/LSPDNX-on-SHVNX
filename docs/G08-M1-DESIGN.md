@@ -18,7 +18,7 @@ Two semantics the whole section depends on:
 ### 1.2 What was searched
 
 - `~/workspace/user/files/` — 22 `lspdnx-stations_*.txt` session files (file dates 2026-10-17 → 2026-10-21), plus one further session file under a shorter name (`stations_8_v41c.txt`, 2026-10-25). 9 carry a tools line; **6 carry recorded enumeration data**. A seventh prints the enum fields with every counter zero (`enum calls 0 maxraw 0 maxbuf0 0 over 0 canary 0`) — the 2026-10-25 station-access session, in which `ToolsEnumerate` was never called; it contributes no data and is accounted for here so the census is complete.
-- `~/workspace/lspdnx-rewrite/routeb-diff/run5/lspdnx-stations.txt` and its byte-identical copies under `lspdnx-migtest/` and `lspdnx-migtest-v141/` (MD5-identical; a 2026-10-18 route-B session; **no tools line at all**).
+- `~/workspace/LSPDNX-on-SHVNX/routeb-diff/run5/lspdnx-stations.txt` and its byte-identical copies under `lspdnx-migtest/` and `lspdnx-migtest-v141/` (MD5-identical; a 2026-10-18 route-B session; **no tools line at all**).
 - `~/memory/` daily notes and bank (reflections/experience) — quoted tools lines from the same sessions, cited below as cross-references, not as independent data.
 - `docs/` — `AUDIT-FLAW-REGISTER.md` (the W-01 record), `CR3-RADAR-PREAUDIT.md`, `AUDIT-P3-SOAK-SHEET.md`, `CR3-ACCEPTANCE.md` (these quote the counter *format* and pass criteria; the register additionally quotes one session's values).
 - `~/workspace/goals/`, `~/workspace/browser_downloads/`, the workspace root — no stations files exist there.

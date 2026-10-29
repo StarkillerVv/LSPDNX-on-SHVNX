@@ -49,7 +49,7 @@ remembered and wins. In `DoorLockTick()`:
    prompt for that door reads `Right D-pad: Lock door`.
 2. **The record is the truth from then on.** The previous build
    seeded an untracked door's prompt once from
-   `GET_STATE_OF_CLOSEST_DOOR_OF_TYPE` (as `doorlock.sc` did); that
+   `GET_STATE_OF_CLOSEST_DOOR_OF_TYPE` (as the original did); that
    seeding is **gone** — the native, its hash constant, and its
    availability probe were removed. A door's prompt state never
    comes from the game anymore.

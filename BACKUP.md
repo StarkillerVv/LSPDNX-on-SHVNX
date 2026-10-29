@@ -129,7 +129,7 @@ siren show through natives** — `SET_VEHICLE_SIREN` +
 unmuted at drive-in, off at park / dismiss — which is the
 model's own carcols sequencer: the same data DLS
 choreographs for the player. This is also exactly what the
-original SanScript `backup.sc` shipped. Code 2 units and
+original script the original shipped. Code 2 units and
 services run dark. **First-use watch**: an AI car's stock
 sequencer under the DLS engine's standing writes to that
 setting id (13 = police/sheriff, …) shows the DLS pattern,

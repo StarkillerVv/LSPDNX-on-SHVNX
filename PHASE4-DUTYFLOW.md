@@ -232,7 +232,7 @@ the files unchanged.
 16:59 StarkillerVv ordered "the outfit selection i had in the
 original lspdnx" restored, and at 17:01 corrected the source —
 "No.. not lspdfr, lspdnx". The selection that came back is the
-SanScript-era LSPDNX uniform selection; **this LSPDFR catalog
+original LSPDNX uniform selection; **this LSPDFR catalog
 stays parked and the LXP5 store stays dormant**, exactly as
 this section left them.
 
@@ -330,30 +330,30 @@ is parked again (the generator's parked emission and
 pre-restore state) and LXP5 is dormant again. What follows
 is the selection that actually shipped.
 
-**The source.** The original LSPDNX — the SanScript-era
+**The source.** The original LSPDNX — the original
 build's final tree (`~/workspace/lspdfr-nx/upstream/source`,
-byte-identical to this project's `reference/last-sc-build/`
-snapshot; the loose duty.sc drops in user/files are older
+byte-identical to this project's `reference/original-build/`
+snapshot; the loose the original drops in user/files are older
 and have no creator at all). Its outfit selection is a
 **uniform picker + character creator**, recovered from:
 
-- `lspdnx/duty.sc:23-38` — `LSPDNX_UNIFORM_MODEL`: the
+- `lspdnx/the original, lines 23-38` — `LSPDNX_UNIFORM_MODEL`: the
   9-model picker (index → ped model).
-- `lspdnx/duty.sc:483-767` — the character creator
+- `lspdnx/the original, lines 483-767` — the character creator
   (`LSPDNX_CHAR_MODEL` :486, `LSPDNX_CHAR_SYNC_INDEX` :528,
   `LSPDNX_CHAR_APPLY` :548, `LSPDNX_CHAR_NUDGE` :589,
   `LSPDNX_CHAR_LABEL`/`LSPDNX_CHAR_DRAW` :676-767): agency
   (6: LSPD, LSSD, SAHP, SAPR, FIB, SWAT) × gender → the same
   9 models; seven sliders dressing the ped.
-- `lspdnx/duty.sc:335-367` — the duty uniform variation:
+- `lspdnx/the original, lines 335-367` — the duty uniform variation:
   the JBIB drawable, applied the frame after a model swap
   (`LSPDNX_DUTY_TICK` :1237-1247 consumes the pending flag).
-- `lspdnx/menu.sc:577-596` — the picker's display names;
-  `menu.sc:405-417` — its per-uniform descriptions;
-  `menu.sc:902-906` — the creator opens from the Duty tab's
-  "Duty Uniform" row; `lspdnx.sc:153-157` — Select &
+- `lspdnx/the original, lines 577-596` — the picker's display names;
+  `the original, lines 405-417` — its per-uniform descriptions;
+  `the original, lines 902-906` — the creator opens from the Duty tab's
+  "Duty Uniform" row; `the original, lines 153-157` — Select &
   Continue applies and closes.
-- `lspdnx/globals.sc:31-53` — the state: plain session
+- `lspdnx/the original, lines 31-53` — the state: plain session
   globals, defaults head/top/arms/acc/gear/insig = 0,
   prop = -1, uniform index/variant = 0.
 
@@ -375,7 +375,7 @@ Accessories = PED_COMP_SPECIAL 8, Gear = PED_COMP_SPECIAL2
 generator asserts every count against the sources.**
 
 **The behaviour, faithfully.**
-- *Apply* (`CharApplySlot`, duty.sc's rule verbatim): the
+- *Apply* (`CharApplySlot`, the original's rule verbatim): the
   live count is floored at 1; an out-of-range value resets
   to 0 and the state corrects itself; a negative component
   on a None-slot is skipped, a negative prop is CLEARED, a
@@ -400,7 +400,7 @@ generator asserts every count against the sources.**
   — the creator's agency row did exactly that. Default
   leaves the shipped character flow completely untouched.
 - *Descriptions*: the Outfit row shows the selected
-  uniform's own menu.sc description; the slider lines are
+  uniform's own the original description; the slider lines are
   authored in the same plain voice (the original creator
   panel carried none).
 
@@ -417,7 +417,7 @@ cycle above; no randomness was imported. (3) The creator's
 own Agency/Gender rows: their whole output is the 9-model
 map, which the Outfit row lists directly (the female
 models are their own rows: Cop Female, Sheriff Female,
-Ranger Female); the rewrite's Agency row is a different,
+Ranger Female); this project's Agency row is a different,
 loadout-bearing axis and keeps its shipped meaning.
 (4) `GO_ON_DUTY`'s reset of the pick to Cop Male: its
 creator was an on-duty tool; our locker IS the duty start,
@@ -908,7 +908,7 @@ instrumentation and the TM live-count line.
    source — the LSPDFR outfits.xml catalog — and is
    **superseded**: the catalog is parked again byte-identical,
    LXP5 dormant again. The shipped selection is the
-   SanScript-era uniform picker + character creator,
+   original uniform picker + character creator,
    converted by `tools/gen_uniform_tables.py` into
    `src/uniform_tables.h`, living in the Police Locker as
    the Outfit row + seven sliders in the same DrawMenu

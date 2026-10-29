@@ -45,7 +45,7 @@ comment on the field itself). Exhaustive by grep over all
 | R2 | ped_menus.cpp:1861 — `StopLogTicket(…, p->citations, count, total, names)`, defined duty.cpp:1029 (`ticket target=… citations= offences= total=$ names=`) | Reader (log) | Prints whatever the field holds; the other three args are selected-values today | Call-site values change (§3, I1): post-loop counter + filed count/total/names. Definition and format unchanged in the base design |
 | R3 | core.cpp:640 PF_CITATIONS getter — `return p.citations` | Reader (API) | Unit-neutral | No change |
 | R4 | selftest.cpp:2920 — `poolCites += pr.citations` (pool state aggregate) | Reader (self-test) | Unit-agnostic (sums the field; the self-test files no tickets) | No change |
-| D1 | ped_menus.cpp:1799–1804 — the §17 design comment: *"ONE citation per stop however many offences it carries… Citations + 1 → EV_TICKET → …"* | Documentation of W1 | **Per-ticket** | **Wording change REQUIRED** — the comment is rewritten to the per-filing unit as part of the I1 touch (comment-only sub-item, same precedent as Gate D's pullover.cpp comment correction) |
+| D1 | ped_menus.cpp:1799–1804 — the §17 design comment: *"ONE citation per stop however many offences it carries… Citations + 1 → EV_TICKET → …"* | Documentation of W1 | **Per-ticket** | **Wording change REQUIRED** — the comment is overwritten to the per-filing unit as part of the I1 touch (comment-only sub-item, same precedent as Gate D's pullover.cpp comment correction) |
 | D2 | records_computelink.cpp:20–22 — *"…PersonaRec.citations is always the record's citation-case count, so the stop readouts and the computer can never disagree about a person"* | Documentation of W2/W3 | Per-case | No change — 1a makes this statement true in all cases (§5) |
 | D3 | api.h:49 — `PF_CITATIONS = 3, // counter, >= 0, no upper bound; PERSONA_SET rejects negatives` | API documentation | Unit-neutral ("counter") | No change — the word "counter" survives either unit |
 | D4 | api.h:73 / :82–87 — EV_TICKET *"walk-up citation"*, EV_OFFENCE *"one entry per offence on an issued citation"* | Event documentation | Interaction-act | No change proposed; see the EV decision point in §3-I1 |
@@ -57,7 +57,7 @@ comment on the field itself). Exhaustive by grep over all
 assumes the retired unit (W1) and exactly one live document
 states it (D1). Every reader is unit-neutral and becomes
 truthful without change. The compatibility audit he required
-therefore passes with a two-item delta: remove W1, rewrite D1.
+therefore passes with a two-item delta: remove W1, rework D1.
 
 ---
 
@@ -265,8 +265,8 @@ flags it here as a noted decision point, per the audit §3.2
 — if he wants the journal to mirror filings, that is a
 separate semantics ruling, not a G-09 silent change.
 
-**D1 comment rewrite (in the same touch):** the §17 header
-comment (ped_menus.cpp:1799–1804) is rewritten to the
+**D1 comment rework (in the same touch):** the §17 header
+comment (ped_menus.cpp:1799–1804) is overwritten to the
 per-filing unit: one ticket per stop (interaction rule,
 unchanged); the counter counts durable citation filings and
 is maintained by the records layer's re-sync; the sequence

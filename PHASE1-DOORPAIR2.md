@@ -3,10 +3,10 @@
 StarkillerVv, hardware: *"Double doors lock doesn't work.. still
 single.. (original lspdnx way didn't work neither)"*. Confirmed —
 and the technique itself is the suspect, not just this port of it.
-The `.nsc` never paired on this port either. Pairing v1
+The original never paired on this port either. Pairing v1
 (PHASE1-DOORPAIR.md) is **replaced**; this doc is the current rule.
 
-## Why v1 (and the .nsc) couldn't work
+## Why v1 (and the original) couldn't work
 
 Both implementations shared two assumptions:
 

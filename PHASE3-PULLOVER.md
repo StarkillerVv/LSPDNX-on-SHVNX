@@ -17,23 +17,23 @@ explicit specs win over everything.
 
 ---
 
-## 1. What was mined from the original LSPDNX (`traffic.sc`, 2,428 lines)
+## 1. What was mined from the original LSPDNX (the original, 2,428 lines)
 
 ### Initiation
 The original has **no cone acquisition and no live D-pad initiation**.
 What ships in the tree:
 
 - **Live path 1 — the menu Traffic tab**: two-step. `LSPDNX_TRAFFIC_FIND_TARGET`
-  (traffic.sc:369) acquires "closest vehicle within 15m ahead"
+  (the original, lines 369) acquires "closest vehicle within 15m ahead"
   (`GET_CLOSEST_VEHICLE(playerPos, 15.0, …, 71)`) → stage 1 + "Target
   found - press again to pull over"; second press →
   `LSPDNX_TRAFFIC_START_PULLOVER`.
-- **Live path 2 — `LSPDNX_TRAFFIC_AUTO_PULLOVER`** (traffic.sc:435):
+- **Live path 2 — `LSPDNX_TRAFFIC_AUTO_PULLOVER`** (the original, lines 435):
   ELS stage ≥ 2 + player in cruiser + `IS_VEHICLE_SIREN_ON(cruiser)` +
   a target at the 12 m-ahead point / 10 m radius → the DIRECT start.
   I.e. **the original's gesture initiation is the siren blip** — turn
   the siren on behind a car and the stop starts.
-- **Dead code**: `LSPDNX_TRAFFIC_DPAD_INITIATE` (traffic.sc:329, "scan
+- **Dead code**: `LSPDNX_TRAFFIC_DPAD_INITIATE` (the original, lines 329, "scan
   8m ahead of the cruiser (Traffic Policer pattern)") and
   `LSPDNX_FOCUS_TARGET` (~2106) have **no callers anywhere** in the
   shipped tree. DPAD_INITIATE's target rules are still the best
@@ -74,11 +74,11 @@ The original's start sequence, kept: hazards on, driver
 `CLEAR_PED_TASKS`, mission entities, white 0.45 blip. (The hidden 10%
 flee roll at :301 is the scenario layer — excluded from this slice by
 the brief; LSPDFR rolls scenarios at DriverStopped, same place ours
-will land.) His spec adds what the SanScript build never had: **Code 3
+will land.) His spec adds what the original build never had: **Code 3
 on initiation** — see §3.
 
 ### The marker (verbatim)
-`LSPDNX_FOCUS_MARKER_TICK` (traffic.sc:1666–1689), called every frame
+`LSPDNX_FOCUS_MARKER_TICK` (the original, lines 1666–1689), called every frame
 from the original's main loop:
 
 - Shows **while a stop lives** (`stop_stage >= 1`) and the stop ped
@@ -99,13 +99,13 @@ from dev_ng: `MARKER_ARROW_FLAT = 3`, `EULER_YXZ = 2`), drawn every
 tick while the stop is active, with the same vehicle/ped target rule.
 
 ### Let-go / end
-- `LSPDNX_RELEASE_STOP` (traffic.sc:120): remove blip, `CLEAR_PED_TASKS`
+- `LSPDNX_RELEASE_STOP` (the original, lines 120): remove blip, `CLEAR_PED_TASKS`
   + `SET_PED_AS_NO_LONGER_NEEDED` (driver), indicators off,
   `SET_VEHICLE_AS_NO_LONGER_NEEDED`, stage 0. Reached from **menu
   rows** (Traffic tab row 1; stop submenus' "Driver released with
   warning") — **the original's release is a menu action**, which is
   why the Pullover page (§5) hosts it.
-- **Siren-off cancel** (traffic.sc:500–507): the traffic tick cancels
+- **Siren-off cancel** (the original, lines 500–507): the traffic tick cancels
   the stop when the player is in the cruiser and
   `IS_VEHICLE_SIREN_ON(cruiser)` is false.
 
@@ -129,7 +129,7 @@ Implemented (`StopBegin` / `StopTaskPark` / `PulloverTick`):
   18 m ahead of the target's own position, 3 m to its right, its own
   heading — the task chooses the actual parking placement and drives
   the maneuver. The original's `SHOULDER_FIND` road-probing
-  (traffic.sc:156–299) is **not** ported: the sequencing directive
+  (the original, lines 156–299) is **not** ported: the sequencing directive
   puts LSPDFR's delegation in the core; a computed point is a
   Custom-Pullover-layer behavior (see §6).
 - **Driver prep** (the original's set, §1): mission entities, hazards,
@@ -151,7 +151,7 @@ Implemented (`StopBegin` / `StopTaskPark` / `PulloverTick`):
   ground-properly forcing: the delegated task owns the final pose —
   the original needed its snap because its drive-to-point task
   stopped the car in-lane.
-- **Stopped hold** (the original's stage 3/4 pattern, traffic.sc:
+- **Stopped hold** (the original's stage 3/4 pattern, the original:
   579–633): forward speed pinned to 0 every tick, `TEMPACT_WAIT`
   refreshed every 2 s. Driver stays seated (a re-seat guard warps
   him back if a collision ejects him — the original's stage-2
@@ -247,7 +247,7 @@ above. Each item names its source and the layer it belongs to.
 
 | Behavior | Source | Layer |
 |---|---|---|
-| Computed stop point / guided pull-over location (our own `SHOULDER_FIND` from traffic.sc is the ready-made version) | Custom Pullover (custom location) + original LSPDNX | Addon — Pullover page rows |
+| Computed stop point / guided pull-over location (our own `SHOULDER_FIND` from the original is the ready-made version) | Custom Pullover (custom location) + original LSPDNX | Addon — Pullover page rows |
 | Follow-me: signal from in front → suspect follows; park behind + hold horn to end | LSPDFR core (its second gesture mode) / Traffic Policer Follow Me | Phase 3.5 (foundation spec) — Pullover page |
 | Hold-horn reposition: stopped driver finds a new spot | LSPDFR core / original LSPDNX (horn-hold in its stage 3/4) | Addon — needs the stopped-stage horn, deliberately left unbound in this slice |
 | Megaphone: hold horn during slow compliance → officer speech (`STOP_VEHICLE_*_WARNING_MEGAPHONE`) | LSPDFR core | Phase 3.5 — **blocked on verifying the speech natives/lines for this build** (PULLOVER-MINING flags them unverified) |
@@ -358,7 +358,7 @@ acquisition description (one-shot fan sampling).
 
 Hardware report: **"The moment the stop starts, the emergency
 lights close and stop end."** Verified against the as-built code:
-the siren-off cancel (mined from traffic.sc:500–507) sat in
+the siren-off cancel (mined from the original, lines 500–507) sat in
 `PulloverTick` as a raw per-tick read — the first tick
 `IS_VEHICLE_SIREN_ON(officerVeh)` read false, `StopEnd` ran, and
 its stage restore snapped the DLS back to the pre-stop snapshot:
@@ -700,7 +700,7 @@ Mechanism, verified in code before changing anything:
    but the siren stays precisely as the player left it — off.
    His L3-off is the final word on the siren. This restores the
    exception the original slice-1 design had, which the §9/§10
-   rewrites dropped. All other ends (letgo, targetlost,
+   overwrites dropped. All other ends (letgo, targetlost,
    droveoff, duty) keep the full snapshot restore, siren
    included.
 2. **Plugin-authored edges never initiate.** `StopEnd` reads
@@ -773,8 +773,8 @@ per-stop opt-in or a persisted setting on top of it.
 
 ### 12.1 What the layer is, against the §6 deferred table
 
-The layer's recipes are the **original SanScript LSPDNX's own
-in-source Custom Pullover implementation** — traffic.sc's
+The layer's recipes are the **original LSPDNX's own
+in-source Custom Pullover implementation** — the original's
 `LSPDNX_CP_FOLLOW_TOGGLE`, `LSPDNX_CP_MIMIC_TOGGLE`,
 `LSPDNX_CP_TICK` and `LSPDNX_CP_SET_LOCATION` — reconciled with
 the commissioning briefs where they speak (the original's numbers
@@ -802,9 +802,9 @@ supervision family.
 
 | Native | Hash | dev_ng signature | Call-site evidence |
 |---|---|---|---|
-| `TASK_VEHICLE_FOLLOW` | `0xbb97101b3b2dbef5` | commands_task.sch:2092 — `(PED_INDEX, VEHICLE_INDEX, ENTITY_INDEX FollowEntityIndex, FLOAT CruiseSpeed, DRIVINGMODE mode, INT FollowDistance = 20)` | traffic.sc `CP_TICK`: `(stop_ped, stop_vehicle, pveh, 18.0, DRIVINGMODE_AVOIDCARS, 12)` |
-| `TASK_VEHICLE_DRIVE_TO_COORD` | `0x3b8f94419979a0b1` | commands_task.sch:1870 — `(PED_INDEX, VEHICLE_INDEX, VECTOR, FLOAT Speed, DRIVINGSTYLE Style, MODEL_NAMES CarModel, DRIVINGMODE Mode, FLOAT TargetRadius, FLOAT StraightLineDist)` | traffic.sc `CP_TICK` mimic + on-foot follow calls (argument shape identical); MG chauffeur drives the same task |
-| `SET_ENTITY_HEADING` | `0xbbf86885619695ce` | commands_entity.sch; SDK `ENTITY::` wrapper | traffic.sc `CP_TICK` mimic: `SET_ENTITY_HEADING(stop_vehicle, head)` per tick |
+| `TASK_VEHICLE_FOLLOW` | `0xbb97101b3b2dbef5` | commands_task.sch:2092 — `(PED_INDEX, VEHICLE_INDEX, ENTITY_INDEX FollowEntityIndex, FLOAT CruiseSpeed, DRIVINGMODE mode, INT FollowDistance = 20)` | the original `CP_TICK`: `(stop_ped, stop_vehicle, pveh, 18.0, DRIVINGMODE_AVOIDCARS, 12)` |
+| `TASK_VEHICLE_DRIVE_TO_COORD` | `0x3b8f94419979a0b1` | commands_task.sch:1870 — `(PED_INDEX, VEHICLE_INDEX, VECTOR, FLOAT Speed, DRIVINGSTYLE Style, MODEL_NAMES CarModel, DRIVINGMODE Mode, FLOAT TargetRadius, FLOAT StraightLineDist)` | the original `CP_TICK` mimic + on-foot follow calls (argument shape identical); MG chauffeur drives the same task |
+| `SET_ENTITY_HEADING` | `0xbbf86885619695ce` | commands_entity.sch; SDK `ENTITY::` wrapper | the original `CP_TICK` mimic: `SET_ENTITY_HEADING(stop_vehicle, head)` per tick |
 | `GET_GROUND_Z_FOR_3D_COORD` | `0x9cd4cbf2bbe10f00` | commands_misc.sch; SDK `MISC::` wrapper `(Vector3, float*, bool, bool) -> bool` | placement cursor projection (§12.6) |
 | `ADD_BLIP_FOR_COORD` | `0xc5b823372b67998a` | commands_hud.sch | the plugin's own station-blip keeper (same native, proven) |
 | `DRAW_MARKER` type 23 | — | commands_graphics.sch MARKER_TYPE enum: `MARKER_RING_FLAT = 23` | the stop's own arrow marker (type 3, same enum) is hardware-proven |
@@ -1584,8 +1584,8 @@ belongs INSIDE the stop, at the DriverStopped moment, and its
 outcome family includes fleeing (and, in LSPDFR, resisting —
 deferred, §15.5).
 
-**The original SanScript LSPDNX (the number).** Its flee roll
-is plain in traffic.sc:
+**The original LSPDNX (the number).** Its flee roll
+is plain in the original:
 
 - `LSPDNX_TRAFFIC_START_PULLOVER` (lines 411–423): `roll =
   GET_RANDOM_INT_IN_RANGE(0, 100)`; `roll < 10` → the stop
@@ -1645,7 +1645,7 @@ over). Every Stopped arrival therefore rolls exactly once:
 - a forced halt after a failed re-task or the parking timeout.
 
 The re-roll-per-arrival is the original's own precedent: its
-relocation proc `LSPDNX_CP_SET_LOCATION` (traffic.sc:1577)
+relocation proc `LSPDNX_CP_SET_LOCATION` (the original, lines 1577)
 resets `g_lspdnx_stop_flee_rolled = FALSE` and re-runs the
 direct start, which re-rolls — a driver who complied, then got
 moved, rolls again at the new spot.
@@ -1681,11 +1681,11 @@ DRIVINGMODE_AVOIDCARS)`.
 **Flee on foot (3%).** The same funnel (`scenario=fleefoot`,
 "Driver fled!", `end why=fled`), then on the released driver:
 `TASK_LEAVE_VEHICLE(driver, veh, 0)` — the original's
-driver-out order (traffic.sc's `LSPDNX_TRAFFIC_ORDER_OUT`,
+driver-out order (the original's `LSPDNX_TRAFFIC_ORDER_OUT`,
 default flags) — followed by
 `TASK_SMART_FLEE_PED(driver, playerPed, 100.0, -1, FALSE,
 FALSE)`, the original callouts' own foot-flee call, argument
-for argument (callouts.sc:505). Smart flee exits a vehicle it
+for argument (the original, lines 505). Smart flee exits a vehicle it
 finds the ped still seated in, so the pair lands him out and
 running on either task-resolution order. The car stays where
 it stopped and was already released with the stop's teardown;
@@ -1696,10 +1696,10 @@ shipped call site, every one):
 
 | Native | Hash | dev_ng | Call-site evidence |
 |---|---|---|---|
-| `GET_RANDOM_INT_IN_RANGE` | `0x5853b15f78e1a265` | commands_misc.sch:807 — `FUNC INT (INT, INT)`, [min, max) | the original's roll itself (traffic.sc, both procs); MG util_chauffeur.sch:269, util_ped_catalog.sch |
-| `TASK_VEHICLE_DRIVE_WANDER` | `0xad6cdbcda713560a` | commands_task.sch:1843 — `(PED_INDEX, VEHICLE_INDEX, FLOAT, DRIVINGMODE)` | traffic.sc:534 (the flee); callouts.sc fleeing drivers at 20.0–45.0, AVOIDCARS; MG util_chauffeur.sch:99 |
-| `TASK_LEAVE_VEHICLE` | `0x02f1caac7cb77e47` | commands_task.sch:1891 — `(PED_INDEX, VEHICLE_INDEX, ENTER_EXIT_VEHICLE_FLAGS = 0)` | traffic.sc:1163 (driver-out); MG util_chauffeur.sch:232 |
-| `TASK_SMART_FLEE_PED` | `0x7734082b0edb0be0` | commands_task.sch:1406 — `(PED_INDEX, PED_INDEX, FLOAT SafeDistance, INT FleeTime, BOOL, BOOL)` | callouts.sc:505, exact argument shape |
+| `GET_RANDOM_INT_IN_RANGE` | `0x5853b15f78e1a265` | commands_misc.sch:807 — `FUNC INT (INT, INT)`, [min, max) | the original's roll itself (the original, both procs); MG util_chauffeur.sch:269, util_ped_catalog.sch |
+| `TASK_VEHICLE_DRIVE_WANDER` | `0xad6cdbcda713560a` | commands_task.sch:1843 — `(PED_INDEX, VEHICLE_INDEX, FLOAT, DRIVINGMODE)` | the original, lines 534 (the flee); the original fleeing drivers at 20.0–45.0, AVOIDCARS; MG util_chauffeur.sch:99 |
+| `TASK_LEAVE_VEHICLE` | `0x02f1caac7cb77e47` | commands_task.sch:1891 — `(PED_INDEX, VEHICLE_INDEX, ENTER_EXIT_VEHICLE_FLAGS = 0)` | the original, lines 1163 (driver-out); MG util_chauffeur.sch:232 |
+| `TASK_SMART_FLEE_PED` | `0x7734082b0edb0be0` | commands_task.sch:1406 — `(PED_INDEX, PED_INDEX, FLOAT SafeDistance, INT FleeTime, BOOL, BOOL)` | the original, lines 505, exact argument shape |
 
 All four sit behind the one-time `nativeIsAvailable` probe
 like every stop native, and the roll FAILS CLOSED: if the RNG
@@ -1714,7 +1714,7 @@ the officer's lighting — §14's doctrine covers them unchanged
 teardown). CP state is not disturbed beyond the funnel's
 teardown. And there is **no wanted-level write**: the
 original's initiation-path flee sets the PLAYER wanted level
-to 1 (traffic.sc:421) — a quirk its own reveal path
+to 1 (the original, lines 421) — a quirk its own reveal path
 deliberately skips ("no player wanted level", line 533) — and
 the brief's funnel has no wanted write, so none is carried
 over. Wanted state belongs to the Pursuit phase.
@@ -1919,10 +1919,10 @@ Short, and mostly read off the sent-back files:
    add a count). Send selftest.txt back after: `stops=` on
    the persona line should equal the number of stops that
    REACHED the stopped hold — flees included, pull-overs
-   that never arrived excluded. Note the file is rewritten
+   that never arrived excluded. Note the file is overwritten
    when the DLS backend flags a diagnostics change and at
    boot; if `stops=` looks stale, cycle a DLS stage once to
-   force a rewrite before sending.
+   force a rework before sending.
 3. **The opt-out cannot be exercised from the tester side.**
    Plainly: nothing in the shipped UI or gameplay sets a
    persona unpullable — the only writers are the internal
@@ -1990,8 +1990,8 @@ ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME("~INPUT_FRONTEND_RIGHT~ Speak with driv
 END_TEXT_COMMAND_DISPLAY_HELP(HELP_TEXT_SLOT_STANDARD, FALSE, FALSE, 1)
 ```
 
-That is the original SanScript LSPDNX's standing-prompt
-pattern verbatim — its station prompts (duty.sc:1169-1171)
+That is the original LSPDNX's standing-prompt
+pattern verbatim — its station prompts (the original, lines 1169-1171)
 run the identical sequence per frame with duration 1, so the
 prompt lives exactly as long as the context does and leaves
 nothing behind when he steps away. No prompt in any other
@@ -2004,7 +2004,7 @@ one):
 
 | Native | Hash | dev_ng | Shipped call sites |
 |---|---|---|---|
-| `BEGIN_TEXT_COMMAND_DISPLAY_HELP(STRING)` | `0xa83426f7ceded182` | commands_hud.sch:2459 | original duty.sc:427, :1169; callouts.sc; backup.sc |
+| `BEGIN_TEXT_COMMAND_DISPLAY_HELP(STRING)` | `0xa83426f7ceded182` | commands_hud.sch:2459 | the original (lines 427, 1169) and the original callout/backup sites |
 | `END_TEXT_COMMAND_DISPLAY_HELP(eHelpMessageId, BOOL, BOOL, INT=-1)` | `0x89b545a74f93b1dd` | commands_hud.sch:2462; `HELP_TEXT_SLOT_STANDARD = 0` at :1878 | same sites; dev_ng's own DISPLAY_HELP helper procs (commands_hud.sch:2939+) |
 | `ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(STRING)` | `0x76db21247ae4e4e2` | commands_hud.sch:2509 | the middle line of every site above; already this plugin's `Notify()` component call |
 
@@ -2235,7 +2235,7 @@ and the panel capacity `kMenuMaxDisplayRows` rose 17 → 18 to
 hold exactly that). It gates on the walk-up context like its
 neighbours (Stopped + on foot + at the window) and fires
 the original's own recipe: `LSPDNX_TRAFFIC_ORDER_OUT`
-(traffic.sc:1156) is `TASK_LEAVE_VEHICLE(ped, veh)` with
+(the original, lines 1156) is `TASK_LEAVE_VEHICLE(ped, veh)` with
 default flags and nothing else — verified for §15's foot
 flee (dev_ng commands_task.sch:1891, hash
 `0x02f1caac7cb77e47`), reused here with flags 0. Feed:
@@ -2257,7 +2257,7 @@ The stopped hold reconciles around it:
   out, by **`TASK_STAND_STILL(driver, 999999)`** on the same
   2 s hold cadence. That is the original's own ped hold —
   its STP arrest calls `TASK_STAND_STILL(target, 999999)`
-  (traffic.sc:2021). Native evidence: dev_ng
+  (the original, lines 2021). Native evidence: dev_ng
   commands_task.sch:1146, `TASK_STAND_STILL(PED_INDEX, INT)`
   = `0x83f5bcfffba26699`; SDK wrapper natives.h:21183;
   probed into `g_sn.standStill` like every stop native.
@@ -2281,7 +2281,7 @@ The stopped hold reconciles around it:
   this), does not re-count TimesStopped (§16 counted at
   the arrival), and ends nothing. **There is no Order In
   in v1** — deliberately: the original has one
-  (traffic.sc's `LSPDNX_TRAFFIC_ORDER_IN`), but no §18
+  (the original's `LSPDNX_TRAFFIC_ORDER_IN`), but no §18
   flow needs it; End Stop releases him on foot, which
   StopEnd already handles (it clears his tasks and
   releases both entities exactly as for a seated driver).
@@ -2527,7 +2527,7 @@ Sources, mined before invented:
 - **LSPDFR 0.4.9 core (the decomp corpus): NO offence or
   citation table exists in it** — its Persona carries only a
   Citations count. Nothing to take.
-- **The original SanScript LSPDNX:** a citation is a flat
+- **The original LSPDNX:** a citation is a flat
   **$150** with no offences at all (its ticket proc takes a
   bare amount; radar lock and ped ticket both use 150). That
   $150 is the scale anchor for the fines above.
@@ -2788,11 +2788,11 @@ insurance = `flatbed`, one `s_m_m_trucker_01` driver each):
   0x59511A6C; driver ped type CIVMALE (dev_ng PEDTYPE 4).
   §20's only new native calls are ATTACH_VEHICLE_TO_TOW_TRUCK
   and CREATE_PED_INSIDE_VEHICLE (the latter with shipped
-  call sites in the original's own backup.sc — e.g.
-  backup.sc:511, same seat and network/script flags); everything
+  call sites in the original's own the original — e.g.
+  the original, lines 511, same seat and network/script flags); everything
   else reuses the garage/stop probe sets. (Citation corrected
   by the 2026-10-18 audit: an earlier draft of this paragraph
-  said "callouts"; the call sites are in backup.sc.)
+  said "callouts"; the call sites are in the original.)
 - **Arrival reliability (2026-10-20, tow audit — register
   G-14)**: the enroute leg no longer runs on a flat 45 s
   clock (it fired on a truck closing slowly, and a wedged
@@ -3024,11 +3024,11 @@ is innocent.
 The break is the PRESS READ. The walk-up and ped ticks read
 the press through `CtrlJust` — `IS_CONTROL_JUST_PRESSED(2, ·)`
 OR `IS_DISABLED_CONTROL_JUST_PRESSED(2, ·)`, **group 2 only**.
-The original SanScript — hardware-proven on this port — reads
+The original script — hardware-proven on this port — reads
 its walk-up press as `IS_CONTROL_JUST_PRESSED(PLAYER_CONTROL,
-INPUT_FRONTEND_RIGHT)` (traffic.sc:622): **group 0** with the
+INPUT_FRONTEND_RIGHT)` (the original, lines 622): **group 0** with the
 frontend action id; its menu reads ALL navigation via
-PLAYER_CONTROL normal + disabled variants, and globals.sc
+PLAYER_CONTROL normal + disabled variants, and the original
 takes `SET_INPUT_EXCLUSIVE(FRONTEND_CONTROL,
 INPUT_FRONTEND_RIGHT)`. On this port the on-foot gameplay
 edge reports on group 0; group-2 normal just-pressed does not
@@ -3468,7 +3468,7 @@ the same component native the feed's Notify uses, and feed
 lines demonstrably post), END_TEXT_COMMAND_DISPLAY_HELP —
 are `registered: true` in native-index.json. The call shape
 is the original's hardware-proven standing prompt verbatim,
-duration 1 included (duty.sc:1169-1171). The probe gate is
+duration 1 included (the original, lines 1169-1171). The probe gate is
 NOT the killer, and no probe fix is warranted. The prompt
 posts only after the context returns true (StopWalkupTick
 returns early otherwise), so its absence tracks the same
@@ -3507,7 +3507,7 @@ wrapper and is registered in native-index.json; the wrapper
 forms check out (REMOVE_BLIP takes `Blip*` — the plugin
 passes `&h`; SET_PED_AS_NO_LONGER_NEEDED takes `Ped*` —
 called with `&d`). StopEnd is a SUPERSET of the original's
-LSPDNX_RELEASE_STOP (traffic.sc): the original clears tasks
+LSPDNX_RELEASE_STOP (the original): the original clears tasks
 and marks both entities no-longer-needed and does NOT unset
 keep-task or the event block; ours unwinds both. No
 supervision tick can re-assert after teardown: every
@@ -3693,7 +3693,7 @@ window, ever. The native answers "which vehicle is he
 associated with", not "is he in one now"; the `false`
 argument does not change that on this port (dev_ng names
 the parameter ConsiderEnteringAsInVehicle; the original's
-own backup.sc already treats the plain call as a last-
+own the original already treats the plain call as a last-
 vehicle read, falling back to the `true` form).
 
 **The replacement**: `!PED::IS_PED_IN_ANY_VEHICLE(ped,
@@ -3704,8 +3704,8 @@ BOOL ConsiderEnteringAsInVehicle = FALSE)`, hash
 (PedIndex, bool) exactly); the host's native index lists it
 `registered: true`. Shipped/original usage is unanimous:
 the original gates its per-frame in-vehicle boolean on it
-(computer.sc:67/768), as does duty.sc (939/1060/1261) and
-traffic.sc itself (1284/1418 — `IF NOT
+(the original, lines 67/768), as does the original (939/1060/1261) and
+the original itself (1284/1418 — `IF NOT
 IS_PED_IN_ANY_VEHICLE(pp, FALSE)`); shipped MG never calls
 GET_VEHICLE_PED_IS_IN for an on-foot question — it is
 always the positive fetch BEHIND this gate (util_ped_catalog

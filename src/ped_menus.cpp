@@ -1505,7 +1505,7 @@ void PulloverTick() {
                     // a stand-still on the hold cadence keeps him
                     // standing where he got out (the original's
                     // own ped hold: TASK_STAND_STILL at 999999,
-                    // traffic.sc's STP arrest). While he is still
+                    // the original's STP arrest). While he is still
                     // exiting, neither fires: the leave task owns
                     // him until he is out.
                     if (g_sn.standStill && g_p2n.inAnyVeh &&
@@ -1568,7 +1568,7 @@ void PulloverTick() {
 //   - LSPDFR 0.4.9 core (the decomp corpus): NO offence or
 //     citation table exists in it — its Persona carries only a
 //     Citations count. Nothing to take.
-//   - The original SanScript LSPDNX: a citation is a flat $150
+//   - The original LSPDNX: a citation is a flat $150
 //     with no offences at all (LSPDNX_TRAFFIC_ISSUE_TICKET takes
 //     a bare amount; its radar lock and ped ticket both use
 //     150). That $150 is the scale anchor for the fines below.

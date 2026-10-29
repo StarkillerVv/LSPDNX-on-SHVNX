@@ -155,7 +155,7 @@ isolate exactly this: its verdict file records `svc_first_result` and
 
 ### What it does, in order
 
-1. Rewrites `verdict.txt` at **every** stage (so a fault leaves the last
+1. Writes `verdict.txt` again at **every** stage (so a fault leaves the last
    completed stage on SD).
 2. Resolves the main base with the host's algorithm (retries for ~1 min).
 3. Reads the GUID pool struct at `main + 0x3e62f10`; sanity-checks
@@ -494,7 +494,7 @@ plugin custom natives); the profile lists no detour there, and a call
 does not modify the callee's prologue. The one fingerprint that does
 sit on a named host mechanism site, fp #0 = `binding::vm_tick`
 (`0x2633e40`), matched in **every** boot — the host's hook state does
-not rewrite its first 16 bytes either. No detour, no trampoline, no
+not rework its first 16 bytes either. No detour, no trampoline, no
 patched pointer field: the got bytes contain no branch pattern at
 all, just the shipped prologue. The "per-boot code writer" hypothesis
 is excluded by the bytes, not merely outranked.

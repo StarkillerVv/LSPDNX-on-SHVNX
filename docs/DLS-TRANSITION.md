@@ -18,7 +18,7 @@ DLS.dll, .NET assembly — symbol/string census, 2026-10-17):
   `ApplyDefaultSirenSettings`, `SirenApply`, `SyncSirens`
 
 So DLS v2 pattern-scans the PC game binary, locates the CVehicle siren-data
-block, and rewrites the per-light sequencer state directly in memory each
+block, and overwrites the per-light sequencer state directly in memory each
 beat. The template's 32-step sequences (`TEMPLATE/default.xml`, model
 `police`: Stage 1 = ids 11–14, Stage 2 adds ids 2/5/9/10, Stage 3 =
 `apply_default_siren_settings="true"` + head/tail wig-wags) are applied to
@@ -74,7 +74,7 @@ patterns. Decision is StarkillerVv's.
   police/sheriff = 13, police2/sheriff2/riot/pranger = 1, police3 = 2,
   policet/policeold1/policeold2 = 5, policeb = 6, ambulance = 4,
   firetruk = 7; police4/fbi/fbi2 unknown. These IDs matter for Route B
-  (which setting's sequencers a config rewrites) and are community
+  (which setting's sequencers a config overwrites) and are community
   reference data, not port-verified.
 
 ## 4. SD cleanup implied by "stock cars + DLS only"

@@ -88,7 +88,7 @@ signed conversion**, with the identical fallback defaults:
 - `selAgency = w[5] < 16u ? int32_t(w[5]) : 0`
 - `snapshotState = w[7] <= 2u ? int32_t(w[7]) : 0`
 
-Everything else in the parse is the old logic moved, not rewritten:
+Everything else in the parse is the old logic moved, not reworked:
 `onDuty`/`evTotal`/`agencyExplicit` passthrough, the explicit copy
 of `selAgency` into `agency`, and the loadout correction — which
 now reads the already-validated `d.agency`, so `agency` is in
@@ -262,7 +262,7 @@ so **passed=8 stands**.
    72 / 114 still read `int32_t(s[2]) <= 5 ? …` /
    `int32_t(s[3]) <= 5 ? …`), no timer file or timer line appears
    in the diff, and no comment outside the touched blocks was
-   rewritten (the one comment extended, in `api.h`, is the field
+   overwritten (the one comment extended, in `api.h`, is the field
    documentation the fix itself changes).
 
 ## Rider — deliberately left open
@@ -637,5 +637,5 @@ Phase 1 and Phase 2 fixes.
 +                }
                  // Report: capture the boot results for the file
                  // writer (the writer adds the DLS memory backend's
-                 // live rows; Run() rewrites the file when they
+                 // live rows; Run() writes the file again when they
 ```

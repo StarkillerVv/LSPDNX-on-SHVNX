@@ -73,10 +73,10 @@
 // dev_ng for build 2699 (the port resolves labels only inside
 // its text renderer), so the chain probes for it and, on the
 // expected miss, uses the display-name string itself — which is
-// exactly what the SanScript LSPDNX did on this port: its
+// exactly what the original LSPDNX did on this port: its
 // computer vehicle record and radar HUD drew this native's
-// result as the literal model name (upstream computer.sc:298,
-// traffic.sc:1226). A result is accepted only when non-null,
+// result as the literal model name (the original, lines 298 and
+// 1226). A result is accepted only when non-null,
 // non-empty and not a missing-label sentinel ("NULL" /
 // "CARNOTFOUND"); anything else falls through silently.
 const VehModelName kVehicleNames[] = {

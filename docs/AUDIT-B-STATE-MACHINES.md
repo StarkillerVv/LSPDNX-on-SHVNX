@@ -5,7 +5,7 @@ edited; nothing was built. This document is the only write.
 
 ## Pin
 
-- Tree: `~/workspace/lspdnx-rewrite`
+- Tree: `~/workspace/LSPDNX-on-SHVNX`
 - `build/lspdnx.nro` SHA256 `78bc6999542f73e1925cda8b9589a7669f5367209497fd82057fe1db477e1aa2` (matches pin)
 - `src/main.cpp`: 39,226 lines. `src/` total per pin: 42,065 lines. (A raw
   `wc -l` over every file under `src/` gives 42,545; the difference is the

@@ -2,7 +2,7 @@
 
 **Desk pass ONLY.** No code was written, no candidate built, and no
 file in the LSPDNX tree was edited: the 48-file `src/` manifest of
-`~/workspace/lspdnx-rewrite` was hashed before and after this pass
+`~/workspace/LSPDNX-on-SHVNX` was hashed before and after this pass
 and is byte-identical (§5). This report changes nothing about the
 shipped pursuit; it establishes what the game itself does, so the
 design can be judged against the game's own model rather than
@@ -11,7 +11,7 @@ against plausibility.
 **Sources.** Game side: the build 2699 tree at
 `~/workspace/gtav-source/GTAV Source/src/dev_ng/` — citations below
 are paths relative to that root. LSPDNX side: the verified
-9a992f69 tree at `~/workspace/lspdnx-rewrite` (`src/…` citations)
+9a992f69 tree at `~/workspace/LSPDNX-on-SHVNX` (`src/…` citations)
 plus its design record `PURSUIT.md`. Method note: several of the
 game's tuning numbers are **data**, not code — the wanted
 thresholds, zone radii and hidden-evasion times load from
@@ -754,7 +754,7 @@ stated for the record rather than as errors:
 Desk pass only: no LSPDNX code was written or edited, no
 candidate was built, and the only files created are this
 report and its root copy. The 48-file `src/` sha256 manifest of
-`~/workspace/lspdnx-rewrite` taken before this pass and
+`~/workspace/LSPDNX-on-SHVNX` taken before this pass and
 re-taken after it are **byte-identical**. The frozen candidate
 **9a992f69**, the separate **dc2eb6f0** build, and the v2 line
 are unaffected by this pass. **LSPDNX's shipped pursuit design

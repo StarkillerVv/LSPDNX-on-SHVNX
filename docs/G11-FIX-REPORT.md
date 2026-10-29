@@ -7,7 +7,7 @@ abort; D4 in-flight tow release; D5 plan-concurrency refusal; D6
 policies set by him as policy — recorded as his decisions, NOT as
 claims about the original author's intent; the investigation's
 UNRESOLVED markings stand as the historical record, superseded by
-policy, not rewritten; D7 no hardware probe). Six items, exactly as
+policy, not reworked; D7 no hardware probe). Six items, exactly as
 scoped. Separately attributable candidate stacked on the accepted
 baseline `2928172b`.
 

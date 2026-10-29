@@ -4,7 +4,7 @@ Companion to STORAGE-LAYOUT.md (where files live). This answers the
 2026-10-16 question "list the uses I'll make of the new saving system" with
 each use checked against the two hard limits of the SHVNX file API.
 
-**Rewritten 2026-10-20 (campaign item 16, AUDIT-H H-08).** The previous
+**Reworked 2026-10-20 (campaign item 16, AUDIT-H H-08).** The previous
 version sized a design that was never built (chunked offender/citation/
 vehicle logs, a `config.txt` tier-2 record, ELS VCFs, the civ snapshot at
 105 words, court as an 80-word sketch). This version budgets the shipped
@@ -18,7 +18,7 @@ the current tree.
   static_assert). Record on disk = (Words + 5) × 4 B.
 - `scriptSaveFile` / `scriptReadFile` — raw namespaced files,
   **≤64 KiB each**, flat names ≤63 chars, no folders, no listing, no append
-  (STORAGE-LAYOUT.md). Anything log-like is a ring/whole-file rewrite,
+  (STORAGE-LAYOUT.md). Anything log-like is a ring/whole-file rework,
   because there is no append.
 
 ## The uses, sized (all SHIPPED)
@@ -40,7 +40,7 @@ the current tree.
 | 13 | Last Duty Outfit (LXP13) | `SavedSettings<16>`, `lastduty-a/b.bin` | (16+5)×4 = 84 B per file | Fits |
 | 14 | TM scenes | Own format ("LXTM"), 4 slots × A/B: `tm-scene1..4-a/b.bin` | 16 B header + count × 28 B records, count ≤250 → ≤7,016 B per file | Well under the 64 KiB raw cap; not a SavedSettings record |
 | 15 | Boot marker | Raw `scriptSaveFile`, `initialized.bin` | 4 B | Witness only; nothing reads it; a failed write is non-fatal (H-09) |
-| 16 | Text logs | Raw `scriptSaveFile`, rewritten whole: `selftest.txt`, `stations.txt`, `fleettest.txt` | Each a few KB at most | Under the cap by construction; stations.txt is rebuilt from state on every event, never appended |
+| 16 | Text logs | Raw `scriptSaveFile`, overwritten whole: `selftest.txt`, `stations.txt`, `fleettest.txt` | Each a few KB at most | Under the cap by construction; stations.txt is rebuilt from state on every event, never appended |
 | 17 | DLS configs (user-supplied) | Raw `scriptReadFile`: `dls-<model>.xml`, `dls-extra*.xml` (≤6) | Stock-class configs ≈5 KiB; hard cap 64 KiB | Oversize reads as missing and falls back (the 125 KB norwalksheriff case) — never truncate-parsed. **Not a SavedSettings use; ELS VCFs do not exist in the shipped design** |
 
 Total SD footprint of the shipped persistence: 13 journal pairs

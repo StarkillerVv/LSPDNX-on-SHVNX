@@ -191,7 +191,7 @@ but never calls the link and restores the entry before returning; the tick
 is single-threaded, no interleaving. **Newly reachable refusals: none.**
 
 **Pursuit (×3).** `u.ped` and `u.personaSlot` are each written exactly
-once, in PursuitStart (:5294/:5296/:5298), and never rewritten for the
+once, in PursuitStart (:5294/:5296/:5298), and never overwritten for the
 pursuit's life (the state is replaced wholesale only at pursuit end).
 Stop handoff: PursuitStartFromStop passes `s.driver` and `s.personaSlot`;
 the slot was ensured for that same driver at StopBegin (pullover.cpp:625)
@@ -199,7 +199,7 @@ and `drv` is captured from `s.driver` at the flee conversion
 (pullover.cpp:1232) — same ped by construction, no substitution point.
 Callout entry passes −1 (ensured inside, for the same ped). The self-test
 calls PursuitStart(0, 0, −1), which refuses on `!ped` before any persona
-read. Bail / arrest / death transitions never rewrite `u.ped` or
+read. Bail / arrest / death transitions never rework `u.ped` or
 `u.personaSlot`. **Newly reachable refusals: none at any of the three
 reads.**
 

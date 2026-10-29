@@ -1,6 +1,6 @@
 # Audit Phase 2 — Triage (verification only, no source edits)
 
-**Date:** 2026-10-27. **Tree verified:** live `~/workspace/lspdnx-rewrite/src`
+**Date:** 2026-10-27. **Tree verified:** live `~/workspace/LSPDNX-on-SHVNX/src`
 (post-dependency-campaign state + the self-test fix candidate `362e39ee…`).
 **Audit under triage:** `LSPDNX-on-SHVNX-Deep-Gameplay-Audit-Phase2_0_g8n7.md`,
 which ran against the pre-fix source ZIP; all line numbers below are

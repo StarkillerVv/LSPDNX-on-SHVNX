@@ -50,7 +50,7 @@ this change (grep-verified: no `citations +=` remains in
 `RecFileCitation` result and tallies, caller-locally,
 `filedCount`, `filedTotal` (filed fines only) and
 `filedNames`; the tally feeds ONLY the confirmation line and
-the log. The §17 header comment is rewritten to the
+the log. The §17 header comment is overwritten to the
 per-filing unit (one ticket per stop remains the interaction
 rule; the counter counts durable filings maintained by the
 records re-sync). The outcome classification is factored as
@@ -516,7 +516,7 @@ Gate D picker block).
 +                       StopTicketClassify(1, 0) == kStopTicketNone);
                  // Report: capture the boot results for the file
                  // writer (the writer adds the DLS memory backend's
-                 // live rows; Run() rewrites the file when they
+                 // live rows; Run() writes the file again when they
 ```
 
 ## 9. Hardware note — source proof vs Switch observation

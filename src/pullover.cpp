@@ -25,7 +25,7 @@
 // specs: the target is the closest vehicle inside a +-45 deg cone
 // ahead of the patrol car; initiation is the original LSPDNX's
 // gesture set (horn tap / siren blip behind the target, from
-// traffic.sc's LSPDNX_TRAFFIC_AUTO_PULLOVER and the foundation
+// the original's LSPDNX_TRAFFIC_AUTO_PULLOVER and the foundation
 // spec's Phase 3 gesture); the marker over the target is the
 // original's, verbatim. THE OFFICER'S LIGHTING IS NEVER THE
 // STOP'S (§14): nothing is snapshotted, engaged, held or
@@ -64,7 +64,7 @@ constexpr int32_t kCtrlHorn = 86; // INPUT_VEH_HORN (dev_ng commands_pad.sch)
 constexpr int32_t kStopMarkerType = 3;     // MARKER_ARROW_FLAT
 constexpr int32_t kStopBlipColour = 4;     // BLIP_COLOUR_WHITE
 
-// Acquisition: the original's FIND_TARGET range (traffic.sc: "closest
+// Acquisition: the original's FIND_TARGET range (the original: "closest
 // vehicle within 15m ahead"); his cone is +-45 deg, so a candidate
 // passes when its lateral offset is within its forward distance.
 constexpr float kStopRange = 15.0f;
@@ -72,7 +72,7 @@ constexpr float kStopRange = 15.0f;
 // who is neither closing on the park point nor moving gets his one
 // re-task after 6 s (LSPDFR's "told to park"); the absolute cap and
 // the stopped-state abandonment distance are the original's numbers
-// (25 s pull-over timeout, 45 m failsafe, traffic.sc stage 2/3).
+// (25 s pull-over timeout, 45 m failsafe, the original stage 2/3).
 // Siren-off cancel (§10's arming discipline on §14's doctrine):
 // a deliberate lights/siren OFF ends the stop (his spec all
 // along), but the initiation blip must never self-cancel it.
@@ -108,7 +108,7 @@ constexpr int32_t kStopLockoutMs = 2500;
 // marker — beside the core's own delegation, and the parking
 // delegation gains two extra hint kinds beside the core's.
 // Hold-horn reposition threshold: the original's own value
-// (traffic.sc's stage 3/4 horn hold fired at 800 ms).
+// (the original's stage 3/4 horn hold fired at 800 ms).
 constexpr int32_t kCpHornHoldMs = 800;
 // Marker placement: the cursor is clamped to this radius around
 // the suspect — he has to be able to drive there, and the stopped
@@ -311,7 +311,7 @@ bool StopHornJust() {
 }
 
 // A gameplay press for the stop's on-foot interactions, read
-// the way the ORIGINAL reads its walk-up press — traffic.sc:
+// the way the ORIGINAL reads its walk-up press — the original:
 // IS_CONTROL_JUST_PRESSED(PLAYER_CONTROL, INPUT_FRONTEND_
 // RIGHT), group 0 carrying the frontend id (its menu reads
 // are PLAYER_CONTROL throughout). CtrlJust reads group 2
@@ -347,7 +347,7 @@ bool StopPadJust(int32_t action) {
 
 // One candidate against the original's filters and his cone: not
 // the player's car, a live driver in the seat, no emergency
-// vehicles (traffic.sc DPAD_INITIATE's IS_VEHICLE_SIREN_AUDIO_ON
+// vehicles (the original DPAD_INITIATE's IS_VEHICLE_SIREN_AUDIO_ON
 // rejection), inside +-45 deg and the 15 m range. Shared by the
 // acquisition fan and the initiation latch, so a target is judged
 // by exactly one rule wherever it is picked up.
@@ -1168,8 +1168,8 @@ void StopCountStopped() {
 // Once per arrival at Stopped (StopArrived and StopHardStop are
 // the only entries into the stopped hold, so the roll hooks
 // both), the driver is rolled against the mined weights: the
-// ORIGINAL SanScript LSPDNX's own flee chance — 10% — wins for
-// the total (GET_RANDOM_INT_IN_RANGE(0, 100) < 10, traffic.sc's
+// ORIGINAL LSPDNX's own flee chance — 10% — wins for
+// the total (GET_RANDOM_INT_IN_RANGE(0, 100) < 10, the original's
 // LSPDNX_TRAFFIC_START_PULLOVER and the hidden up-front roll in
 // LSPDNX_TRAFFIC_START_PULLOVER_DIRECT), split here as 7% flee
 // by car / 3% flee on foot / 90% comply (the sources carry no
@@ -1238,7 +1238,7 @@ bool StopScenarioRoll() {
     if (roll < kScenarioFleeVehPct) {
         // Flee by car: the original's own flee call, verbatim —
         // TASK_VEHICLE_DRIVE_WANDER at 30.0 on DRIVINGMODE_AVOIDCARS
-        // (traffic.sc's hidden-reveal flee, line 534; the same
+        // (the original's hidden-reveal flee, line 534; the same
         // call at 20–45 fills its callouts' fleeing drivers).
         StopLogCp("scenario=fleeveh");
         PushEvent(LxApi::EV_SCENARIO, kScenarioFleeVeh, int32_t(drv));
@@ -1257,7 +1257,7 @@ bool StopScenarioRoll() {
         }
     } else {
         // Flee on foot: out of the car, then run. The leave call
-        // is the original's driver-out order (traffic.sc's
+        // is the original's driver-out order (the original's
         // LSPDNX_TRAFFIC_ORDER_OUT, default flags); the flee call
         // is its callouts' own foot-flee, argument for argument
         // (TASK_SMART_FLEE_PED(ped, PLAYER_PED_ID(), 100.0, -1,
@@ -1321,7 +1321,7 @@ void StopArrived() {
     Notify("Vehicle stopped");
 }
 
-// The original's little marker (traffic.sc LSPDNX_FOCUS_MARKER_TICK,
+// The original's little marker (the original LSPDNX_FOCUS_MARKER_TICK,
 // drawn from its main loop while a stop lives): a small white flat
 // arrow, upside down, semi-transparent, 2.2 m over the target — the
 // vehicle while the driver is in it, the ped if he ever is not.
@@ -1350,9 +1350,9 @@ void StopDrawMarker() {
 // The addon layer on the proven core, per StarkillerVv's
 // sequencing rule: it rides the same stop (same supervision
 // family, same StopEnd funnel; the stop touches no lighting —
-// §14) and never rewrites a core path. Its recipes are the ORIGINAL SanScript
+// §14) and never overwrites a core path. Its recipes are the ORIGINAL script
 // LSPDNX's own in-source Custom Pullover implementation
-// (traffic.sc: LSPDNX_CP_FOLLOW_TOGGLE / LSPDNX_CP_MIMIC_TOGGLE /
+// (the original: LSPDNX_CP_FOLLOW_TOGGLE / LSPDNX_CP_MIMIC_TOGGLE /
 // LSPDNX_CP_TICK / LSPDNX_CP_SET_LOCATION), reconciled with the
 // main brief where the two speak: the original's numbers win
 // where they exist. Three destination modes, mutually exclusive:
