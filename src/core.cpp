@@ -1358,9 +1358,10 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.1 Preview"; // the
-// project's release target (GOAL.md: the v0.1-preview release);
-// no version constant existed in-tree before this section.
+constexpr const char* kWelcomeVersion = "v0.9.1"; // his version
+// designation (2026-10-29): the frozen v0.9 candidate is the
+// release of record; this update is 0.9.1, shown on the welcome
+// home page as the badge in WelcomeBuildPanel (his order).
 struct WlItem {
     int32_t kind = 0; // 0 rect · 1 text · 2 text centred ·
                       // 3 title (font 4) · 4 panel sprite-or-rect
@@ -1549,8 +1550,28 @@ int32_t WelcomeBuildPanel() {
     WlText(3, "LSPDNX", labelX, top + 0.015f, 0.64f, 255, 255, 255);
     WlText(1, "Welcome to LSPDNX", labelX, 0.214f, 0.72f, 190, 220,
            250);
-    WlText(1, kWelcomeVersion, labelX, 0.278f, 0.30f, 148, 166,
-           184);
+    // Version badge (his order 2026-10-29: "Add v0.9.1 on the
+    // homepage of the mod, make it pretty"): the version leaves
+    // its old small dim line for a chrome-blue chip under the
+    // hero — the title band's own recipe (band blue 32,98,170
+    // with the light-blue 140,200,255 hairline under it), left
+    // edge aligned with the hero and the controls labels, the
+    // version itself centred in the chip in white at 0.42.
+    // Chip geometry: centre y 0.285, height 0.042 (spans
+    // 0.264-0.306, clear of the first controls row at 0.330);
+    // width 0.110 against the version's worst-case audited
+    // width (MenuTextEm("v0.9.1") = 2.724 em x kMenuK 0.034 x
+    // 0.42 = 0.039) — even padding on both sides. The centred
+    // text's y follows the tree's chip calibration (bar centre
+    // minus ~0.034 x scale: the corner-hint bar and the menu's
+    // bumper chips). Draw order is load-bearing: chip, hairline,
+    // then the text over both. Item count 30 -> 32 of 36.
+    WlRect(0, labelX + 0.055f, 0.285f, 0.110f, 0.042f, 32, 98, 170,
+           255);
+    WlRect(0, labelX + 0.055f, 0.306f, 0.110f, 0.003f, 140, 200,
+           255, 255);
+    WlText(2, kWelcomeVersion, labelX + 0.055f, 0.271f, 0.42f, 255,
+           255, 255);
     // Controls table.
     for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
         const WlRow& row = kWelcomeRows[i];

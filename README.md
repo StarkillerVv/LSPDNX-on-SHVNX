@@ -189,6 +189,7 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 ## Documentation
 
 - [FEATURES.md](FEATURES.md) — what the current build does, item by item
+- [CHANGELOG.md](CHANGELOG.md) — what changed in each release
 - [CREDITS.md](CREDITS.md) — attribution for every creator and tool
 - `docs/` — the working record: `MIGRATION-v141-PREP.md` (SDK v1.4.1),
   `MAIN-CPP-SPLIT-PLAN.md` and `TABLES.md` (source structure),
