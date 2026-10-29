@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- DLSv2 VEHICLE CONFIGURATION FILE - exported by livelights (Switch siren editor) from siren setting 13 "police dual lightbar"; the working copy's three config stage slots (Stage 0-2) are emitted as edited (identical unless a config was loaded and its stages diverged); Stage 3 is the vehicle's stock setting and is never emitted as a mode; each stage's own Steadylights set is emitted all-ones in that stage only; non-Auto head/tail channels are emitted as per-stage sequence items; a stage with Siren Off carries siren="off" and a stage with an authored BPM carries bpm="N" on its mode tag; a light with an authored phase carries phase="..." on its Item; a stage's steady master and set carry steadyon=/steady=, its steady recipe float steadyf=, its brightness brightness="N" (hundredths) and its BPM boost boost="3520" on the same tag -->
+<Model vehicles="sheriff">
+	<Modes>
+		<Mode name="Stage 0" siren="off" steadyon="1" steady="1,2,5,9,10,11,14" steadyf="2">
+			<Sequences>
+				<Item id="1" sequence="11111111111111111111111111111111"/>
+				<Item id="2" sequence="11111111111111111111111111111111"/>
+				<Item id="3" sequence="00000000000000000000000000000000"/>
+				<Item id="4" sequence="00000000000000000000000000000000"/>
+				<Item id="5" sequence="11111111111111111111111111111111"/>
+				<Item id="6" sequence="11111111111111111111111111111111"/>
+				<Item id="7" sequence="00000000000000000000000000000000"/>
+				<Item id="8" sequence="00000000000000000000000000000000"/>
+				<Item id="9" sequence="11111111111111111111111111111111"/>
+				<Item id="10" sequence="11111111111111111111111111111111"/>
+				<Item id="11" sequence="11111111111111111111111111111111"/>
+				<Item id="12" sequence="00000000000000000000000000000000"/>
+				<Item id="13" sequence="00000000000000000000000000000000"/>
+				<Item id="14" sequence="11111111111111111111111111111111" phase="3.11"/>
+				<Item id="15" sequence="00000000000000000000000000000000"/>
+				<Item id="16" sequence="00000000000000000000000000000000"/>
+				<Item id="17" sequence="00000000000000000000000000000000"/>
+				<Item id="18" sequence="00000000000000000000000000000000"/>
+				<Item id="19" sequence="00000000000000000000000000000000"/>
+				<Item id="20" sequence="00000000000000000000000000000000"/>
+				<Item id="leftHeadLight" sequence="00000000000000000000000000000000"/>
+				<Item id="rightHeadLight" sequence="00000000000000000000000000000000"/>
+				<Item id="leftTailLight" sequence="00000000000000000000000000000000"/>
+				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
+			</Sequences>
+		</Mode>
+		<Mode name="Stage 1" siren="off" steadyon="1" steady="1,9,10,11" steadyf="2">
+			<Sequences>
+				<Item id="1" sequence="11111111111111111111111111111111"/>
+				<Item id="2" sequence="01010101010101010101010101010101" phase="3.21"/>
+				<Item id="3" sequence="10101010101010101010101010101010" phase="3.22"/>
+				<Item id="4" sequence="10101010101010101010101010101010"/>
+				<Item id="5" sequence="01010101010101010101010101010101"/>
+				<Item id="6" sequence="11111111111111111111111111111111"/>
+				<Item id="7" sequence="01010101010101010101010101010101" phase="0.26"/>
+				<Item id="8" sequence="10101010101010101010101010101010" phase="5.98"/>
+				<Item id="9" sequence="11111111111111111111111111111111"/>
+				<Item id="10" sequence="11111111111111111111111111111111"/>
+				<Item id="11" sequence="11111111111111111111111111111111" phase="3.14"/>
+				<Item id="12" sequence="01010101010101010101010101010101"/>
+				<Item id="13" sequence="01010101010101010101010101010101"/>
+				<Item id="14" sequence="11111111111111111111111111111111" phase="3.14"/>
+				<Item id="15" sequence="11111111111111111111111111111111"/>
+				<Item id="16" sequence="11111111111111111111111111111111"/>
+				<Item id="17" sequence="11111111111111111111111111111111"/>
+				<Item id="18" sequence="11111111111111111111111111111111"/>
+				<Item id="19" sequence="11111111111111111111111111111111"/>
+				<Item id="20" sequence="11111111111111111111111111111111"/>
+				<Item id="leftHeadLight" sequence="00000000000000000000000000000000"/>
+				<Item id="rightHeadLight" sequence="00000000000000000000000000000000"/>
+				<Item id="leftTailLight" sequence="00000000000000000000000000000000"/>
+				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
+			</Sequences>
+		</Mode>
+		<Mode name="Stage 2">
+			<Sequences>
+				<Item id="1" sequence="01010101010101010101010101010101"/>
+				<Item id="2" sequence="01010101010101010101010101010101"/>
+				<Item id="3" sequence="01010101010101010101010101010101"/>
+				<Item id="4" sequence="10101010101010101010101010101010"/>
+				<Item id="5" sequence="10101010101010101010101010101010"/>
+				<Item id="6" sequence="10101010101010101010101010101010"/>
+				<Item id="7" sequence="01010101010101010101010101010101"/>
+				<Item id="8" sequence="10101010101010101010101010101010"/>
+				<Item id="9" sequence="01010101010101010101010101010101"/>
+				<Item id="10" sequence="10101010101010101010101010101010"/>
+				<Item id="11" sequence="01010101010101010101010101010101"/>
+				<Item id="12" sequence="01010101010101010101010101010101"/>
+				<Item id="13" sequence="10101010101010101010101010101010"/>
+				<Item id="14" sequence="10101010101010101010101010101010"/>
+				<Item id="15" sequence="11111111111111111111111111111111"/>
+				<Item id="16" sequence="11111111111111111111111111111111"/>
+				<Item id="17" sequence="11111111111111111111111111111111"/>
+				<Item id="18" sequence="11111111111111111111111111111111"/>
+				<Item id="19" sequence="11111111111111111111111111111111"/>
+				<Item id="20" sequence="11111111111111111111111111111111"/>
+			</Sequences>
+		</Mode>
+	</Modes>
+	<ControlGroups>
+		<ControlGroup name="Stages" cycle="CYCLE_STAGES" rev_cycle="REVERSE_CYCLE_STAGES" toggle="TOGGLE_STAGES">
+			<Modes>
+				<Mode>Stage 0</Mode>
+				<Mode>Stage 1</Mode>
+				<Mode>Stage 2</Mode>
+				<Mode>Stage 3</Mode>
+			</Modes>
+		</ControlGroup>
+	</ControlGroups>
+</Model>

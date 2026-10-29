@@ -1,0 +1,169 @@
+#pragma once
+// Custody declarations (extracted from core.h, LSPDNX Phase 2
+// step 6a): custody entries/booking/transport state types, the
+// CustState machine enum, the custody externs and prototypes.
+// Definitions: custody.cpp + core.cpp (state storage).
+
+constexpr int32_t kCustodyCap = 4;
+constexpr int32_t kCustodyPedType = 4; // dev_ng PEDTYPE_CIVMALE
+
+bool CustodySelfTest();                     // arrests pack/unpack roundtrip
+bool CustodyDropsSelfTest();                // dropoff table + nearest math
+bool CustodyModelSelfTest();                // transport model choice
+bool CustodyTransportSelfTest();            // transport reliability shape
+bool CustodyPresentSelfTest();              // presentation constants + S2 shape
+bool CustodyHolds();
+
+struct CustodyNatives {
+    bool probed = false;
+    bool handcuffs = false, handsUp = false, enterVeh = false,
+         warpIn = false;
+    bool ragdoll = false, canRagdoll = false;
+    bool fadeOut = false, fadeIn = false, fadedOut = false;
+    bool blipRoute = false, blipFlashes = false;
+    bool relAdd = false, relBetween = false, relGet = false;
+    bool createPed = false, vehFixed = false, vehDirt = false;
+    bool freeze = false, goToEnt = false, fleeing = false,
+         turnFace = false;
+    bool taskActive = false, updHandsUp = false, playAnim = false,
+         reqDict = false, hasDict = false, playingAnim = false;
+    bool attach = false, detach = false, attachedTo = false,
+         followOffset = false, createObj = false, deleteObj = false,
+         pedMale = false;
+    bool nodeHead = false, delPed = false;
+};
+
+struct CustodyEntry {
+    Ped ped;
+    int32_t state;
+    int32_t base; // kCustDetained or kCustArrested
+    int32_t personaSlot;
+    uint32_t seed;
+    int32_t gender;
+    Vehicle veh;
+    int32_t seat;
+    int32_t relGroup; // captured at claim, restored at release
+    Blip blip;        // the held ped's yellow flashing blip
+    int32_t at;       // state deadline (entering / tackled)
+    int32_t holdAt;   // hold refresh cadence
+    Object cuffsProp; // the attached cuffs prop (0 = none)
+    int32_t presented; // arrested package applied (S3)
+    int32_t cuffed;    // the cuff DECISION (cuff round): 1 =
+                       // the package is wanted on this entry.
+                       // Set by every arrest claim, cleared
+                       // ONLY by the Cuff/Uncuff verb (or the
+                       // entry's terminal clear) — no custody
+                       // transition decides it on its own
+    int32_t pairAt;    // cuffing-pair start (arrest leg)
+    int32_t animAt;    // arrest-leg start (dict/prop deadlines)
+    int32_t pflags;    // kPres* bits
+    int32_t watch;     // movement watchdog miss count
+};
+
+struct CustodyBooking {
+    int32_t stage;
+    int32_t mode;
+    int32_t at;
+    int32_t idx;
+    int32_t drop;
+    Ped guard;
+    Ped prisoner;
+    Vehicle veh;
+    int32_t cleanAt;
+    Ped cellPeds[4];
+    int32_t cellNext;
+};
+
+struct CustodyTransport {
+    int32_t stage;
+    int32_t at;
+    int32_t retried2; // delivery relocate used
+    int32_t step;     // walkup sub-step
+    Vehicle veh;
+    Ped driver;
+    uint32_t vehModel;
+    uint32_t drvModel;
+    int32_t drop;
+    int32_t count;
+    int32_t idx[2];
+    Ped ped[2];
+    int32_t loading;
+    float destX, destY, destZ;
+    Blip blip;    // the unit's map blip (spawn -> job end)
+    int32_t etaDone; // the dispatch ETA line has posted
+    float wdBest;    // watchdog: best enroute distance so far
+    int32_t wdAt;    // watchdog: last material-progress time
+    int32_t reroutes;   // watchdog: re-routes used this job
+    int32_t wdFallback; // watchdog: fallback spawn used
+    float spawnX, spawnY, spawnZ, spawnH; // re-route spawn point
+    int32_t spawnSet;                     // spawn point stands
+};
+
+enum CustState : int32_t {
+    kCustFree = 0,
+    kCustDetained = 1,  // detained (not arrested): hands up,
+                        // no cuffs, no record — release or
+                        // arrest are the only ways out
+    kCustArrested = 2,  // cuffed, standing
+    kCustHeld = 3,      // grabbed: escorted at the officer
+    kCustFollow = 4,    // walking after the officer, un-held
+    kCustEntering = 5,  // walking to a car door (place)
+    kCustSeated = 6,    // seated in veh/seat
+    kCustTransport = 7, // owned by the transport machine
+    kCustTackled = 8,   // on the ground: arrest completes
+                        // when he is back up
+    kCustReleasing = 9, // leaving a vehicle on release
+};
+
+bool CustodyHasEntry(Ped ped);
+int32_t CustodyMenuRowCount();
+
+extern CustodyNatives g_cun;
+extern CustodyEntry g_custody[kCustodyCap];
+extern CustodyBooking g_book;
+extern CustodyTransport g_ptx;
+int32_t CustodyClaim(Ped ped, int32_t base);
+// G-13 (2026-10-28 gameplay audit): the outcome of asking
+// custody to make an EXISTING entry arrested. The claim
+// sites (the callout Arrest verb, the pursuit claim and the
+// pursuit tick's custody gate) may only report an arrest
+// when the entry itself is arrested — a merely detained
+// entry upgrades in place through CustodyArrest's own
+// detained→arrested path (CustodyUpgradeArrest), an entry
+// already arrested stands as-is, and an entry in the
+// transport / tackled bookkeeping refuses for now.
+enum CustodyArrestOutcome : int32_t {
+    kCustArrestNoEntry = 0,  // no entry for the ped
+    kCustArrestUpgraded = 1, // detained entry upgraded in
+                             // place (EV_ARRESTED pushed)
+    kCustArrestAlready = 2,  // entry already arrested;
+                             // untouched, no second event
+    kCustArrestBlocked = 3,  // entry in transport / tackled
+                             // state; untouched
+};
+// The pure half of the upgrade decision (base/state only —
+// the self-test exercises this matrix directly).
+int32_t CustodyArrestClassify(int32_t base, int32_t state);
+// Upgrade the ped's existing detained entry to arrested,
+// exactly as CustodyArrest's upgrade path does (same tail:
+// base, cuff decision, presentation, EV_ARRESTED, feed,
+// log). Returns a CustodyArrestOutcome. No entry is created
+// here — claiming stays with the claim sites.
+int32_t CustodyUpgradeArrest(Ped ped, Ped officer);
+void CustodyFeedName(const char* verb, const CustodyEntry* e, Ped ped);
+void CustodyLog(const char* kind, const CustodyEntry* e, Ped ped);
+void CustodyTick();
+bool CustodyTransportBusy();
+void ProbeCustodyNatives();
+extern Blip g_custodyRouteBlip;
+
+int32_t CustodyCellsContext(Ped officer);
+Ped CustodyHeldPed();
+bool CustodyPedBusy(Ped ped);
+Ped CustodySubjectPed(float range);
+bool CustodyTackleContext(Ped officer, Ped& tgtOut);
+
+void CustodyMenuActivateRow(int32_t row);
+void CustodyMenuFooter(StrBuf& out);
+void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value);
+bool CustodyPageAvailable();
