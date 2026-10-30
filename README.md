@@ -194,13 +194,15 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 - [FEATURES.md](FEATURES.md) — what the current build does, item by item
 - [CHANGELOG.md](CHANGELOG.md) — what changed in each release
 - [CREDITS.md](CREDITS.md) — attribution for every creator and tool
-- `docs/` — the working record: the phase and system reports
-  (`PHASE1-*` … `PHASE4-*`, `CALLOUTS.md`, `CUSTODY.md`, `BACKUP.md`,
-  `DLS-MEMORY.md`, audits and hardware-test sheets), plus
-  `MIGRATION-v141-PREP.md` (SDK v1.4.1), `MAIN-CPP-SPLIT-PLAN.md` and
-  `TABLES.md` (source structure), `STAGE1-STANIER-SPEC.md` (the
-  declared steady-look lighting spec), the `G01`–`G14` fix reports and
-  `WEEKEND-ACCEPTANCE-SHEET.md` (the hardware pass sheet)
+- `docs/` — the essential records only:
+  `WEEKEND-ACCEPTANCE-SHEET.md` (the pending hardware pass),
+  `AUDIT-CONSOLIDATED.md` (the gameplay audit, G-01 to G-14),
+  `TABLES.md` (source structure), `STORAGE-LAYOUT.md` (settings and
+  records format), `STAGE1-STANIER-SPEC.md` and
+  `LIVELIGHTS-STAGE-PREP.md` (the declared lighting specs),
+  `MIGRATION-v141-PREP.md` (SDK v1.4.1), and the feature reports the
+  changelog cites. The day-to-day working papers were removed on
+  2026-10-29; they remain in the git history.
 
 ## Not in this build yet
 

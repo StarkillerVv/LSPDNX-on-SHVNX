@@ -10,7 +10,7 @@ with; the current line (the siren="off" runtime, the lag fix,
 the split, then this build) ships as the bare NRO.
 
 This build is the **duplicated-table fix** (docs/TABLES.md) on top
-of the **main.cpp split** (docs/MAIN-CPP-SPLIT-PLAN.md): the former
+of the **main.cpp split** (git history): the former
 45,056-line monolith is now 15 units behind core.h (core, selftest,
 doorlock, tools, records_computelink, traffic_manager, custody,
 callouts, backup_pursuit, dls, dls_mem, duty, pullover, ped_menus,
@@ -234,7 +234,7 @@ on the `Duty` prompt. There is no range toggle and no quick key.
   truthful). The branch now runs on the tick's tracked
   state — its own write history — with the read kept as
   bind-seed and log evidence; see
-  docs/HEADLIGHT-STANIER-INVESTIGATION.md's addendum.)
+  the headlight investigation addendum (git history).)
 - Honest scope note: a stage write is global to the siren setting
   id (every car sharing it, AI included, shows the pattern);
   there is no per-vehicle DLS on this port
@@ -796,7 +796,7 @@ roll or a Tier 2 callout.
   does not substitute the game's ~INPUT_ glyph tokens on
   this port — the first hardware photos showed the token's
   internal name ("b_7") leaking as literal text — so the
-  tokens are expanded to labels at draw time (MENU-CHROME.md)
+  tokens are expanded to labels at draw time (git history)
 - **Welcome screen** 🔧: once per session, at load (first player
   tick after the boot self-test) — full-screen panel with the
   controls table, the duty line and "Press any button to
@@ -828,7 +828,7 @@ roll or a Tier 2 callout.
 ## Not in this build
 
 - **Transport options 1 + 2** — the prison-bus batch pickup
-  and the escorted handoff (docs/TRANSPORT-OPTIONS12-PREP.md)
+  and the escorted handoff (docs/TRANSPORT-OPTIONS12-REPORT.md)
   are prepped, not built; transport ships as the van flow only
 - **Tier 3 callouts** ("needs Backup") and **Tier 4** ("needs
   Choreography") — listed locked in the Callout Manager (59 rows),
