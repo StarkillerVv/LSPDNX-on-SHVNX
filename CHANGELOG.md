@@ -19,13 +19,13 @@ source-review level); each carries its own report in `docs/`.
   logged, never auto-healed; lock/unlock enforcement aims at the
   key-verified live door position; a door first seen as an
   unstreamed dummy completes its apply when it resolves live.
-  Report: `docs/DOORLOCK-FIXES-REPORT.md`; audit:
-  `docs/DOORLOCK-AUDIT.md`.
+  Report: `docs/reports/DOORLOCK-FIXES-REPORT.md`; audit:
+  `docs/audits/DOORLOCK-AUDIT.md`.
 - **Dispatch card background reverted.** The callout offer card —
   and the two Code 4 cards that share its post — post with the
   game's original background again; the dark-blue background that
   shipped in v0.9.2 does not ship in this build. Report:
-  `docs/DISPATCH-CARD-REVERT-REPORT.md`.
+  `docs/reports/DISPATCH-CARD-REVERT-REPORT.md`.
 - **Traffic-stop flee/compliance replacement.** The scenario roll
   is replaced by conditions first, dice last: a wanted driver
   flees by car, deterministically, with no dice; ordinary
@@ -40,20 +40,20 @@ source-review level); each carries its own report in `docs/`.
   persona seed) also surfaces on the CompuTeLink persona page
   ("Firearm licence: Valid / None") and in the stop's question
   set ("Is there a firearm in the vehicle?"). Report:
-  `docs/FLEE-COMPLIANCE-REPORT.md`.
+  `docs/reports/FLEE-COMPLIANCE-REPORT.md`.
 - **Post-audit persistence delta.** Four persisted-value reads now
   validate as unsigned before narrowing (the licence and
   case-state words, the Traffic Manager store selectors, the
   Backup store unpack). This is a scoped delta only — it does not
   complete persistence hardening; further narrowing sites remain a
   recorded open follow-up. Report:
-  `docs/POST-AUDIT-V2-REPORT.md`.
+  `docs/reports/POST-AUDIT-V2-REPORT.md`.
 - **Shots-fired reporting grounded on observation (F1/F2).** The
   journal still records the selected scenario outcome at
   selection, but the "shots fired" feed lines now post only when
   firing is actually observed (`IS_PED_SHOOTING`) — the car branch
   through the pursuit's observation watch, the foot branch through
-  its own bounded poll. Report: `docs/FLEE-REPORTING-FIX-REPORT.md`.
+  its own bounded poll. Report: `docs/reports/FLEE-REPORTING-FIX-REPORT.md`.
 - **Flee-foot remedy (F5).** The shipped leave-vehicle +
   smart-flee pair could never execute as a pair (a second scripted
   task flushes the first's queued event), so flee-foot drivers
@@ -62,22 +62,22 @@ source-review level); each carries its own report in `docs/`.
   outlives the stop and the pursuit; a custody claim stops a
   supervisor before any flee is issued, and a 3,500 ms timeout
   degrades to a possible vehicle escape (documented, never a
-  guaranteed foot flee). Report: `docs/F5-REMEDY-REPORT.md`;
-  closeout trace: `docs/F5-CLOSEOUT-TRACE.md`.
+  guaranteed foot flee). Report: `docs/reports/F5-REMEDY-REPORT.md`;
+  closeout trace: `docs/reports/F5-CLOSEOUT-TRACE.md`.
 - **Custody transport F-1.** The escorted-handoff un-commit tail
   no longer fails a whole prison-bus batch when the removed
   prisoner was the last unseated one: batches with prisoners
   already aboard complete, and batches still loading resume.
-  Report: `docs/TRANSPORT-F1-FIX-REPORT.md`; audit:
-  `docs/TRANSPORT-AUDIT.md`.
+  Report: `docs/reports/TRANSPORT-F1-FIX-REPORT.md`; audit:
+  `docs/audits/TRANSPORT-AUDIT.md`.
 - **Tier 4 F-1.** The two pilot sheets' longest beats exceeded
   the choreography format's own per-beat ceiling, so the sheets
   failed their own self-test; the beats are trimmed to the
   60,000 ms ceiling (the ceiling itself is unchanged). Hostage
   Situation's sheet now sums 164 s, Drug Transaction's 175 s,
   both under the 240 s cap. Report:
-  `docs/TIER4-F1-FIX-REPORT.md`; ownership audit:
-  `docs/TIER34-OWNERSHIP-AUDIT.md`.
+  `docs/reports/TIER4-F1-FIX-REPORT.md`; ownership audit:
+  `docs/audits/TIER34-OWNERSHIP-AUDIT.md`.
 - **Frisk illegal-carry discovery (Scope 2).** When a pat-down
   succeeds on a driver who carries a firearm without a licence,
   the find is the firearm itself and the station log marks the
@@ -87,14 +87,14 @@ source-review level); each carries its own report in `docs/`.
   recorded automatically — the charge, where the officer wants
   one, goes through the manual File Charge flow as always.
   Vehicle search is not integrated (deferred). Report:
-  `docs/SCOPE2-FRISK-DISCOVERY-REPORT.md`.
+  `docs/reports/SCOPE2-FRISK-DISCOVERY-REPORT.md`.
 - **Booking-confirmation headlight suppression (Scope 3).** The
   seated booking-confirm press (D-pad Right) no longer also fires
   the headlight tap: while the booking confirmation is live, a
   read-only custody predicate suppresses the headlight
   classifier's classification of that press. Ordinary headlight
   input is unchanged at all other times. Report:
-  `docs/SCOPE3-G02-FIX-REPORT.md`.
+  `docs/reports/SCOPE3-G02-FIX-REPORT.md`.
 
 Build: 987,136 B, SHA-256
 `748260fb457522122997f50a28dfd4c419aaded37fd8463e12da077f3760de7f`,
@@ -120,7 +120,7 @@ The accumulated line since v0.9.1, under the new version designation.
 
 - Welcome-screen version badge now reads `v0.9.2`
   (`kWelcomeVersion`, `src/core.cpp` only — the chrome-blue chip is
-  unchanged). Build report: `docs/V092-BADGE-REPORT.md`.
+  unchanged). Build report: `docs/reports/V092-BADGE-REPORT.md`.
 - **Custody — Transport Options 1+2.** Escorted handoff: the
   transport driver walks each prisoner to the vehicle (grab, walk to
   a rear door point, shipped enter/warp/confirm ladder), with a
@@ -129,13 +129,13 @@ The accumulated line since v0.9.1, under the new version designation.
   prison bus is dispatched from the nearest bus station (Paleto Bay
   or LSIA) instead of the van — seat count read from the vehicle
   itself at first spawn, per-passenger booking on delivery, whole-job
-  cancel. Report: `docs/TRANSPORT-OPTIONS12-REPORT.md`.
+  cancel. Report: `docs/reports/TRANSPORT-OPTIONS12-REPORT.md`.
 - **Tier 3 callouts — all 9 startable.** Traffic Stop Backup,
   Traffic Stop Backup 2, Traffic Stop Backup 3, Traffic Stop Backup
   Required, K9 Backup Required, Prison Transport, Ambulance Escort,
   Injured Cop and Officer Shootout are real callouts now, each
   dispatching its own package of Backup units anchored at the scene.
-  Report: `docs/TIER3-CALLOUTS-REPORT.md`.
+  Report: `docs/reports/TIER3-CALLOUTS-REPORT.md`.
 - **Tier 4 choreography — Build 1.** The scene Director (beat sheets
   as data, run on the scene tick, with per-beat timeouts and an
   interruption contract) plus the first two sheets: **Hostage
@@ -143,20 +143,20 @@ The accumulated line since v0.9.1, under the new version designation.
   grade-1 fallback twins) and **Drug Transaction** (grade 1 — its
   clip census found no synchronized exchange in the game, so the
   twins are the sheet). The other 48 Tier 4 callouts remain locked
-  for later batches. Report: `docs/TIER4-CHOREOGRAPHY-REPORT.md`;
-  design: `docs/CHOREOGRAPHY-PREP.md`.
+  for later batches. Report: `docs/reports/TIER4-CHOREOGRAPHY-REPORT.md`;
+  design: `docs/design/CHOREOGRAPHY-PREP.md`.
 - **Dispatch card background.** The callout offer card — and the two
   Code 4 cards, which share its post — now posts with a dark-blue
   background (`HUD_COLOUR_MENU_BLUE_EXTRA_DARK`); icon, title,
   lines, keybind glyphs and lifetime are identical. Report:
-  `docs/DISPATCH-CARD-REPORT.md`; semantics:
-  `docs/DISPATCH-CARD-SEMANTICS.md`.
+  `docs/reports/DISPATCH-CARD-REPORT.md`; semantics:
+  `docs/specs/DISPATCH-CARD-SEMANTICS.md`.
 - **ID card.** Asking for ID at a stop now also posts LSPDFR's
   STATE ISSUED IDENTIFICATION card on the genuine handover —
   `char_multiplayer` icon, the persona's name as subtitle and blue
   body line, and the gender / born line under it, from the persona
   the records system already carries. Report:
-  `docs/ID-CARD-REPORT.md`.
+  `docs/reports/ID-CARD-REPORT.md`.
 
 Build: 966,656 B, SHA-256
 `b599a078416435b142e9d2d86ec9a02a2d3f9cbd931c274e87bbc83a6352fa2b`,
@@ -184,7 +184,7 @@ Welcome-screen version badge.
 
 Nothing else changes: this build is v0.9 plus the badge
 (`src/core.cpp` only). Build report:
-`docs/V091-WELCOME-BADGE-REPORT.md`.
+`docs/reports/V091-WELCOME-BADGE-REPORT.md`.
 
 Build: 937,984 B, SHA-256
 `2a8411bbfb4a2f1231252d9728b8fd8b1c50e7070e6e5e740b25a41def80bcd5`,

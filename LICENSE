@@ -1,22 +1,72 @@
-LSPDNX — Copyright (c) 2026 StarkillerVv. All rights reserved.
+LSPDNX Attribution License 1.0
+SPDX-License-Identifier: LicenseRef-LSPDNX-Attribution-1.0
 
-No licence is granted to use, copy, modify or redistribute the
-LSPDNX source code in this repository, in whole or in part, except
-as expressly permitted in writing by the author. This repository
-is private and its contents are provided for the author's own
-development use.
+Copyright (c) 2026 StarkillerVv
+and the LSPDNX contributors.
 
-Third-party works that LSPDNX builds on keep their own licences,
-which are unaffected by the above. See CREDITS.md for the full
-attribution list — in particular:
+Original project: LSPDNX
+Original source: https://github.com/StarkillerVv/LSPDNX-on-SHVNX
 
-- ScriptHookV-NX by Geekmaxxer, under the ScriptHookV-NX
-  Attribution License 1.0.
-- The GTA5NX-MG-Menu SDK by Geekmaxxer, GPL-2.0.
-- DLS v2.0.0.2 by TheMaybeast and PNWParksFan, and the other works
-  credited in CREDITS.md.
+Permission is granted, free of charge, to any person obtaining a copy of the
+original software, documentation and examples in this project (the "Software")
+to use, copy, modify, merge, publish, distribute, sublicense and sell copies of
+the Software, including modified and compiled versions, subject to all of the
+following conditions:
 
-GTA, Grand Theft Auto and LSPDFR are trademarks of their
-respective owners. LSPDNX is a non-commercial fan work and is not
-affiliated with or endorsed by Rockstar Games, Take-Two
-Interactive, or the LSPDFR team.
+1. Retain this license, the applicable copyright notices and the original
+   project's attribution notice in all copies or substantial portions of the
+   Software that you distribute. Do not remove or misrepresent its origin.
+
+2. Each public repository, repost, release/download page or sales listing that
+   you control and use to distribute or offer the Software or a modified version
+   must visibly credit the original project, its creator and its original source
+   URL. The following credit satisfies this condition:
+
+   "Based on LSPDNX by StarkillerVv.
+    Original source: https://github.com/StarkillerVv/LSPDNX-on-SHVNX"
+
+   Put this credit in the repository README, release/download description or
+   sales listing as applicable. If distribution has no public listing, include
+   the credit in accompanying documentation. A license file hidden inside a
+   download alone does not satisfy the public-page credit requirement.
+   Private use and private modification require no public announcement.
+
+3. Clearly identify your material modifications when distributing a modified
+   version. Do not imply that your version is the original project or that the
+   original author endorses it. You may add your own accurate contribution and
+   copyright notices alongside the original attribution.
+
+4. You may license your own contributions under additional or different terms,
+   but you may not remove these conditions from the original Software or grant
+   recipients permission to distribute it without the required attribution.
+   Selling, charging for access, or bundling the Software does not waive any of
+   these conditions.
+
+Any distribution or offering of the Software that fails to comply with these
+conditions automatically terminates the permissions granted to you by this license.
+
+This license applies only to material the project authors have the right to
+license. Third-party code, tools, game software, assets, trademarks and other
+separately licensed material retain their own terms. No rights to those works
+are granted by this license. In particular, LSPDNX is built on ScriptHookV-NX
+by MEGATARD (@Geekmaxver; GitHub: Geekmaxxer), which remains under the
+ScriptHookV-NX Attribution License 1.0
+(SPDX-License-Identifier: LicenseRef-ScriptHookV-NX-Attribution-1.0):
+
+   "Based on ScriptHookV-NX by MEGATARD (@Geekmaxver).
+    Original source: https://github.com/Geekmaxxer/ScriptHookV-NX"
+
+Other third-party works credited in CREDITS.md likewise retain their own
+licences. GTA, Grand Theft Auto and LSPDFR are trademarks of their respective
+owners; LSPDNX is a non-commercial fan work and is not affiliated with or
+endorsed by Rockstar Games, Take-Two Interactive, or the LSPDFR team.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+This is a custom attribution license, not the MIT License, Apache License or
+an assertion of approval by the Open Source Initiative.

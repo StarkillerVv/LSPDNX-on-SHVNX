@@ -50,6 +50,13 @@ source-review level.
 deliberately kept at the last hardware-documented build, so a feature
 marked ✅ there means it ran, not that it compiled.
 
+**A note on the hardware-tested line.** Even at the pinned build
+`71984a4b`, not every feature has been individually run on a Switch
+on that exact build — the feature set was verified across the
+hardware-tested builds leading up to it, and this build's own
+spot-check is part of the pending consolidated pass below. So not
+everything may work exactly as intended, including at the pin.
+
 **Not tested yet.** Everything accumulated since `71984a4b` — the
 self-test state fix, the persisted-data hardening, the G-series
 audit fixes and the custody-booking fix (frozen as candidate
@@ -58,7 +65,7 @@ audit fixes and the custody-booking fix (frozen as candidate
 (the post-v0.9 audit programme closed at source-review level);
 cumulative hardware acceptance is HOLD and awaits the consolidated
 Switch pass (the `9a992f69` checklist is in
-`docs/WEEKEND-ACCEPTANCE-SHEET.md`). Rare branches that cannot be
+`docs/testing/WEEKEND-ACCEPTANCE-SHEET.md`). Rare branches that cannot be
 deliberately staged are recorded as NOT FORCED — untested, never
 counted as passed.
 
@@ -200,15 +207,10 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 - [FEATURES.md](FEATURES.md) — what the current build does, item by item
 - [CHANGELOG.md](CHANGELOG.md) — what changed in each release
 - [CREDITS.md](CREDITS.md) — attribution for every creator and tool
-- `docs/` — the essential records only:
-  `WEEKEND-ACCEPTANCE-SHEET.md` (the pending hardware pass),
-  `AUDIT-CONSOLIDATED.md` (the gameplay audit, G-01 to G-14),
-  `TABLES.md` (source structure), `STORAGE-LAYOUT.md` (settings and
-  records format), `STAGE1-STANIER-SPEC.md` and
-  `LIVELIGHTS-STAGE-PREP.md` (the declared lighting specs),
-  `MIGRATION-v141-PREP.md` (SDK v1.4.1), and the feature reports the
-  changelog cites. The day-to-day working papers were removed on
-  2026-10-29; they remain in the git history.
+- [docs/README.md](docs/README.md) — the documentation index:
+  every document is filed in one of five category folders
+  (`audits/`, `testing/`, `specs/`, `design/`, `reports/`), with
+  the essentials listed first
 
 ## Not in this build yet
 
@@ -227,17 +229,25 @@ ScriptHookV-NX installed are welcome through the author.
 
 ## Licence
 
-No licence is granted for the LSPDNX source in this private repository —
-all rights reserved by the author; see [LICENSE](LICENSE). Third-party works LSPDNX builds on
-keep their own licences; see [CREDITS.md](CREDITS.md), in particular
-ScriptHookV-NX (Attribution License 1.0) and the MG-Menu SDK (GPL-2.0).
+LSPDNX is released under the **LSPDNX Attribution License 1.0** —
+see [LICENSE](LICENSE). In short: you may use, copy, modify,
+publish, distribute, sublicense and sell copies, including modified
+and compiled versions; anyone distributing it publicly must visibly
+credit LSPDNX and its original source, keep the licence attached,
+and must not imply the author's endorsement. Third-party works
+LSPDNX builds on keep their own licences; see
+[CREDITS.md](CREDITS.md), in particular ScriptHookV-NX (Attribution
+License 1.0) and the MG-Menu SDK (GPL-2.0).
 
 ## Credits
 
 **Built on ScriptHookV-NX by Geekmaxxer** ("Bap", MEGATARD) — the host
 framework, SDK and runtime this mod runs on. LSPDNX would not exist on
 Switch without his work.
-Original source: https://github.com/Geekmaxxer/ScriptHookV-NX
+
+> Based on ScriptHookV-NX by MEGATARD (@Geekmaxver).
+> Original source: https://github.com/Geekmaxxer/ScriptHookV-NX
+
 (ScriptHookV-NX Attribution License 1.0.)
 
 Full credits for every creator whose plugins, configs and tools LSPDNX
