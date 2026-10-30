@@ -85,7 +85,7 @@ the new auto-stamped ModuleId, as on every rebuild).
 
 ## Build
 
-- [build/lspdnx.nro](build/lspdnx.nro) — **49,152 B** (same size as the
+- [build/lspdnx.nro](../build/lspdnx.nro) — **49,152 B** (same size as the
   phone-fix build)
 - SHA256 `9c95550dee76dec641435e9760d1c3cb883c8f75c608c56ba3698729b251add6`
 - ModuleId `979bcfb23c8676e51eab49166c69c5daccb239e8` (auto-stamped by

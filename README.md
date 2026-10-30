@@ -194,18 +194,18 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 - [FEATURES.md](FEATURES.md) — what the current build does, item by item
 - [CHANGELOG.md](CHANGELOG.md) — what changed in each release
 - [CREDITS.md](CREDITS.md) — attribution for every creator and tool
-- `docs/` — the working record: `MIGRATION-v141-PREP.md` (SDK v1.4.1),
-  `MAIN-CPP-SPLIT-PLAN.md` and `TABLES.md` (source structure),
-  `STAGE1-STANIER-SPEC.md` (the declared steady-look lighting spec),
-  the `G01`–`G14` fix reports and `WEEKEND-ACCEPTANCE-SHEET.md`
-  (the hardware pass for the frozen candidate)
+- `docs/` — the working record: the phase and system reports
+  (`PHASE1-*` … `PHASE4-*`, `CALLOUTS.md`, `CUSTODY.md`, `BACKUP.md`,
+  `DLS-MEMORY.md`, audits and hardware-test sheets), plus
+  `MIGRATION-v141-PREP.md` (SDK v1.4.1), `MAIN-CPP-SPLIT-PLAN.md` and
+  `TABLES.md` (source structure), `STAGE1-STANIER-SPEC.md` (the
+  declared steady-look lighting spec), the `G01`–`G14` fix reports and
+  `WEEKEND-ACCEPTANCE-SHEET.md` (the hardware pass sheet)
 
 ## Not in this build yet
 
-- Tier 3 / Tier 4 callouts (listed locked in the Callout Manager)
-- Transport options 1 + 2 (prison bus batch pickup, escorted handoff) —
-  prepped in `docs/TRANSPORT-OPTIONS12-PREP.md`, transport ships as
-  the van flow
+- Tier 4 choreography beyond Build 1 — the Director and its first
+  two beat sheets are in; the remaining sheets are still to come
 - The Deadly Weapons damage model (research-gated; its Auto-Panic half
   is in), dispatch scanner audio, and megaphone speech — the polish tail
 - The EUP locker / freemode duty character and the police DLC packs —
@@ -219,8 +219,8 @@ ScriptHookV-NX installed are welcome through the author.
 
 ## Licence
 
-No licence is granted for the LSPDNX source in this private repository
-— all rights reserved by the author. Third-party works LSPDNX builds on
+No licence is granted for the LSPDNX source in this private repository —
+all rights reserved by the author; see [LICENSE](LICENSE). Third-party works LSPDNX builds on
 keep their own licences; see [CREDITS.md](CREDITS.md), in particular
 ScriptHookV-NX (Attribution License 1.0) and the MG-Menu SDK (GPL-2.0).
 

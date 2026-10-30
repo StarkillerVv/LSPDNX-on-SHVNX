@@ -32,7 +32,7 @@ Nothing else changed:
 
 ## Build
 
-- [build/lspdnx.nro](build/lspdnx.nro) — **49,152 B** (same size as the
+- [build/lspdnx.nro](../build/lspdnx.nro) — **49,152 B** (same size as the
   Phase 1 build; the page-aligned layout absorbed the small addition)
 - SHA256 `5183f10ab3be6a208cf3503202c95fa99d943ae5b2aaff796fed03ad02075723`
 - ModuleId `fc5a5b0b84b549c1a0155f129f1a45ed8b4a2e23` (auto-stamped by

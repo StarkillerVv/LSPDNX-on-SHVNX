@@ -52,7 +52,7 @@ untouched, as are duty, the MRPD IPL, and all menu content.
 
 ## Build
 
-- [build/lspdnx.nro](build/lspdnx.nro) — **53,248 B** (unchanged size;
+- [build/lspdnx.nro](../build/lspdnx.nro) — **53,248 B** (unchanged size;
   was 53,248 B), SHA256
   `55958fe4bb91137a96d4402b6e50ed8e213973bec0a450b6d338690bbd93e9b2`
   (was `6283fa49…`), ModuleId
