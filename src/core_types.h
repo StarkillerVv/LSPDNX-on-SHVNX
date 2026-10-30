@@ -14,6 +14,19 @@ struct PersonaRec {
     int32_t firstIdx = 0, lastIdx = 0;
     int32_t gender = 0, license = 0, wanted = 0, identified = 0;
     int32_t citations = 0, timesStopped = 0;
+    // The firearm traits (the 2026-10-30 design addition):
+    // carries = the persona carries a firearm (a seed trait,
+    // set in the same generation pass as license/wanted);
+    // firearmLicensed = the carrier holds a valid firearm
+    // licence. NOT independent dice: a normal carrier always
+    // has the licence, so firearmLicensed is 0 for a carrier
+    // exactly when his seed sits in the wanted class — the
+    // unlicensed carrier is the persona's criminal side by
+    // construction (PersonaSeedCarries /
+    // PersonaSeedFirearmLicensed, records_computelink.cpp).
+    // Seed-derived like the name/DOB: no durable field, no
+    // saved-format change — the seed IS the record's key.
+    int32_t carries = 0, firearmLicensed = 0;
     uint32_t contraband = 0;
     bool used = false, ready = false;
     // CAN_BE_PULLED_OVER opt-out (section 16): true = this ped may

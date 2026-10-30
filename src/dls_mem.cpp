@@ -3,6 +3,7 @@
 // Split unit (docs/MAIN-CPP-SPLIT-PLAN.md): code moved by pure
 // code motion from main.cpp (DLS memory sections).
 #include "core.h"
+#include "custody.h"
 #include "dls.h"
 #include "menu.h"
 #include "duty.h"
@@ -2979,7 +2980,8 @@ void HeadlightTick() {
     Ped ped = 0;
     Vehicle cur = 0;
     bool driving = false;
-    if (PlayerReady(ped) && g_p2n.vehIn) {
+    const bool ready = PlayerReady(ped);
+    if (ready && g_p2n.vehIn) {
         cur = PED::GET_VEHICLE_PED_IS_IN(ped, false);
         if (cur) {
             driving = g_p2n.seatPed &&
@@ -2987,8 +2989,19 @@ void HeadlightTick() {
         }
     }
     const int32_t now = MISC::GET_GAME_TIMER();
+    // G-02 (2026-10-30, his Phase 4 call): while the seated
+    // booking confirm is live, D-pad Right is custody's press,
+    // not a headlight press. The predicate is custody's
+    // read-only exposure of exactly the state its own tick
+    // reads the press under; this tick runs earlier in the
+    // frame than CustodyTick, and the state it reads was armed
+    // by the dropoff context in prior frames, not by the press
+    // itself — so the term is already true on the confirm
+    // press's own frame. The term joins placement's silent
+    // class: in the gate here and in the guard below.
+    const bool bookLive = ready && CustodyBookingConfirmLive(ped);
     if (!driving || g_menu.open || CompShellOpen() ||
-        g_welcomeGate || PlacementActive()) {
+        g_welcomeGate || PlacementActive() || bookLive) {
         // Context drop. A pending press classifies at the drop and
         // fires its one action when its target is still his — the
         // menu opened over the car he is still seated in (driving
@@ -3008,9 +3021,23 @@ void HeadlightTick() {
         // the placement captures suppress 74 too, which also
         // keeps the vanilla cycle from seeing the press once
         // this handler's own every-frame disable stands down).
-        // No custody/booking term is added here (G-02 stays as
-        // it stands, unapproved).
-        if (!g_welcomeGate && !PlacementActive() &&
+        // The booking term is the same silent class again: a
+        // headlight press in flight when the confirm arms dies
+        // with the context, never classifies.
+        if (bookLive) {
+            // The game-facing half of the G-02 term: with the
+            // classifier stood down, its every-frame disable
+            // of 74 lapses, and no capture owns the booking
+            // context (the placement editors have their own) —
+            // so the handler keeps the control disabled itself
+            // while the confirm is live, and the vanilla
+            // headlight cycle never sees the confirm press
+            // either. The booking read is frontend 190, a
+            // different id: this disable cannot starve it.
+            PAD::DISABLE_CONTROL_ACTION(0, kCtrlVehHeadlight, true);
+            PAD::DISABLE_CONTROL_ACTION(2, kCtrlVehHeadlight, true);
+        }
+        if (!g_welcomeGate && !PlacementActive() && !bookLive &&
             g_hl.down && !g_hl.consumed && g_hl.veh &&
             cur == g_hl.veh && driving &&
             ENTITY::DOES_ENTITY_EXIST(g_hl.veh)) {

@@ -69,7 +69,9 @@ int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr,
         r.gender = int32_t(s[1] & 0xFFu) ? 1 : 0;
         r.wanted = int32_t((s[1] >> 8) & 0xFFu) ? 1 : 0;
         r.arrests = int32_t((s[1] >> 16) & 0xFFu);
-        r.license = int32_t(s[2]) <= 5 ? int32_t(s[2]) : 3;
+        // Validate the raw persisted word before narrowing to signed.
+        // A high-bit value must not pass as a negative enum.
+        r.license = s[2] <= 5u ? int32_t(s[2]) : 3;
         r.suspMonths = int32_t(s[3]);
         r.timesStopped = int32_t(s[4]);
         r.touch = s[5];
@@ -111,7 +113,9 @@ int32_t RecCasesUnpack(const uint32_t (&w)[256], RecCase* arr,
         c.kind = kind;
         c.idx = idx;
         c.fine = int32_t(s[2]);
-        c.state = int32_t(s[3]) <= 5 ? int32_t(s[3]) : 0;
+        // Validate the raw persisted word before narrowing to signed.
+        // Reject high-bit/corrupt values rather than accepting negatives.
+        c.state = s[3] <= 5u ? int32_t(s[3]) : 0;
         c.jail = int32_t(s[4] >> 16);
         c.susp = int32_t(s[4] & 0xFFFFu);
         c.used = true;
@@ -489,6 +493,27 @@ void RecDob(uint32_t seed, int32_t& d, int32_t& m, int32_t& y) {
     y = 2013 - (18 + int32_t(seed % 50u));
     m = int32_t((seed / 7u) % 12u) + 1;
     d = int32_t((seed / 13u) % 28u) + 1;
+}
+// The firearm traits (the 2026-10-30 design addition), in the
+// same seed-derivation idiom as the DOB above: no stored
+// field anywhere — GeneratePersona stamps them onto the live
+// record in its one pass, and every seed-keyed reader (the
+// CompuTeLink persona page) derives them from the seed
+// directly. StarkillerVv's generation rule, exactly: carrying
+// is a seed trait; licence validity is NOT an independent
+// roll — a normal carrier ALWAYS has a valid licence, and the
+// unlicensed carrier is the persona's criminal side, read off
+// the SAME residue that stamps generation's wanted flag
+// (duty.cpp: (h % 11) == 0). Illegal carry therefore exists
+// only inside the can-be-wanted population, by construction.
+constexpr uint32_t kPersonaCarryMod = 8;     // 1 persona in 8
+constexpr uint32_t kPersonaCarryResidue = 5; // carries
+constexpr uint32_t kPersonaWantedMod = 11;   // generation's own
+bool PersonaSeedCarries(uint32_t seed) {
+    return seed != 0 && seed % kPersonaCarryMod == kPersonaCarryResidue;
+}
+bool PersonaSeedFirearmLicensed(uint32_t seed) {
+    return PersonaSeedCarries(seed) && seed % kPersonaWantedMod != 0;
 }
 
 // ---------- vehicle records (session cache, keyed by plate) -----------------
@@ -948,6 +973,22 @@ void CompBuildRows() {
                     r.value.Num(rec.suspMonths);
                     r.value.Add(" months)");
                 }
+            }
+            {
+                // The firearm licence, beside the driver
+                // licence (the 2026-10-30 design addition):
+                // the driver licence's own state wording — a
+                // licensed carrier reads "Valid"; everyone
+                // else reads "None", the non-carrier and the
+                // unlicensed carrier alike (the illegal state
+                // reads as no valid licence, by his rule).
+                // Derived from the record's seed — the durable
+                // record stores no firearm field.
+                ClRow& r = CompRowAdd();
+                r.label.Add("Firearm licence");
+                r.value.Add(PersonaSeedFirearmLicensed(rec.seed)
+                                ? "Valid"
+                                : "None");
             }
             {
                 ClRow& r = CompRowAdd();

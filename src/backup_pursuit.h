@@ -116,6 +116,20 @@ bool BackupAutoPanicSelfTest();
 bool PursuitActive();
 bool PursuitStartFromStop(Ped ped, Vehicle veh, int32_t personaSlot);
 bool PursuitStartFromCallout(Ped ped, Vehicle veh);
+// The shoot outcome's car-fire hand-over (section 15's
+// addition, 2026-10-30): the stop resolved its gate to the
+// car branch and latched this pursuit on the fleeing pair —
+// mark the adoption so the pursuit's own tick runs the
+// drive-by underneath the flee drive task. Validated against
+// the live adoption (the active pursuit's suspect IS this
+// ped); a refused or foreign latch marks nothing.
+void PursuitAdoptCarFire(Ped ped);
+// True when the partner or any Backup registry crew member
+// (driver or passenger) is shooting right now; outShooter
+// names the first found. The standoff's first-shot watch
+// (pullover.cpp) reads it — the crew set is Backup's own, so
+// the scan lives here.
+bool BackupCrewShooting(Ped& outShooter);
 void PursuitEndFromCallout();
 int32_t PursuitOutcome();
 void PursuitRequestSpike();

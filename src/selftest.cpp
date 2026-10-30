@@ -2133,6 +2133,17 @@ void SelfTest::Step() {
                 // journaled store's LXP tag.
                 const bool doorLockOk = DoorLockCatalogSelfTest();
                 Check2(doorLockOk);
+                // DoorLock fixes (2026-10-30): three counted lines
+                // for the fix seams — the D-1 engine-cell
+                // quantization, the §1.4 fan acceptance test, and
+                // the D-5 split predicate. Pure logic only: no
+                // native is exercised by any of them.
+                const bool doorCellOk = DoorLockCellSelfTest();
+                Check2(doorCellOk);
+                const bool doorFanOk = DoorFanAcceptSelfTest();
+                Check2(doorFanOk);
+                const bool doorSplitOk = DoorSplitDetectSelfTest();
+                Check2(doorSplitOk);
                 const bool headlightOk = HeadlightProbesSelfTest();
                 Check2(headlightOk);
                 const bool svcPinsOk = SvcPinsSelfTest();
@@ -2545,6 +2556,134 @@ void SelfTest::Step() {
                        StopTicketClassify(3, 0) == kStopTicketNone &&
                        StopTicketClassify(1, 1) == kStopTicketAll &&
                        StopTicketClassify(1, 0) == kStopTicketNone);
+                // Flee/compliance replacement (2026-10-30):
+                // ScenarioClassify is the pure half of the
+                // scenario resolution — conditions in, outcome
+                // out, no dice anywhere in it: the shoot gate
+                // in its reconciled formula
+                // (carries ∧ (¬licensed ∨ wanted)) fires on
+                // the carry leg alone and on the wanted leg
+                // (licensed or not); a licensed carrier on a
+                // clean stop classifies to the residual like
+                // anyone else; wanted without a firearm is
+                // the deterministic flee-by-car; clean and
+                // unarmed is the residual too.
+                Check2(ScenarioClassify(false, false, false) ==
+                           kScenarioComply &&
+                       ScenarioClassify(true, false, false) ==
+                           kScenarioFleeVeh &&
+                       ScenarioClassify(false, true, true) ==
+                           kScenarioComply &&
+                       ScenarioClassify(false, true, false) ==
+                           kScenarioShoot &&
+                       ScenarioClassify(true, true, true) ==
+                           kScenarioShoot &&
+                       ScenarioClassify(true, true, false) ==
+                           kScenarioShoot &&
+                       ScenarioClassify(true, false, true) ==
+                           kScenarioFleeVeh);
+                // The residual draw's bands (the INVENTED 3%,
+                // split 2.4 car / 0.6 foot, per-mille): the
+                // band edges classify exactly — 0..23 flee by
+                // car, 24..29 flee on foot, 30..999 comply.
+                // The draw itself is not testable and carries
+                // no check; the bands are.
+                Check2(ScenarioResidualOutcome(0) ==
+                           kScenarioFleeVeh &&
+                       ScenarioResidualOutcome(23) ==
+                           kScenarioFleeVeh &&
+                       ScenarioResidualOutcome(24) ==
+                           kScenarioFleeFoot &&
+                       ScenarioResidualOutcome(29) ==
+                           kScenarioFleeFoot &&
+                       ScenarioResidualOutcome(30) ==
+                           kScenarioComply &&
+                       ScenarioResidualOutcome(999) ==
+                           kScenarioComply);
+                // The post-gate split's bands + StarkillerVv's
+                // shape rule: the car share is the named
+                // constant and reads > 50 by construction;
+                // below it the car branch, the next slice the
+                // foot branch, the remainder the standoff.
+                Check2(kShootCarSharePct > 50 &&
+                       ScenarioShootBranch(0) == kShootBranchCar &&
+                       ScenarioShootBranch(kShootCarSharePct - 1) ==
+                           kShootBranchCar &&
+                       ScenarioShootBranch(kShootCarSharePct) ==
+                           kShootBranchFoot &&
+                       ScenarioShootBranch(kShootCarSharePct +
+                                           kShootFootSharePct - 1) ==
+                           kShootBranchFoot &&
+                       ScenarioShootBranch(kShootCarSharePct +
+                                           kShootFootSharePct) ==
+                           kShootBranchStandoff &&
+                       ScenarioShootBranch(99) ==
+                           kShootBranchStandoff);
+                // The firearm seed traits (the design
+                // addition's generation rule): carrying reads
+                // the carry residue (seed 5 carries, seed 6
+                // does not, seed 0 never); the licence reads
+                // the wanted residue — seed 5 (carry class,
+                // not wanted class) is licensed, seed 77
+                // (both residues: 77 % 8 = 5, 77 % 11 = 0) is
+                // the unlicensed carrier, and a non-carrier
+                // holds no licence whatever his class.
+                Check2(PersonaSeedCarries(5) &&
+                       !PersonaSeedCarries(6) &&
+                       !PersonaSeedCarries(0) &&
+                       PersonaSeedFirearmLicensed(5) &&
+                       PersonaSeedCarries(77) &&
+                       !PersonaSeedFirearmLicensed(77) &&
+                       !PersonaSeedFirearmLicensed(6));
+                // Illegal-carry discovery (2026-10-30):
+                // FriskFirearmFind is the pure half of
+                // StopFrisk's truth-find branch — trait
+                // values and the roll's outcome in, decision
+                // out, no natives: the truth-find fires only
+                // for an unlicensed carrier on a successful
+                // roll; a failed roll finds nothing whatever
+                // the traits; a non-carrier never
+                // truth-finds; a licensed carrier's
+                // successful roll stays the shipped random
+                // draw (no truth-find). This table is also
+                // the log marker's exclusivity proof at the
+                // decision level: firearm=unlicensed is
+                // reachable only through the (1, 0, true)
+                // cell.
+                Check2(FriskFirearmFind(1, 0, true) &&
+                       !FriskFirearmFind(1, 0, false) &&
+                       !FriskFirearmFind(0, 0, true) &&
+                       !FriskFirearmFind(0, 1, true) &&
+                       !FriskFirearmFind(1, 1, true));
+                // F5 remedy (2026-10-30): the flee-exit
+                // gate both exit supervisors share — the
+                // decision over synthetic beat inputs, no
+                // natives: seated inside the window waits;
+                // a confirmed exit issues the flee (and
+                // still does past the deadline — the poll
+                // saw him out); the window expiring seated
+                // issues it degraded; death / disappearance
+                // stops it; and a custody claim stops it on
+                // EVERY beat — over a confirmed exit, over
+                // the expiry — so no flee is reachable past
+                // an arrest.
+                Check2(FleeExitGate(true, false, false, 0,
+                                    3500) == kExitGateWait &&
+                       FleeExitGate(true, false, false, 3499,
+                                    3500) == kExitGateWait &&
+                       FleeExitGate(true, false, true, 10,
+                                    3500) == kExitGateFlee &&
+                       FleeExitGate(true, false, true, 99999,
+                                    3500) == kExitGateFlee &&
+                       FleeExitGate(true, false, false, 3500,
+                                    3500) ==
+                           kExitGateFleeLate &&
+                       FleeExitGate(false, false, true, 10,
+                                    3500) == kExitGateStop &&
+                       FleeExitGate(true, true, true, 10,
+                                    3500) == kExitGateStop &&
+                       FleeExitGate(true, true, false, 99999,
+                                    3500) == kExitGateStop);
                 // Report: capture the boot results for the file
                 // writer (the writer adds the DLS memory backend's
                 // live rows; Run() writes the file again when they
@@ -2639,6 +2778,9 @@ void SelfTest::Step() {
                 g_testReport.welcomeElems = welcomeElems;
                 g_testReport.welcomeCensus = welcomeCensus;
                 g_testReport.doorLockOk = doorLockOk;
+                g_testReport.doorCellOk = doorCellOk;
+                g_testReport.doorFanOk = doorFanOk;
+                g_testReport.doorSplitOk = doorSplitOk;
                 g_testReport.headlightOk = headlightOk;
                 g_testReport.svcPinsOk = svcPinsOk;
                 g_testReport.storeTagsOk = storeTagsOk;
@@ -2985,6 +3127,12 @@ void WriteSelfTestFile() {
     r.Num(t.doorCount);
     r.Add(" sorted unique ");
     r.Add(t.doorLockOk ? "OK" : "FAIL");
+    r.Add("\nPHASE1 doorlock fixes cell=");
+    r.Add(t.doorCellOk ? "OK" : "FAIL");
+    r.Add(" fan=");
+    r.Add(t.doorFanOk ? "OK" : "FAIL");
+    r.Add(" split=");
+    r.Add(t.doorSplitOk ? "OK" : "FAIL");
     r.Add("\nPHASE2 headlight probes lights/set/beam ");
     r.Add(t.headlightOk ? "OK" : "FAIL");
     r.Add("\nPHASE3 service watchdog wd=18000 prog=5 reloc=2 "

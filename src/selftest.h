@@ -95,6 +95,9 @@ struct TestReport {
     // invariant, the headlight probe triplet, the section 20
     // service watchdog constants, and the LXP store tags.
     bool doorLockOk = false, headlightOk = false;
+    // DoorLock fixes (2026-10-30): the D-1 cell quantization, the
+    // fan acceptance test, the D-5 split predicate — pure seams.
+    bool doorCellOk = false, doorFanOk = false, doorSplitOk = false;
     bool svcPinsOk = false, storeTagsOk = false;
     // FaceStore (LXP15) verdict — the civilian face pairing
     // is shared snapshot infrastructure and stays shipped.

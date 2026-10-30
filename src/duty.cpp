@@ -337,6 +337,16 @@ void GeneratePersona(PersonaRec& p) {
     p.lastIdx = (h / 100) % 100;
     p.license = (h % 5) == 0 ? 4 : (h % 9) == 0 ? 2 : 3; // Suspended/Expired/Valid
     p.wanted = (h % 11) == 0 ? 1 : 0;
+    // The firearm traits, in this same one pass (the
+    // 2026-10-30 design addition): seed-derived beside the
+    // traits above — carrying from the carry residue, the
+    // licence from the wanted residue (a normal carrier
+    // always has a valid licence; the unlicensed carrier is
+    // the criminal side). The durable overlay below does not
+    // carry them: the seed is the record's key, so the traits
+    // re-derive identically at every sighting.
+    p.carries = PersonaSeedCarries(p.seed) ? 1 : 0;
+    p.firearmLicensed = PersonaSeedFirearmLicensed(p.seed) ? 1 : 0;
     // Records & Court: a durable record for this seed (a court
     // suspension, a citation history...) OVERRIDES the generated
     // values — the record store is the person's history and
@@ -1084,7 +1094,7 @@ void StopLogDrugSwab(const char* name, uint32_t model, bool positive) {
     g_stationLogDirty = true;
 }
 void StopLogFrisk(const char* name, uint32_t model, bool found,
-                  const char* item) {
+                  const char* item, bool firearmUnlicensed) {
     char* line = g_stopLog[g_stopLogHead];
     g_stopLogHead = (g_stopLogHead + 1) % kStopLogEntries;
     if (g_stopLogCount < kStopLogEntries) ++g_stopLogCount;
@@ -1097,6 +1107,12 @@ void StopLogFrisk(const char* name, uint32_t model, bool found,
     if (found) {
         LogCat(line, len, cap, "found item=");
         LogCat(line, len, cap, item);
+        // The illegal-carry discovery marker (2026-10-30):
+        // the caller sets it ONLY on the truth-driven find
+        // (StopFrisk's FriskFirearmFind branch) — a random
+        // draw of the same item never carries it.
+        if (firearmUnlicensed)
+            LogCat(line, len, cap, " firearm=unlicensed");
     } else {
         LogCat(line, len, cap, "clean");
     }

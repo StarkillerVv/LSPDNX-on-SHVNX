@@ -20,4 +20,10 @@ extern int32_t g_doorLogHead;
 extern int32_t g_doorLogCount;
 
 bool DoorLockCatalogSelfTest();
+// 2026-10-30 fix seams (pure; defined in doorlock.cpp): the D-1
+// engine-cell quantization, the §1.4 fan acceptance test, and the
+// D-5 split predicate over record geometry.
+bool DoorLockCellSelfTest();
+bool DoorFanAcceptSelfTest();
+bool DoorSplitDetectSelfTest();
 float DoorSqrt(float v);

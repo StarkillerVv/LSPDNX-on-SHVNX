@@ -188,6 +188,12 @@ void ProbeCustodyNatives();
 extern Blip g_custodyRouteBlip;
 
 int32_t CustodyCellsContext(Ped officer);
+// G-02: read-only exposure of the seated booking confirm's
+// liveness for HeadlightTick's gate — true exactly on the
+// frames CustodyTick will read a D-pad Right press as the
+// dropoff hand-over confirm. A pure query over custody
+// state: writes and consumes nothing.
+bool CustodyBookingConfirmLive(Ped officer);
 Ped CustodyHeldPed();
 bool CustodyPedBusy(Ped ped);
 Ped CustodySubjectPed(float range);

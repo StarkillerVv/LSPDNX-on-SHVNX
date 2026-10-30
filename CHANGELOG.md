@@ -5,6 +5,115 @@ All notable changes to LSPDNX, per release.
 <!-- Convention (StarkillerVv, 2026-10-29): welcome-screen version
 badge changes are never listed as changelog entries. -->
 
+## v0.9.3 — 2026-10-30
+
+The accumulated line since v0.9.2, under the new version designation.
+Every scope below went through StarkillerVv's scope-by-scope
+source-review audit (the post-v0.9 audit programme, now closed at
+source-review level); each carries its own report in `docs/`.
+
+- **DoorLock fixes (D-series).** Cell-aware door identity: two
+  doors whose positions quantize to the same engine cell are
+  detected and logged instead of silently aliasing; split records
+  (the same physical door held under two keys) are detected and
+  logged, never auto-healed; lock/unlock enforcement aims at the
+  key-verified live door position; a door first seen as an
+  unstreamed dummy completes its apply when it resolves live.
+  Report: `docs/DOORLOCK-FIXES-REPORT.md`; audit:
+  `docs/DOORLOCK-AUDIT.md`.
+- **Dispatch card background reverted.** The callout offer card —
+  and the two Code 4 cards that share its post — post with the
+  game's original background again; the dark-blue background that
+  shipped in v0.9.2 does not ship in this build. Report:
+  `docs/DISPATCH-CARD-REVERT-REPORT.md`.
+- **Traffic-stop flee/compliance replacement.** The scenario roll
+  is replaced by conditions first, dice last: a wanted driver
+  flees by car, deterministically, with no dice; ordinary
+  non-wanted drivers keep a 3% residual flee chance (2.4% by car /
+  0.6% on foot — an invented figure, labelled as such in the
+  code). Behind a trait gate (the driver carries a firearm and is
+  unlicensed, wanted, or felony-warranted) a shoot-and-flee
+  outcome replaces the plain flee: its main branch is firing from
+  the car while fleeing, with shoot-then-flee on foot and an
+  aim standoff as the minority branches. The firearm persona
+  model behind the gate (carries / licensed, derived from the
+  persona seed) also surfaces on the CompuTeLink persona page
+  ("Firearm licence: Valid / None") and in the stop's question
+  set ("Is there a firearm in the vehicle?"). Report:
+  `docs/FLEE-COMPLIANCE-REPORT.md`.
+- **Post-audit persistence delta.** Four persisted-value reads now
+  validate as unsigned before narrowing (the licence and
+  case-state words, the Traffic Manager store selectors, the
+  Backup store unpack). This is a scoped delta only — it does not
+  complete persistence hardening; further narrowing sites remain a
+  recorded open follow-up. Report:
+  `docs/POST-AUDIT-V2-REPORT.md`.
+- **Shots-fired reporting grounded on observation (F1/F2).** The
+  journal still records the selected scenario outcome at
+  selection, but the "shots fired" feed lines now post only when
+  firing is actually observed (`IS_PED_SHOOTING`) — the car branch
+  through the pursuit's observation watch, the foot branch through
+  its own bounded poll. Report: `docs/FLEE-REPORTING-FIX-REPORT.md`.
+- **Flee-foot remedy (F5).** The shipped leave-vehicle +
+  smart-flee pair could never execute as a pair (a second scripted
+  task flushes the first's queued event), so flee-foot drivers
+  mostly drove off. The remedy issues the leave alone and gates
+  the smart flee on exit confirmation, supervised by state that
+  outlives the stop and the pursuit; a custody claim stops a
+  supervisor before any flee is issued, and a 3,500 ms timeout
+  degrades to a possible vehicle escape (documented, never a
+  guaranteed foot flee). Report: `docs/F5-REMEDY-REPORT.md`;
+  closeout trace: `docs/F5-CLOSEOUT-TRACE.md`.
+- **Custody transport F-1.** The escorted-handoff un-commit tail
+  no longer fails a whole prison-bus batch when the removed
+  prisoner was the last unseated one: batches with prisoners
+  already aboard complete, and batches still loading resume.
+  Report: `docs/TRANSPORT-F1-FIX-REPORT.md`; audit:
+  `docs/TRANSPORT-AUDIT.md`.
+- **Tier 4 F-1.** The two pilot sheets' longest beats exceeded
+  the choreography format's own per-beat ceiling, so the sheets
+  failed their own self-test; the beats are trimmed to the
+  60,000 ms ceiling (the ceiling itself is unchanged). Hostage
+  Situation's sheet now sums 164 s, Drug Transaction's 175 s,
+  both under the 240 s cap. Report:
+  `docs/TIER4-F1-FIX-REPORT.md`; ownership audit:
+  `docs/TIER34-OWNERSHIP-AUDIT.md`.
+- **Frisk illegal-carry discovery (Scope 2).** When a pat-down
+  succeeds on a driver who carries a firearm without a licence,
+  the find is the firearm itself and the station log marks the
+  discovery `firearm=unlicensed`; licensed carriers and
+  non-carriers frisk exactly as before, and the random-item path
+  is unchanged. Knowledge only: nothing is charged, filed or
+  recorded automatically — the charge, where the officer wants
+  one, goes through the manual File Charge flow as always.
+  Vehicle search is not integrated (deferred). Report:
+  `docs/SCOPE2-FRISK-DISCOVERY-REPORT.md`.
+- **Booking-confirmation headlight suppression (Scope 3).** The
+  seated booking-confirm press (D-pad Right) no longer also fires
+  the headlight tap: while the booking confirmation is live, a
+  read-only custody predicate suppresses the headlight
+  classifier's classification of that press. Ordinary headlight
+  input is unchanged at all other times. Report:
+  `docs/SCOPE3-G02-FIX-REPORT.md`.
+
+Build: 987,136 B, SHA-256
+`748260fb457522122997f50a28dfd4c419aaded37fd8463e12da077f3760de7f`,
+ModuleId `5346449a1a2b961885e57879fbf97a96560b591c`.
+Lineage: v0.9.2 (`b599a078`) through the DoorLock fixes, the
+dispatch-card revert, the flee package, the post-audit delta, the
+F1/F2 and F5 fixes, the Transport and Tier 4 F-1 corrections and
+correction Scopes 1–3 (Scope 1 was comment-only and changed no
+binary), to this candidate.
+
+Status: pre-release. Built and gated (audits 5/5, signature PASS,
+post-checks PASS, boot self-test census 181); the source in this
+repository reproduces this exact NRO byte-for-byte. Every scope in
+this release holds a source-review GO; cumulative Switch hardware
+acceptance is HOLD — everything past the `71984a4b` pin, this
+release included, is hardware NOT TESTED. Branches that cannot be
+deliberately staged stay NOT FORCED: untested, never counted as
+passed.
+
 ## v0.9.2 — 2026-10-29
 
 The accumulated line since v0.9.1, under the new version designation.

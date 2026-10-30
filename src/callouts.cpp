@@ -214,12 +214,12 @@ constexpr ChoreoBeat kChoreoBeatsHostage[] = {
     // Beat 1 — the approach: taker aims at the officer, the
     // hostage held; advance when the officer closes to 12 m.
     {1, false, 0, kBeatTaskGeneric, 0, 0, kGenAimAtPlayer, 0, 0,
-     0.0f, kAdvNone, -1, 80000, kAbortDegrade, kAbortDegrade},
+     0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {1, false, 1, kBeatAnim, "missprologueig_1",
      "idle_loop_femalehostage", 1, 0, 0, 0.0f, kAdvNone, -1,
-     80000, kAbortDegrade, kAbortDegrade},
+     60000, kAbortDegrade, kAbortDegrade},
     {1, false, -1, kBeatWait, 0, 0, 0, 0, 0, 12.0f, kAdvDistLt,
-     0, 80000, kAbortDegrade, kAbortDegrade},
+     0, 60000, kAbortDegrade, kAbortDegrade},
     // Beat 2 — the demand.
     {2, false, 0, kBeatTaskGeneric, 0, 0, kGenFacePlayer, 0, 0,
      0.0f, kAdvNone, -1, 30000, kAbortSkip, kAbortDegrade},
@@ -246,11 +246,11 @@ constexpr ChoreoBeat kChoreoBeatsHostage[] = {
     // binding rules, taker hands-up; the Callout page's Arrest
     // verb (offered on the final beat) claims him.
     {4, false, 1, kBeatReleaseSlot, 0, 0, 0, 0, 0, 0.0f,
-     kAdvNone, -1, 105000, kAbortDegrade, kAbortDegrade},
+     kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {4, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
-     0.0f, kAdvNone, -1, 105000, kAbortDegrade, kAbortDegrade},
+     0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {4, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
-     kAdvEvent, 0, 105000, kAbortDegrade, kAbortDegrade},
+     kAdvEvent, 0, 60000, kAbortDegrade, kAbortDegrade},
 };
 
 // DRUG TRANSACTION (grade 1 as shipped). Its D7 census came
@@ -289,11 +289,11 @@ constexpr ChoreoBeat kChoreoBeatsDrug[] = {
     // Beat 3 — resolution: both hands-up on the officer's
     // word; the Callout page's Arrest verb claims the dealer.
     {3, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
-     0.0f, kAdvNone, -1, 90000, kAbortDegrade, kAbortDegrade},
+     0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {3, false, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
-     0.0f, kAdvNone, -1, 90000, kAbortDegrade, kAbortDegrade},
+     0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {3, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
-     kAdvEvent, 0, 90000, kAbortDegrade, kAbortDegrade},
+     kAdvEvent, 0, 60000, kAbortDegrade, kAbortDegrade},
 };
 
 constexpr ChoreoSheet kChoreoSheets[] = {
@@ -565,32 +565,6 @@ void ProbeCalloutNatives() {
     g_co.hasZoneName = g_con.zoneName;
 }
 
-// Dispatch-card background (StarkillerVv's order, 2026-10-29):
-// THEFEED_SET_BACKGROUND_COLOR_FOR_NEXT_POST parks a
-// background colour on the game stream and the NEXT feed post
-// allocated consumes it — one-shot (CGameStream::AllocPost ->
-// SetPostChangeBgColor clears the flag as it stamps the post);
-// every later post keeps the default HUD_COLOUR_INGAME_BG.
-// This is the next-post family's first use in the tree, so the
-// call is probe-gated on the native's availability — the same
-// lazy one-time pattern as ThefeedRemoveReady() in core.cpp,
-// kept file-local here because the card is this file's only
-// consumer. Semantics settled in DISPATCH-CARD-SEMANTICS.md.
-constexpr uint64_t kHashThefeedSetBgColor = 0xa5d2a61128a52beeULL;
-// 63 = HUD_COLOUR_MENU_BLUE_EXTRA_DARK, the darkest blue in
-// the game's eHUD_COLOURS table (the value passed is the
-// table index; Scaleform resolves it at render).
-constexpr int32_t kCardBgColour = 63;
-bool g_cardBgProbed = false;
-bool g_cardBgOk = false;
-bool CalloutCardBgReady() {
-    if (!g_cardBgProbed) {
-        g_cardBgProbed = true;
-        g_cardBgOk = nativeIsAvailable(kHashThefeedSetBgColor);
-    }
-    return g_cardBgOk;
-}
-
 // The dispatch card (his visual spec, prep framework item 2):
 // the game's advanced feed notification — char_call911 icon,
 // "DISPATCH" title, dept-line subtitle, the call name in blue.
@@ -644,14 +618,6 @@ void CalloutPostCard(const CalloutDesc& d, const char* zoneDisp,
     } else {
         body.Add("\nCode 4 - scene clear");
     }
-    // Dark-blue background for this card only: set BEFORE the
-    // branch so both post forms consume it — the messagetext
-    // card below and the flattened Notify() ticker fallback.
-    // Set and post are straight-line in this one call, so no
-    // other post can take the colour first.
-    if (CalloutCardBgReady())
-        HUD::THEFEED_SET_BACKGROUND_COLOR_FOR_NEXT_POST(
-            kCardBgColour);
     if (g_co.hasMsgText) {
         HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
         HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(body.buf);
@@ -6125,7 +6091,7 @@ bool CalloutChoreoMachineSelfTest() {
     // Degrade — the sheet must hand the scene to the archetype
     // (sheet cleared, stage out of the band, on the A2 engaged
     // stage its degrade target reads).
-    const int32_t t2 = t + 80000 + 500;
+    const int32_t t2 = t + 60000 + 500;
     CalloutChoreoTick500(t2);
     if (s.sheetIdx != -1) ok = false;
     if (s.stage != 1) ok = false;

@@ -185,6 +185,28 @@ void ProbeStopNatives() {
     g_sn.smartFlee = nativeIsAvailable(0x7734082b0edb0be0ULL);    // TASK_SMART_FLEE_PED
     g_sn.leaveVeh = nativeIsAvailable(0x02f1caac7cb77e47ULL);     // TASK_LEAVE_VEHICLE
     g_sn.randomInt = nativeIsAvailable(0x5853b15f78e1a265ULL);   // GET_RANDOM_INT_IN_RANGE
+    // Shoot outcome (section 15, the 2026-10-30 addition) —
+    // every hash verified in dev_ng AND registered in the
+    // host's native index before use:
+    //   GIVE_WEAPON_TO_PED 0x9521fb98db6ddf50
+    //     (commands_weapon.sch:191)
+    //   TASK_SHOOT_AT_ENTITY 0x913e191f1f726271
+    //     (commands_task.sch:2234; FIRING_TYPE_DEFAULT = 0)
+    //   TASK_AIM_GUN_AT_ENTITY 0x636b3584208a6d73
+    //     (commands_task.sch:2368; the felony stop's aim)
+    //   TASK_COMBAT_PED 0xc1a74225341aa9fb
+    //     (commands_task.sch:2463; callouts' combat call)
+    //   IS_PED_SHOOTING 0xe323e6755636a70e
+    //     (commands_ped.sch:3799; the pursuit's shots watch)
+    //   HAS_PED_BEEN_DAMAGED_BY_WEAPON 0x6799f7dd0261990e
+    //     (commands_weapon.sch; auto-panic's own fallback)
+    g_sn.giveWeapon = nativeIsAvailable(0x9521fb98db6ddf50ULL);
+    g_sn.shootAt = nativeIsAvailable(0x913e191f1f726271ULL);
+    g_sn.aimGun = nativeIsAvailable(0x636b3584208a6d73ULL);
+    g_sn.combatPed = nativeIsAvailable(0xc1a74225341aa9fbULL);
+    g_sn.isShooting = nativeIsAvailable(0xe323e6755636a70eULL);
+    g_sn.damagedByWeapon = nativeIsAvailable(0x6799f7dd0261990eULL);
+    g_sn.dmgClear = nativeIsAvailable(0xe095496a833d555cULL);  // WEAPON::CLEAR_PED_LAST_WEAPON_DAMAGE
     g_sn.helpBegin = nativeIsAvailable(0xa83426f7ceded182ULL);   // BEGIN_TEXT_COMMAND_DISPLAY_HELP
     g_sn.helpEnd = nativeIsAvailable(0x89b545a74f93b1ddULL);     // END_TEXT_COMMAND_DISPLAY_HELP
     g_sn.standStill = nativeIsAvailable(0x83f5bcfffba26699ULL);  // TASK_STAND_STILL
@@ -575,8 +597,14 @@ void StopEnterParking(int32_t kind) {
     // A re-task into the parking phase supersedes an Order Out
     // (section 18): the driver is being directed to move the car
     // again, so he gets back in and drives — the order-out state
-    // belongs to the stopped hold this transition leaves.
+    // belongs to the stopped hold this transition leaves. A
+    // standoff (section 15) is a stopped-hold state too: the
+    // reposition supersedes it the same way, and the task clear
+    // below retires its aim with the rest of his tasking.
     s.orderedOut = false;
+    s.standoff = 0;
+    s.standoffAt = 0;
+    s.standoffSince = 0;
     if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(s.driver);
     StopReissuePark();
 }
@@ -628,6 +656,9 @@ void StopBegin(Vehicle veh, Ped driver, Vehicle officerVeh,
     s.ticketIssued = false;
     // Stop The Ped state (section 18) starts clean like the rest.
     s.orderedOut = false;
+    s.standoff = 0;
+    s.standoffAt = 0;
+    s.standoffSince = 0;
     s.impairRolled = false;
     s.impairBac = 0;
     s.impairDrugs = false;
@@ -1094,6 +1125,9 @@ void StopEnd(int32_t why) {
     s.idRequested = false;
     s.ticketIssued = false;
     s.orderedOut = false;
+    s.standoff = 0;
+    s.standoffAt = 0;
+    s.standoffSince = 0;
     s.impairRolled = false;
     s.impairBac = 0;
     s.impairDrugs = false;
@@ -1165,122 +1199,801 @@ void StopCountStopped() {
 }
 
 // ----- Scenario roll (section 15) ---------------------------------------------
-// Once per arrival at Stopped (StopArrived and StopHardStop are
-// the only entries into the stopped hold, so the roll hooks
-// both), the driver is rolled against the mined weights: the
-// ORIGINAL LSPDNX's own flee chance — 10% — wins for
-// the total (GET_RANDOM_INT_IN_RANGE(0, 100) < 10, the original's
-// LSPDNX_TRAFFIC_START_PULLOVER and the hidden up-front roll in
-// LSPDNX_TRAFFIC_START_PULLOVER_DIRECT), split here as 7% flee
-// by car / 3% flee on foot / 90% comply (the sources carry no
-// foot probability; the split is a documented v1 choice). Flat:
-// no source concretely supports a driver-factor modifier (the
-// decomp's ScenarioMult is a global INI multiplier, default 1.0,
-// not a per-driver factor), so none is applied. The original
-// re-rolls per arrival — its relocation proc
-// (LSPDNX_CP_SET_LOCATION) resets g_lspdnx_stop_flee_rolled and
-// re-runs the direct start — so every Stopped arrival here rolls
-// fresh: initial pull-over, hold-horn / marker repositions and
-// the follow endpoint alike. Nothing rolls while Follow or Mimic
-// are driving the car (no parking arrival occurs under them),
-// and nothing rolls during a fleet test (no stop can start
-// during one; the guard is stated anyway).
+// Once per arrival at Stopped (StopArrived and StopHardStop
+// are the only entries into the stopped hold, so the
+// resolution hooks both), the arrival is judged in the
+// game's own shape (docs/STP-FLEE-SOURCE-PASS.md section 3,
+// adopted by StarkillerVv's rulings of 2026-10-30):
+// CONDITIONS FIRST, DICE LAST — the game never rolls "does
+// this driver comply"; compliance is the absence of a flee
+// trigger.
 //
-// A flee ends the stop through the normal funnel with the new
-// reason kStopFled: the scenario line is logged, the feed posts
-// "Driver fled!", StopEnd tears down ALL stop state and both
-// blips per the section 13 invariant, and only THEN is the flee
-// task issued, on handles captured before the teardown — the
-// original's own release ordering (its ticket release ends the
-// stop, then tasks the saved driver). The roll and both flee
-// paths write NOTHING to the officer's lighting (section 14
-// doctrine); the original's SET_PLAYER_WANTED_LEVEL(1) on its
-// initiation-path flee is deliberately NOT carried over (its
-// own reveal path sets none, and the brief's funnel has no
-// wanted write) — the Pursuit phase will own wanted state.
-constexpr int32_t kScenarioFleeVehPct = 7;    // roll < 7: flee by car
-constexpr int32_t kScenarioFleeTotalPct = 10; // roll < 10: flee at all
-// EV_SCENARIO outcome codes (api.h, section 16): the journal's
-// integer encoding of the roll's three outcomes.
-constexpr int32_t kScenarioComply = 0, kScenarioFleeVeh = 1,
-                  kScenarioFleeFoot = 2;
+//   1. THE SHOOT GATE (conditions, no dice): the driver
+//      CARRIES a firearm AND has a reason — the formula, as
+//      reconciled by the 2026-10-30 design addition:
+//      carries ∧ (¬licensed ∨ wanted ∨ felony-warrant). The
+//      carry leg is the illegal-carry case (carries with no
+//      valid firearm licence — itself the criminal-side
+//      trait, see GeneratePersona); the wanted/warrant leg
+//      reads the wanted state the stop already resolves:
+//      his persona record's wanted flag, seeded at
+//      generation, overlaid from the durable record,
+//      written by pursuit / ALPR / callout outcomes since —
+//      the same flag the ID readout and the interaction
+//      layer read; the stop resolves ONE wanted state, and
+//      a live felony warrant is that state (no second
+//      lookup exists or is built). A licensed carrier is
+//      never in the gate on the carry leg; he is in it via
+//      the wanted leg exactly as any wanted driver is.
+//      Carrying without a reason never shoots; a reason
+//      without a firearm cannot.
+//   2. WANTED -> FLEE BY CAR (deterministic, no dice): the
+//      game's one police-specific driver behaviour
+//      (CTaskReactToPursuit's shape: a pursued criminal
+//      flees in his vehicle while the pursuit exists);
+//      LSPDNX's analogue of "a pursuit exists" at stop time
+//      is that same wanted state. This replaces probability
+//      with the game's actual condition.
+//   3. THE RESIDUAL DICE (the only probability left): for
+//      the ordinary, non-wanted driver the game provides NO
+//      flee trigger and NO number — unprovoked flight from
+//      a lawful stop does not exist in its model. The 3%
+//      kept here is INVENTED, StarkillerVv's figure
+//      (2026-10-30), labelled as such wherever it is
+//      carried: 3% total, split 2.4% car / 0.6% foot by the
+//      game's vehicle-first shape (a seated driver's flee
+//      IS in-vehicle in every game system that models it).
+//      It supersedes the inherited flat 10% (7 car / 3 foot)
+//      the original LSPDNX carried — and the old
+//      comment's framing ("no source concretely supports a
+//      driver-factor modifier"), which the source pass
+//      superseded: the game source DOES support driver
+//      factors (the armament rule, personality weights,
+//      wanted state); conditions 1-2 are them.
+//
+// Every arrival re-resolves: initial pull-over, hold-horn /
+// marker repositions and the follow endpoint alike (the
+// original re-rolled per arrival the same way). Nothing
+// resolves while Follow or Mimic are driving the car (no
+// parking arrival occurs under them), and nothing during a
+// fleet test. The aiming/surrender moment is NOT judged
+// here — it belongs to the walk-up, owned by the custody
+// Detain / Arrest verbs, exactly as before. No
+// backup-presence modifier is applied (the note proposes
+// none: the game's group modifier raises FIGHT weight for
+// grouped peds and grounds nothing for a lone driver).
+//
+// Fail closed to Comply: without the RNG or either flee task
+// family, the arrival proceeds exactly as it did before the
+// roll existed — a missing native can never strand a stop,
+// and no condition is judged either (the flee-car execution
+// the wanted branch needs rides the same wander task), so
+// an unprobed build judges nothing and complies. Every
+// arrival leaves exactly one EV_SCENARIO journal event.
+//
+// A flee ends the stop through the normal funnel with the
+// reason kStopFled: the scenario line is logged, the feed
+// posts its line, StopEnd tears down ALL stop state and
+// both blips per the section 13 invariant, and only THEN is
+// the flee task issued, on handles captured before the
+// teardown — the original's own release ordering. The
+// resolution and both flee paths write NOTHING to the
+// officer's lighting (section 14 doctrine), and no wanted
+// LEVEL is written here either: the Pursuit phase owns
+// wanted state from the latch.
 
-// Returns true when the driver fled (the stop has ended inside
-// StopEnd; the caller must not touch the stop afterwards).
+// ----- The shoot outcome (section 15 addition, 2026-10-30) -------------------
+// StarkillerVv's addition, as corrected in his rulings —
+// docs/FLEE-COMPLIANCE-REPORT.md carries the decision table
+// in order. The gate is the formula above —
+// carries ∧ (¬licensed ∨ wanted ∨ felony-warrant) — no dice
+// on the gate itself, so a clean persona at a clean stop can
+// NEVER produce it; it is rare by multiplication (the carry
+// share of personas times the reason share), by design.
+//
+// The CARRY leg reads the persona's firearm traits, stamped
+// at generation in the tree's own seed-trait idiom (traits
+// here are seed residues — PersonaSeedCarries /
+// PersonaSeedFirearmLicensed beside RecDob; the fields on
+// the record are their one generation pass, and no durable
+// store carries them because the seed is the record's key).
+// "Armed to match": at resolution the driver is GIVEN the
+// firearm (the tree's proven give — callouts'
+// CalloutGiveWeapon arguments) — before the gate fires he
+// carries nothing in the world; the persona said he would.
+//
+// When the gate fires, ONE draw on the named split decides
+// the branch (ScenarioShootBranch; kShootCarSharePct is the
+// constant — car share > 50% per correction 2: car fire is
+// the MAIN branch):
+//   CAR (main): he breaks and flees by car through the
+//     shipped flee-car funnel, and DURING THE PURSUIT fires
+//     from the moving car at the pursuing officer/units —
+//     0.3's behaviour is the model (clarification 3: the
+//     fire happens while fleeing, not at the stopped
+//     window). The pursuit owns the fire: the gated state
+//     crosses at the latch (PursuitAdoptCarFire) and
+//     backup_pursuit.cpp's car-fire tick runs a
+//     TASK_DRIVE_BY underneath the flee drive task for the
+//     pursuit's whole life.
+//   FOOT (minority): he gets out, fires on foot
+//     (TASK_SHOOT_AT_ENTITY), then breaks into the shipped
+//     flee-foot funnel — supervised by the small sequence
+//     machine below, because the stop has already ended and
+//     the beats still need an owner.
+//   STANDOFF (minority): he gets out, raises the weapon and
+//     HOLDS his aim on the officer (TASK_AIM_GUN_AT_ENTITY —
+//     the felony stop's own aim call), firing nothing. The
+//     stop stays LIVE and the standoff is supervised on the
+//     stop side (StopStandoffTick below). FIRST SHOT IS
+//     EVENT-DRIVEN — no dice anywhere: if the officer, the
+//     partner or a backup unit fires first, he returns fire
+//     (TASK_COMBAT_PED, callouts' combat call — the combat
+//     task then owns whether he stands or breaks, the
+//     game's own division). If nobody fires, the no-shot
+//     exits: the officer closing inside the reaction's own
+//     2 m submits him (the detain presentation —
+//     TASK_HANDS_UP — after which the shipped Detain/Arrest
+//     verbs land on him as on any ordered-out driver), a
+//     custody claim at any point ends the standoff into
+//     custody's ownership outright, and the bounded hold
+//     window expiring breaks him into the flee-foot funnel.
+// The journal point is the RESOLUTION, here at the stop:
+// EV_SCENARIO a = 3 with the branch named in the scenario
+// log line (scenario=shoot car / foot / standoff) — the car
+// branch executes later, inside the pursuit, but the
+// outcome was decided here, and the journal's
+// one-event-per-arrival invariant leaves it no second home.
+//
+// Reporting semantics (post-v0.9 audit fix, 2026-10-30 —
+// docs/FLEE-REPORTING-FIX-REPORT.md): the journal and the
+// scenario log line record the OUTCOME DECIDED here — that
+// is api.h's documented meaning for EV_SCENARIO ("a =
+// outcome"), so both stay at the resolution. The FEED is a
+// different record: a shots-fired line posts only when
+// firing has been OBSERVED, never at selection and never at
+// task issuance. Car branch: the plain flee line posts at
+// selection (as at every flee-by-car), and the pursuit-side
+// watch (backup_pursuit.cpp's PursuitCarFireObserveTick)
+// posts the shots-fired line at first observation, the
+// stations record closing the window either way (shots
+// observed / shots never observed). Foot branch: the
+// sequence's fire window polls the same witness
+// (IS_PED_SHOOTING — the native the standoff's first-shot
+// watch below and the pursuit's level engine already
+// trust) and posts only on observation. The standoff's
+// return-fire line needed no correction: it already posts
+// only behind an OBSERVED first shot (a firer's
+// IS_PED_SHOOTING, or the driver's own damage record).
+
+// The firearm the gate arms him with: WEAPON_PISTOL — in
+// Deadly Weapons' own table (panicIgnore = false), so the
+// auto-panic attribution names it outright, and the (0,0)
+// any-weapon fallback would catch it regardless.
+constexpr uint32_t kScenarioWeapon = 0x1B06D571u;
+// (The firearm traits the gate reads — carries and the
+// licence — are defined with the persona seed derivations:
+// PersonaSeedCarries / PersonaSeedFirearmLicensed in
+// records_computelink.cpp, declared in core.h.)
+// The residual dice (INVENTED — no game trigger, no game
+// number; StarkillerVv's 3% of 2026-10-30): per-mille bands
+// on a 0..1000 draw — an integer-percent draw cannot split
+// 2.4 / 0.6. Named so the rate tunes in ONE place.
+constexpr int32_t kScenarioResidualCarPerMille = 24;  // 2.4%
+constexpr int32_t kScenarioResidualFootPerMille = 6;  // 0.6%
+constexpr int32_t kScenarioResidualTotalPerMille =
+    kScenarioResidualCarPerMille +
+    kScenarioResidualFootPerMille; // 30 = 3%
+int32_t ScenarioClassify(bool wanted, bool carries,
+                         bool licensed) {
+    // The gate, in the design addition's exact formula:
+    //   carries ∧ (¬licensed ∨ wanted ∨ felony-warrant)
+    // — the felony-warrant leg reads the same resolved
+    // wanted state as the wanted leg (the stop resolves one
+    // wanted state), so `wanted` carries both disjuncts.
+    if (carries && (!licensed || wanted)) return kScenarioShoot;
+    if (wanted) return kScenarioFleeVeh;
+    return kScenarioComply; // no condition fired: residual
+}
+int32_t ScenarioResidualOutcome(int32_t draw) {
+    if (draw < kScenarioResidualCarPerMille)
+        return kScenarioFleeVeh;
+    if (draw < kScenarioResidualTotalPerMille)
+        return kScenarioFleeFoot;
+    return kScenarioComply;
+}
+int32_t ScenarioShootBranch(int32_t draw) {
+    if (draw < kShootCarSharePct) return kShootBranchCar;
+    if (draw < kShootCarSharePct + kShootFootSharePct)
+        return kShootBranchFoot;
+    return kShootBranchStandoff;
+}
+bool FriskFirearmFind(int32_t carries, int32_t licensed,
+                      bool rollSucceeded) {
+    // The discovery decision, in the design's exact terms:
+    // an unlicensed carrier whose pat-down succeeds is found
+    // with his firearm. Wanted state is NOT an input — the
+    // frisk treats wanted and clean unlicensed carriers
+    // identically, as shipped.
+    return carries != 0 && licensed == 0 && rollSucceeded;
+}
+// The flee-exit gate (F5 remedy): precedence is the safety
+// order — a dead / gone ped or a custody claim stops the
+// sequence outright (custody first of all: the remedy never
+// overrides an arrest, not even on the beat the exit
+// confirms or the window expires); a confirmed exit issues
+// the flee; the window expiring still seated issues it
+// degraded; otherwise the sequence waits.
+int32_t FleeExitGate(bool alive, bool custody, bool out,
+                     int32_t elapsedMs, int32_t timeoutMs) {
+    if (!alive || custody) return kExitGateStop;
+    if (out) return kExitGateFlee;
+    if (elapsedMs >= timeoutMs) return kExitGateFleeLate;
+    return kExitGateWait;
+}
+// Arm the driver to match his persona (the gate's second
+// half): the tree's proven give, callouts' CalloutGiveWeapon
+// arguments (250 rounds, not forced into hand, equipped).
+// Only ever called at a shoot resolution, on the stop's own
+// driver, before any funnel runs.
+void StopScenarioArmDriver(Ped drv) {
+    if (!g_sn.giveWeapon) return;
+    WEAPON::GIVE_WEAPON_TO_PED(drv, kScenarioWeapon, 250, false,
+                               true);
+}
+// Flee by car, executed: the stop funnel, then the flee task,
+// then the pursuit latch — the shipped order, factored out
+// of the roll so the wanted branch, the residual draw, the
+// shoot outcome's car branch and a degraded shoot all run
+// the one path. Returns the latch's verdict (the car-fire
+// hand-over needs it).
+bool StopScenarioFleeCar(Ped drv, Vehicle veh, int32_t fleeSlot) {
+    StopEnd(kStopFled);
+    if (drv && veh && ENTITY::DOES_ENTITY_EXIST(drv) &&
+        ENTITY::DOES_ENTITY_EXIST(veh)) {
+        // TASK_VEHICLE_DRIVE_WANDER at 30.0 on
+        // DRIVINGMODE_AVOIDCARS (786469): the original's only
+        // flee call (the original's hidden-reveal flee, line 534)
+        // — the same call at 20-45 fills its callouts' fleeing
+        // drivers.
+        TASK::TASK_VEHICLE_DRIVE_WANDER(drv, veh, 30.0f, 786469);
+        // Pursuit latch point 1 (PURSUIT.md): the pursuit
+        // ADOPTS the fleeing pair the roll just tasked —
+        // disposes its own starting cleanup/tasks (it owns
+        // nothing yet), fills its ack/gates/publisher frame,
+        // and Backup's beat takes over the chase from here.
+        // A refused latch (another pursuit already live)
+        // leaves a plain wander flee exactly as before.
+        return PursuitStartFromStop(drv, veh, fleeSlot);
+    }
+    return false;
+}
+// The flee-foot sequence's arming (defined with its
+// machine below, beside the shoot-foot sequence; both
+// scenario funnels are its callers).
+void StopFleeFootArm(Ped drv, Vehicle veh);
+// Flee on foot, executed: the stop funnel, then the
+// exit-confirmed sequence. The leave call is the original's
+// driver-out order (the original's LSPDNX_TRAFFIC_ORDER_OUT,
+// default flags); the flee call is its callouts' own
+// foot-flee, argument for argument (TASK_SMART_FLEE_PED
+// (ped, PLAYER_PED_ID(), 100.0, -1, FALSE, FALSE)) — but
+// the two are NOT issued as a pair, and never could be:
+// every scripted task reaches the ped as a queued
+// CEventScriptCommand, and a second delivery flushes the
+// first's still-queued event before the ped's next
+// intelligence update (CScriptPeds::GivePedScriptedTask —
+// the F5 finding), so the shipped back-to-back pair always
+// discarded the leave and left a still-seated driver to
+// smart flee's own vehicle-vs-foot start decision — for
+// vehicle-capable drivers, he simply drove off under a
+// fleefoot journal entry. The tasks are therefore issued
+// one at a time under supervision: StopEnd runs (its fled
+// end issues no task to the driver — the seated release is
+// excluded for kStopFled, and its CLEAR_PED_TASKS is
+// synchronous), then the sequence arms: the leave alone,
+// and the flee only once the supervisor's exit poll sees
+// him out of the car (or the bounded window expires — the
+// degradation is documented at StopFleeFootTick). The car
+// stays where it stopped; StopEnd already released it with
+// the stop's teardown, and the game despawns it normally.
+void StopScenarioFleeFoot(Ped drv, Vehicle veh) {
+    StopEnd(kStopFled);
+    if (drv && ENTITY::DOES_ENTITY_EXIST(drv))
+        StopFleeFootArm(drv, veh);
+}
+// The shoot-then-flee sequence's arming (defined with its
+// machine below the roll; the roll is its only caller).
+void StopShootFootArm(Ped drv, Vehicle veh);
+// Returns true when the arrival's ordinary course is
+// consumed — the driver fled (the stop ended inside StopEnd)
+// or a standoff began (the stop continues, in the standoff
+// state) — and the caller must not announce the arrival or
+// touch the stop's course afterwards.
 bool StopScenarioRoll() {
     Pullover& s = g_stop;
     if (FleetTestActive()) return false;
-    // Fail closed to Comply: without the RNG or either flee task
-    // family, the arrival proceeds exactly as it did before the
-    // roll existed — a missing native can never strand a stop,
-    // and the log line says the roll was skipped.
     if (!g_sn.randomInt || !g_sn.driveWander || !g_sn.smartFlee ||
         !g_sn.leaveVeh) {
         StopLogCp("scenario=comply (unprobed)");
-        // The arrival is still judged — as a comply (section
-        // 16): every arrival leaves exactly one EV_SCENARIO.
         PushEvent(LxApi::EV_SCENARIO, kScenarioComply,
                   int32_t(s.driver));
         return false;
     }
-    const int32_t roll = MISC::GET_RANDOM_INT_IN_RANGE(0, 100);
-    if (roll >= kScenarioFleeTotalPct) {
-        StopLogCp("scenario=comply");
-        PushEvent(LxApi::EV_SCENARIO, kScenarioComply,
-                  int32_t(s.driver));
-        return false;
+    // The stop's own resolved truths, validated the
+    // StopCountStopped way (slot in range, record used, the
+    // record ready, the record's ped IS this driver): wanted
+    // is the persona's flag; carries and the firearm licence
+    // are the persona's firearm fields (stamped at
+    // generation from the seed). An unlinked or
+    // not-yet-generated persona reads clean — no condition
+    // can fire on a driver the stop doesn't know.
+    bool wanted = false, carries = false, licensed = false;
+    if (s.personaSlot >= 0 && s.personaSlot < 16) {
+        const PersonaRec& p = g_core.personas[s.personaSlot];
+        if (p.used && p.ready && p.ped == s.driver) {
+            wanted = p.wanted != 0;
+            carries = p.carries != 0;
+            licensed = p.firearmLicensed != 0;
+        }
     }
-    // Capture before the funnel: StopEnd zeroes the stop.
+    // Captured before any funnel runs (the section 13
+    // invariant: StopEnd zeroes the stop).
     const Ped drv = s.driver;
     const Vehicle veh = s.veh;
     const int32_t fleeSlot = s.personaSlot;
-    Notify("Driver fled!");
-    if (roll < kScenarioFleeVehPct) {
-        // Flee by car: the original's own flee call, verbatim —
-        // TASK_VEHICLE_DRIVE_WANDER at 30.0 on DRIVINGMODE_AVOIDCARS
-        // (the original's hidden-reveal flee, line 534; the same
-        // call at 20–45 fills its callouts' fleeing drivers).
-        StopLogCp("scenario=fleeveh");
-        PushEvent(LxApi::EV_SCENARIO, kScenarioFleeVeh, int32_t(drv));
-        StopEnd(kStopFled);
-        if (drv && veh && ENTITY::DOES_ENTITY_EXIST(drv) &&
-            ENTITY::DOES_ENTITY_EXIST(veh)) {
-            TASK::TASK_VEHICLE_DRIVE_WANDER(drv, veh, 30.0f,
-                                            786469); // AVOIDCARS
-            // Pursuit latch point 1 (PURSUIT.md): the pursuit
-            // ADOPTS the fleeing pair the roll just tasked — the
-            // roll, the stop and this wander call are untouched;
-            // the pursuit takes ownership of the chase from
-            // here (its phase-1 profile matches this task, so
-            // the handover is invisible until the phase climbs).
-            PursuitStartFromStop(drv, veh, fleeSlot);
+    const int32_t gate = ScenarioClassify(wanted, carries, licensed);
+    if (gate == kScenarioShoot) {
+        // THE SHOOT OUTCOME. Degradation, stated once: the
+        // gate fired (he carries, and a reason stands), but
+        // a branch whose natives are unprobed cannot be
+        // executed — it degrades to the deterministic
+        // flee-by-car the wanted branch runs, journalled as
+        // what actually happened (a = 1), never as a shoot
+        // outcome that did not occur. (On the carry leg
+        // alone — unlicensed, not wanted — the same
+        // flee-by-car carries him: it is the only flee the
+        // funnel offers a seated driver whose shoot branch
+        // cannot run.)
+        const bool shootProbed = g_sn.giveWeapon;
+        const int32_t branch =
+            shootProbed
+                ? ScenarioShootBranch(
+                      MISC::GET_RANDOM_INT_IN_RANGE(0, 100))
+                : -1;
+        if (!shootProbed ||
+            (branch == kShootBranchFoot && !g_sn.shootAt) ||
+            (branch == kShootBranchStandoff && !g_sn.aimGun)) {
+            StopLogCp("scenario=fleeveh (shoot unprobed)");
+            PushEvent(LxApi::EV_SCENARIO, kScenarioFleeVeh,
+                      int32_t(drv));
+            Notify("Driver fled!");
+            StopScenarioFleeCar(drv, veh, fleeSlot);
+            return true;
         }
-    } else {
-        // Flee on foot: out of the car, then run. The leave call
-        // is the original's driver-out order (the original's
-        // LSPDNX_TRAFFIC_ORDER_OUT, default flags); the flee call
-        // is its callouts' own foot-flee, argument for argument
-        // (TASK_SMART_FLEE_PED(ped, PLAYER_PED_ID(), 100.0, -1,
-        // FALSE, FALSE)) — smart flee exits a vehicle it finds
-        // the ped still seated in, so the pair lands him out and
-        // running on either task resolution order. The car stays
-        // where it stopped; StopEnd already released it with the
-        // stop's teardown, and the game despawns it normally.
-        StopLogCp("scenario=fleefoot");
-        PushEvent(LxApi::EV_SCENARIO, kScenarioFleeFoot, int32_t(drv));
-        StopEnd(kStopFled);
-        if (drv && ENTITY::DOES_ENTITY_EXIST(drv)) {
-            if (veh && ENTITY::DOES_ENTITY_EXIST(veh))
-                TASK::TASK_LEAVE_VEHICLE(drv, veh, 0);
-            Ped player = 0;
-            if (PlayerReady(player))
-                TASK::TASK_SMART_FLEE_PED(drv, player, 100.0f, -1,
-                                          false, false);
+        PushEvent(LxApi::EV_SCENARIO, kScenarioShoot, int32_t(drv));
+        StopScenarioArmDriver(drv);
+        if (branch == kShootBranchCar) {
+            StopLogCp("scenario=shoot car");
+            // Only the flee is claimed at selection (audit
+            // Finding 1): the shots-fired line is the
+            // pursuit observation watch's to post, at first
+            // observed firing — if the latch fails or the
+            // drive-by never fires, no shots claim is made.
+            Notify("Driver fled!");
+            if (StopScenarioFleeCar(drv, veh, fleeSlot))
+                PursuitAdoptCarFire(drv);
+            else
+                StopLogCp("scenario=shoot car (no pursuit "
+                          "latch - fire unowned)");
+            return true;
         }
+        if (branch == kShootBranchFoot) {
+            StopLogCp("scenario=shoot foot");
+            StopEnd(kStopFled);
+            StopShootFootArm(drv, veh);
+            return true;
+        }
+        // The standoff: the stop stays alive. orderedOut is
+        // the branch's own order — it suspends the re-seat
+        // guard and opens the ped context / Stop The Ped
+        // page on him, so the shipped interaction set (Detain
+        // / Arrest included) reaches him exactly as it
+        // reaches an ordered-out driver. His weapon-damage
+        // record is cleared at the start so the supervision's
+        // damaged-by reading can only mean a shot taken
+        // DURING the standoff.
+        StopLogCp("scenario=shoot standoff");
+        Notify("Driver aiming a weapon!");
+        s.orderedOut = true;
+        s.standoff = 1;
+        s.standoffSince = MISC::GET_GAME_TIMER();
+        s.standoffAt = s.standoffSince;
+        if (g_sn.dmgClear)
+            WEAPON::CLEAR_PED_LAST_WEAPON_DAMAGE(drv);
+        if (veh && ENTITY::DOES_ENTITY_EXIST(veh))
+            TASK::TASK_LEAVE_VEHICLE(drv, veh, 0);
+        return true;
     }
+    if (gate == kScenarioFleeVeh) {
+        // Wanted: flee by car, deterministic — no dice.
+        StopLogCp("scenario=fleeveh (wanted)");
+        PushEvent(LxApi::EV_SCENARIO, kScenarioFleeVeh,
+                  int32_t(drv));
+        Notify("Driver fled!");
+        StopScenarioFleeCar(drv, veh, fleeSlot);
+        return true;
+    }
+    // The residual dice (INVENTED 3%, split 2.4 / 0.6): the
+    // per-mille draw the split's granularity needs.
+    const int32_t outcome = ScenarioResidualOutcome(
+        MISC::GET_RANDOM_INT_IN_RANGE(0, 1000));
+    if (outcome == kScenarioComply) {
+        StopLogCp("scenario=comply");
+        PushEvent(LxApi::EV_SCENARIO, kScenarioComply, int32_t(drv));
+        return false;
+    }
+    if (outcome == kScenarioFleeVeh) {
+        StopLogCp("scenario=fleeveh");
+        PushEvent(LxApi::EV_SCENARIO, kScenarioFleeVeh,
+                  int32_t(drv));
+        Notify("Driver fled!");
+        StopScenarioFleeCar(drv, veh, fleeSlot);
+        return true;
+    }
+    StopLogCp("scenario=fleefoot");
+    PushEvent(LxApi::EV_SCENARIO, kScenarioFleeFoot, int32_t(drv));
+    Notify("Driver fled!");
+    StopScenarioFleeFoot(drv, veh);
     return true;
 }
-
+// ----- Shoot-then-flee sequence (section 15 addition) -------------------------
+// The foot branch's beats need an owner after the stop has
+// ended (the funnel runs at resolution; the exit, the shots
+// and the flee are seconds apart), so the branch arms this
+// small file-scope machine — the StopServiceTick shape (a
+// departing responder finishing after its stop has ended),
+// ticked every frame from PulloverTick through
+// StopScenarioTick. One sequence at a time: a stop is a
+// singleton, and the sequence's few seconds are shorter than
+// any new stop's road to its own arrival.
+struct StopShootFootSeq {
+    bool active = false;
+    Ped ped = 0;
+    Vehicle veh = 0;
+    Ped officer = 0;
+    int32_t stage = 0; // 0 exiting, 1 the fire window running
+    int32_t at = 0;    // stage entry time
+    // Stage 1: firing observed (the audit fix's witness —
+    // the shots-fired line posts on this, never on issuance).
+    bool shotsSeen = false;
+};
+StopShootFootSeq g_shootFoot;
+constexpr int32_t kShootFootExitTimeoutMs = 3500;
+constexpr int32_t kShootFootFireMs = 2500;  // the shoot task's Time
+constexpr int32_t kShootFootSettleMs = 750; // margin past it
+void StopShootFootArm(Ped drv, Vehicle veh) {
+    Ped officer = 0;
+    PlayerReady(officer);
+    g_shootFoot.active = true;
+    g_shootFoot.ped = drv;
+    g_shootFoot.veh = veh;
+    g_shootFoot.officer = officer;
+    g_shootFoot.stage = 0;
+    g_shootFoot.at = MISC::GET_GAME_TIMER();
+    g_shootFoot.shotsSeen = false;
+    if (veh && ENTITY::DOES_ENTITY_EXIST(veh))
+        TASK::TASK_LEAVE_VEHICLE(drv, veh, 0);
+}
+void StopShootFootFlee() {
+    // The flee issuance alone. On the confirmed path he is
+    // already out (stage 0's exit poll saw him clear), so
+    // smart flee's start takes its on-foot branch. On the
+    // timeout path he is still seated, and nothing here
+    // guarantees the exit: tasks cannot be sequenced by
+    // issuing them back-to-back (a later script-task
+    // delivery flushes an earlier one still queued — the
+    // F5 finding), so no leave is paired with this call;
+    // the seated smart flee decides vehicle-vs-foot at its
+    // own start and may drive. That is the documented
+    // degradation the timeout accepts — not a guaranteed
+    // foot flee.
+    StopShootFootSeq& q = g_shootFoot;
+    if (q.ped && ENTITY::DOES_ENTITY_EXIST(q.ped) &&
+        g_sn.smartFlee) {
+        Ped officer = q.officer;
+        if (!officer || !ENTITY::DOES_ENTITY_EXIST(officer))
+            PlayerReady(officer);
+        if (officer)
+            TASK::TASK_SMART_FLEE_PED(q.ped, officer, 100.0f, -1,
+                                      false, false);
+    }
+    q.active = false;
+}
+void StopShootFootTick(int32_t now) {
+    StopShootFootSeq& q = g_shootFoot;
+    if (!q.active) return;
+    if (!q.ped || !ENTITY::DOES_ENTITY_EXIST(q.ped) ||
+        PED::IS_PED_DEAD_OR_DYING(q.ped, true)) {
+        q.active = false;
+        return;
+    }
+    // Custody owns him the beat an entry exists (a tackle
+    // mid-sequence): the sequence stands down and issues
+    // nothing more.
+    if (CustodyHasEntry(q.ped)) {
+        q.active = false;
+        return;
+    }
+    if (q.stage == 0) {
+        const bool out =
+            g_p2n.inAnyVeh && !PED::IS_PED_IN_ANY_VEHICLE(q.ped, false);
+        if (!out && now - q.at < kShootFootExitTimeoutMs) return;
+        if (out && g_sn.shootAt && q.officer &&
+            ENTITY::DOES_ENTITY_EXIST(q.officer) &&
+            !PED::IS_PED_DEAD_OR_DYING(q.officer, true)) {
+            // FIRING_TYPE_DEFAULT (0): the game's plain aimed
+            // shot — the duration is the task's own Time.
+            // Issuance proves nothing about a bullet fired
+            // (audit Finding 2): no line posts here — stage 1
+            // watches for observed firing and posts then.
+            TASK::TASK_SHOOT_AT_ENTITY(q.ped, q.officer,
+                                       kShootFootFireMs, 0);
+            q.stage = 1;
+            q.at = now;
+            return;
+        }
+        // Still seated at the timeout, or nobody to shoot at:
+        // the branch degrades to the plain flee it was always
+        // going to become.
+        StopLogCp("scenario=shoot foot (no shots - fled)");
+        Notify("Driver fled!");
+        StopShootFootFlee();
+        return;
+    }
+    // Stage 1: the fire window runs, then he breaks. The
+    // shots-fired line is observation-gated (audit Finding
+    // 2): this tick runs every frame, so the witness —
+    // IS_PED_SHOOTING, the standoff watch's own native — is
+    // polled at frame rate on the one firing ped, inside the
+    // window the task already has. The window's bounds do
+    // not move for the watch: observed or not, he breaks at
+    // the same beat he always did, and an unobserved window
+    // closes with no shots claim ever posted.
+    if (!q.shotsSeen && g_sn.isShooting &&
+        PED::IS_PED_SHOOTING(q.ped)) {
+        q.shotsSeen = true;
+        Notify("Shots fired!");
+        StopLogCp("scenario=shoot foot (shots observed)");
+    }
+    if (now - q.at >= kShootFootFireMs + kShootFootSettleMs) {
+        if (!q.shotsSeen)
+            StopLogCp("scenario=shoot foot (shots unobserved)");
+        Notify("Driver fled!");
+        StopShootFootFlee();
+    }
+}
+// ----- Flee-foot exit sequence (F5 remedy, 2026-10-30) ------------------------
+// The plain flee-foot outcome's beats need the same
+// outliving owner the shoot branch's do: the funnel runs
+// StopEnd FIRST (the stop is gone, g_stop zeroed), and the
+// exit it must wait for takes a second or two past that.
+// So the sequence is a file-scope machine of the
+// StopShootFootSeq shape, ticked every frame from
+// PulloverTick through StopScenarioTick — it is not stop
+// state and StopEnd cannot tear it down. One sequence at a
+// time, on the shoot machine's own argument: a stop is a
+// singleton, and the window is 3.5 s. The decision per
+// beat is the shared pure gate (FleeExitGate, above):
+// custody / death / disappearance stop it issuing nothing;
+// a confirmed exit issues the flee; the window expiring
+// still seated issues it degraded.
+struct StopFleeFootSeq {
+    bool active = false;
+    Ped ped = 0;
+    Vehicle veh = 0;
+    Ped officer = 0;
+    int32_t at = 0; // arm time (the leave's issue time)
+};
+StopFleeFootSeq g_fleeFoot;
+// The bounded window: the existing 3,500 ms exit precedent
+// — kShootFootExitTimeoutMs, the shoot-foot sequence's
+// budget for this same exit.
+constexpr int32_t kFleeFootExitTimeoutMs = 3500;
+void StopFleeFootArm(Ped drv, Vehicle veh) {
+    Ped officer = 0;
+    PlayerReady(officer);
+    g_fleeFoot.active = true;
+    g_fleeFoot.ped = drv;
+    g_fleeFoot.veh = veh;
+    g_fleeFoot.officer = officer;
+    g_fleeFoot.at = MISC::GET_GAME_TIMER();
+    // The leave, ALONE: nothing else in this frame issues a
+    // scripted task to the driver after this call (the arm
+    // is the funnel's last act), so the queued leave event
+    // is the only script-command event he carries into his
+    // next intelligence update — it cannot be flushed by a
+    // sibling issue, and the flee is not issued until a
+    // later tick's poll resolves, long after the leave has
+    // been processed.
+    if (veh && ENTITY::DOES_ENTITY_EXIST(veh))
+        TASK::TASK_LEAVE_VEHICLE(drv, veh, 0);
+}
+void StopFleeFootTick(int32_t now) {
+    StopFleeFootSeq& q = g_fleeFoot;
+    if (!q.active) return;
+    const bool alive = q.ped && ENTITY::DOES_ENTITY_EXIST(q.ped) &&
+                       !PED::IS_PED_DEAD_OR_DYING(q.ped, true);
+    // Custody owns him the beat an entry exists (a tackle
+    // mid-exit): read BEFORE the exit poll and the timeout,
+    // so a claim on any beat of the window — including the
+    // beat the exit confirms or the window expires — ends
+    // the sequence with the flee never issued: the remedy
+    // does not override an arrest.
+    const bool custody = alive && CustodyHasEntry(q.ped);
+    const bool out = alive && !custody && g_p2n.inAnyVeh &&
+                     !PED::IS_PED_IN_ANY_VEHICLE(q.ped, false);
+    const int32_t gate = FleeExitGate(alive, custody, out,
+                                      now - q.at,
+                                      kFleeFootExitTimeoutMs);
+    if (gate == kExitGateWait) return;
+    q.active = false;
+    if (gate == kExitGateStop) {
+        if (custody)
+            StopLogCp("scenario=fleefoot (exit aborted - "
+                      "custody claim)");
+        return; // death / disappearance stand down silently,
+                // as the shoot-foot sequence's do
+    }
+    // TIMEOUT DEGRADATION, stated plainly: when the gate
+    // reads kExitGateFleeLate he is STILL SEATED at the
+    // window's expiry. The flee is issued anyway — a live
+    // escape beats a suspect stranded in a released car
+    // with no task — and smart flee's own start then
+    // decides vehicle-vs-foot on the seat he is in: it may
+    // choose vehicle escape. The fallback is NOT a
+    // guaranteed foot flee; the stations line below records
+    // which path ran, at a glance.
+    if (g_sn.smartFlee) {
+        Ped officer = q.officer;
+        if (!officer || !ENTITY::DOES_ENTITY_EXIST(officer))
+            PlayerReady(officer);
+        if (officer)
+            TASK::TASK_SMART_FLEE_PED(q.ped, officer, 100.0f,
+                                      -1, false, false);
+    }
+    StopLogCp(gate == kExitGateFlee
+                  ? "scenario=fleefoot (exit confirmed)"
+                  : "scenario=fleefoot (exit timeout - vehicle "
+                    "escape possible)");
+}
+// ----- Aim standoff supervision (section 15 addition) -------------------------
+// Conditions, never chances (the pass's idiom; the reference
+// numbers are the game's own aimed-at reaction —
+// docs/STP-FLEE-SOURCE-PASS.md sections 1.3 / 2.4): a
+// bounded hold window, and the reaction's own 2 m close
+// range as the submit distance.
+constexpr int32_t kStandoffHoldMs = 12000;
+constexpr float kStandoffSubmitDist = 2.0f;
+bool StopStandoffActive() { return g_stop.standoff != 0; }
+void StopStandoffEnd() { // state only — exits own the tasks
+    Pullover& s = g_stop;
+    s.standoff = 0;
+    s.standoffAt = 0;
+    s.standoffSince = 0;
+}
+void StopStandoffTick(Ped officer, bool ready, int32_t now) {
+    Pullover& s = g_stop;
+    if (s.standoff == 0 || s.phase != 2) return;
+    if (now - s.standoffAt < kStopSuperviseMs) return;
+    s.standoffAt = now;
+    const Ped drv = s.driver;
+    if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv) ||
+        PED::IS_PED_DEAD_OR_DYING(drv, true)) {
+        // Gone or down: nothing to supervise (the stop's own
+        // target-lost path ends the stop on its next beat).
+        StopStandoffEnd();
+        return;
+    }
+    // Custody owns him the beat an entry exists — Detain,
+    // Arrest, the tackle: the standoff stands down and
+    // custody's own tasking (already issued by the verb) owns
+    // the ped from here. Nothing is cleared — clearing would
+    // fight the verb's tasks.
+    if (CustodyHasEntry(drv)) {
+        StopStandoffEnd();
+        return;
+    }
+    if (!ready || !officer) return; // the beats resume when he is
+    // FIRST SHOT, watched on every beat of both stages (he has
+    // the gun in hand from the exit on): a shot answer
+    // outranks every no-shot exit on the same beat.
+    Ped shooter = 0;
+    if (g_sn.isShooting && PED::IS_PED_SHOOTING(officer))
+        shooter = officer;
+    if (!shooter) {
+        Ped crew = 0;
+        if (BackupCrewShooting(crew)) shooter = crew;
+    }
+    if (!shooter && g_sn.damagedByWeapon &&
+        WEAPON::HAS_PED_BEEN_DAMAGED_BY_WEAPON(drv, 0, 0))
+        // A round already found him between polls (the record
+        // was cleared at the standoff's start, so this can
+        // only be a shot taken during it): the officer is the
+        // answer's target when no firer was caught in the act.
+        shooter = officer;
+    if (shooter) {
+        // Return fire: callouts' combat call, verbatim
+        // arguments — the combat task owns him now (whether
+        // he stands and fights or breaks is the task's own
+        // business, the game's division); the standoff ends.
+        StopLogCp("standoff=return fire");
+        Notify("Shots fired!");
+        StopStandoffEnd();
+        if (g_sn.combatPed)
+            TASK::TASK_COMBAT_PED(drv, shooter, 0, 16);
+        return;
+    }
+    if (s.standoff == 1) {
+        // Exiting: the leave task owns him until he stands
+        // clear (the section 18 code's own out test).
+        if (!StopDriverOut()) {
+            if (now - s.standoffSince > kShootFootExitTimeoutMs) {
+                // He never got out (a blocked door, a wedged
+                // car): the branch cannot hold from a seat —
+                // degrade to the flee-by-car his wanted state
+                // already earned, through the one funnel.
+                StopLogCp("standoff=fled car (no exit)");
+                Notify("Driver fled!");
+                StopScenarioFleeCar(drv, s.veh, s.personaSlot);
+            }
+            return;
+        }
+        s.standoff = 2; // the aim goes up on this same beat
+    }
+    // NO-SHOT EXITS. The officer closing inside the reaction's
+    // own 2 m: he submits — the detain presentation (custody's
+    // hands-up call: driver, -1 duration, the officer faced,
+    // -1, reserved 0), after which the shipped Detain/Arrest
+    // verbs land on him exactly as on any ordered-out driver.
+    // The stop stays live and orderedOut stays set; once the
+    // state clears, the hold's ped form keeps him standing.
+    const Vector3 dp = ENTITY::GET_ENTITY_COORDS(drv, false);
+    const Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, false);
+    if (StopDist2D(dp, op) <= kStandoffSubmitDist) {
+        StopLogCp("standoff=submit");
+        StopStandoffEnd();
+        if (g_cun.handsUp)
+            TASK::TASK_HANDS_UP(drv, -1, officer, -1, 0);
+        return;
+    }
+    // The bounded hold expires with nobody fired and the
+    // officer not closed: he breaks and runs, through the
+    // shipped flee-foot funnel (no second EV_SCENARIO — the
+    // arrival's one event already stands).
+    if (now - s.standoffSince >= kStandoffHoldMs) {
+        StopLogCp("standoff=fled (hold expired)");
+        Notify("Driver fled!");
+        StopScenarioFleeFoot(drv, s.veh);
+        return;
+    }
+    // HOLD: the felony stop's own aim maintenance — re-issue
+    // on the supervision beat (its guards re-task at the same
+    // 1000 ms; a single long issue could die silently with
+    // nothing watching it).
+    if (g_sn.aimGun)
+        TASK::TASK_AIM_GUN_AT_ENTITY(drv, officer, 1000, false);
+}
+// The scenario machines' per-frame entry (PulloverTick calls
+// it in every phase, beside the stop's own services): the
+// shoot-then-flee sequence outlives its stop by design, the
+// standoff lives inside one.
+void StopScenarioTick(Ped ped, bool ready, int32_t now) {
+    StopShootFootTick(now);
+    StopFleeFootTick(now);
+    if (g_stop.phase == 2 && g_stop.standoff != 0)
+        StopStandoffTick(ped, ready, now);
+}
 // LSPDFR's hard-stop fallback, entered from supervision or the
 // timeout: the car is forced to a halt where it sits and the stop
 // moves to the stopped hold — the driver stays seated (the hold
@@ -1303,7 +2016,8 @@ void StopHardStop() {
     // driver never first hears "Vehicle stopped". The persona
     // count (section 16) runs first of all, so a flee counts too.
     StopCountStopped();
-    if (StopScenarioRoll()) return; // fled: the stop ended inside
+    if (StopScenarioRoll()) return; // arrival consumed (fled, or
+                                    // a standoff began)
     Notify("Vehicle stopped");
 }
 
@@ -1317,7 +2031,8 @@ void StopArrived() {
     // (section 15): once per arrival at Stopped, before the
     // arrival is announced — the count first, so a flee counts.
     StopCountStopped();
-    if (StopScenarioRoll()) return; // fled: the stop ended inside
+    if (StopScenarioRoll()) return; // arrival consumed (fled, or
+                                    // a standoff began)
     Notify("Vehicle stopped");
 }
 
@@ -2304,10 +3019,32 @@ void StopFrisk() {
         Notify("Frisk - stand by the driver");
         return;
     }
-    if (!SubFriskFound() && g_sn.randomInt &&
-        MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < 25) {
-        SubFriskFound() = true;
-        SubFriskItem() = MISC::GET_RANDOM_INT_IN_RANGE(0, kClPatDrawCount);
+    // Illegal-carry discovery (2026-10-30, IDCARD-AUDIT
+    // Item 2): inside the shipped roll/latch structure — the
+    // one 25% roll, no second draw — a successful roll on an
+    // unlicensed carrier finds his firearm (item 0) instead
+    // of drawing. The marker flag is local to this press and
+    // set on the truth branch ONLY, so the log's
+    // firearm=unlicensed marker can never ride a random
+    // item-0 draw. Knowledge only: nothing is filed, flagged
+    // or written by the discovery.
+    bool firearmFind = false;
+    if (!SubFriskFound() && g_sn.randomInt) {
+        const bool rollSucceeded =
+            MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < 25;
+        PersonaRec* p = SubjectPersona();
+        const bool pReady = p && p->ready;
+        if (FriskFirearmFind(pReady ? p->carries : 0,
+                              pReady ? p->firearmLicensed : 0,
+                              rollSucceeded)) {
+            SubFriskFound() = true;
+            SubFriskItem() = 0;
+            firearmFind = true;
+        } else if (rollSucceeded) {
+            SubFriskFound() = true;
+            SubFriskItem() =
+                MISC::GET_RANDOM_INT_IN_RANGE(0, kClPatDrawCount);
+        }
     }
     StrBuf msg;
     msg.Add("Frisk: ");
@@ -2319,7 +3056,8 @@ void StopFrisk() {
     const uint32_t m = SubjectLogModel();
     StopLogFrisk(m ? VehicleModelKey(m) : nullptr, m, SubFriskFound(),
                  SubFriskFound() ? kClPatItems[SubFriskItem()].name
-                                 : nullptr);
+                                 : nullptr,
+                 firearmFind);
 }
 // The vehicle-search item pool. Section 18 put the search on
 // this page as one whole-car roll behind its own near-car gate;

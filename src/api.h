@@ -69,7 +69,7 @@ enum EventType {
     EV_SNAPSHOT_RESTORED = 5, // a = 1 ok, b = boot recovery 0/1
     EV_STOP_STARTED = 6,    // a = driver ped, b = persona slot (-1 = pool full, unlinked)
     EV_STOP_ENDED = 7,      // a = StopEndWhy value, b = driver ped
-    EV_SCENARIO = 8,        // a = outcome (0 comply, 1 flee by car, 2 flee on foot), b = driver ped
+    EV_SCENARIO = 8,        // a = outcome (0 comply, 1 flee by car, 2 flee on foot, 3 shoot outcome), b = driver ped
     EV_TICKET = 9,          // a = driver ped, b = persona slot (walk-up citation, phase 3 section 17)
     // Stop The Ped outcomes (phase 3 section 18): a = driver ped,
     // b = result code per event (clean/negative is always 0).

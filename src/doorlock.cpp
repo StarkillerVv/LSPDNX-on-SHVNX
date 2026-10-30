@@ -67,10 +67,67 @@
 // (the original DoorLock's native; dev_ng commands_object.sch) and
 // SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE — the native the OAI helper
 // OAI_SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE wraps (by-hash
-// 0x82ef7f252a48dc41 in oai/natives.sc) — so streamed and unstreamed
-// doors both take the state. No door-system hash is ever needed from
-// this side: both patterns key on model + position, and the station
-// doors the station pass opens are ordinary catalog doors here.
+// 0x82ef7f252a48dc41 in oai/natives.sc). No door-system hash is ever
+// needed from this side: both patterns key on model + position, and
+// the station doors the station pass opens are ordinary catalog
+// doors here.
+//
+// What each pattern actually does at the engine layer (build 2699
+// source pass, docs/DOORLOCK-EMS-SOURCE-PASS.md §1.3 — the earlier
+// "both patterns so both kinds of door take the state" reading was
+// wrong about the mechanism, and D-2 corrects the record here):
+//   * SET_STATE_OF_CLOSEST_DOOR_OF_TYPE writes NO door-system
+//     record at all (its ChangeDoorStateForScript runs with
+//     addToLockedMap=false). Its whole effect is the immediate
+//     ScriptDoorControl on whatever it finds now — or, for an
+//     unstreamed door, the placement dummy's IS_FIXED flag.
+//   * SET_LOCKED_UNSTREAMED_IN_DOOR_OF_TYPE is the record-writing
+//     pattern (addToLockedMap=true): a found live door writes the
+//     locked-map record from the entity's actual position; a door
+//     not found at all falls back to CDoorSystem::SetLocked. But
+//     a door found as its placement dummy returns SUCCESS after
+//     setting only the dummy's IS_FIXED flag, so the fallback
+//     never runs for it (finding D-3) — no target ratio, unsprung
+//     or auto-rate record exists for an unstreamed apply.
+//   * The engine never re-applies locked-map entries per frame:
+//     CDoorSystem::Update iterates only the registration map
+//     (ms_doorMap), which v5 never touches. So the enforcement
+//     pass below is NOT redundancy on top of the natives — it is
+//     v5's persistence mechanism for streamed doors, and removing
+//     it would leave a streamed door's state exactly as durable
+//     as the last locked-map record and nothing more (D-2).
+//
+// DoorLock fixes (2026-10-30, on StarkillerVv's order; report:
+// docs/DOORLOCK-FIXES-REPORT.md) — v5-level remedies for the
+// source pass's by-construction findings, D-4 (default-unlock
+// overriding authored startsLocked) excluded as his policy:
+//   D-1  the engine's locked map keys on position only (1 m x/y
+//        cells, 4 m z buckets, no model), so two v5 records can
+//        share one engine record. v5 now computes the engine cell
+//        per record, detects the sharing at record time and logs
+//        it — the records no longer silently claim independence.
+//   D-3  a record tracks whether its state has ever been fully
+//        applied to the LIVE door (Entry::liveApplied); applies
+//        that land while the door is unstreamed write only the
+//        dummy flag, and the first enforcement visit that resolves
+//        the door live lands the full both-pattern apply at once,
+//        not on the 1 s cadence.
+//   D-5  a split pair (two pair-like records holding opposite
+//        states after a fan miss) is now DETECTED over the record
+//        table by the enforcement pass and logged by name, instead
+//        of being maintained invisibly; the fan itself is
+//        strengthened (below) so fewer splits form. Automated
+//        re-sync is NOT implemented: which leaf's state should
+//        win is a ruling the pass does not make.
+//   D-6  v5's identity resolution and the natives' can pick
+//        different doors in a dense same-model run. Enforcement
+//        now resolves the record's live object first (the sphere
+//        tick's pattern), verifies its key, and applies at the
+//        object's LIVE coords, so the native's closest-match is
+//        centred on the intended leaf; the toggle path does the
+//        same with the target's live coords under the fan's own
+//        identity guards. Unresolved records keep the shipped
+//        coords apply (the unstreamed path D-3 tracks).
 //
 // State policy (StarkillerVv, 2026-10-17): doors are UNLOCKED BY
 // DEFAULT, and a state the player sets is remembered. The first
@@ -114,6 +171,25 @@
 // both. First-acquisition adoption died with the sweep: a fresh
 // pair's leaves share state from the first toggle that fans.
 //
+// Fan acceptance (2026-10-30 fix, source pass §1.4): shipped v5
+// accepted ANY catalog hit on either probe as the partner. The
+// game's own pairing test is stricter — an expected partner
+// position derived from the leaf's own width, plus orientation
+// tests — and the fan now applies a v5 analogue before a hit may
+// pair: the hit leaf's bounding-box centre must sit at the
+// expected partner distance for the two leaves' engine widths
+// (doorWidth = max(-bboxMin.x, bboxMax.x), the engine's own
+// definition; the accepted band covers both centre-authored and
+// hinge-authored models), close to the fan line, at the targeted
+// leaf's height, and parallel or anti-parallel to it. The probe
+// length also scales with the targeted leaf's width instead of
+// being fixed, so a wide partner is reachable from either side.
+// A hit that fails the test is a single-door toggle whose log
+// line says "rejected" with the hit's model and coords — the
+// failure still names itself, it just no longer pairs. Three-or-
+// more-leaf sets still pair at most two leaves per press (the
+// probe stops at the first hit per side, as shipped).
+//
 // Locked-door sphere (his spec, 2026-10-21): a tracked record
 // with locked=true draws a small semi-transparent WHITE sphere
 // (MARKER_SPHERE) at the door's bounding-box centre while the
@@ -143,6 +219,17 @@ constexpr float kDoorFallbackRange =
     kDoorInteractRange; // his on-foot proximity radius
 constexpr float kDoorSameFloorZ = 1.6f;    // target must share player's floor
 constexpr float kDoorFanLength = 2.8f; // v5 pairing fan probe length
+// (floor and shipped value; the press scales it by the targeted
+// leaf's engine width up to kDoorFanMaxLength — 2026-10-30 fix.)
+constexpr float kDoorFanMaxLength = 5.2f; // scaled fan probe cap
+// Split detection over the record table (D-5, 2026-10-30): two
+// records are pair-like when their centres' horizontal distance
+// sits in [kDoorSplitMinDist, kDoorSplitMaxDist] and their z
+// agrees within kDoorSplitMaxDz. Detection only — it logs; it
+// never writes a state.
+constexpr float kDoorSplitMinDist = 0.3f;
+constexpr float kDoorSplitMaxDist = 3.2f;
+constexpr float kDoorSplitMaxDz = 0.35f;
 // (The v4 pairing constants — kDoorPairMinDist / kDoorPairMaxHoriz /
 // kDoorPairScanRange / kDoorPairRingOffset / kDoorPairRefreshMs —
 // are gone with the sweep they sized; the fan qualifies a partner
@@ -210,6 +297,156 @@ bool DoorModelKnown(uint32_t model) {
 }
 float DoorRound01(float v) { return float(RoundToInt(v * 10.0f)) * 0.1f; }
 
+// ----- 2026-10-30 fix seams (pure, native-free) -------------------
+// Floor to int32 for negative-safe quantization (a plain cast
+// truncates toward zero, which is a ceil for negative values).
+int32_t DoorFloorInt(float v) {
+    const int32_t i = int32_t(v);
+    return float(i) > v ? i - 1 : i;
+}
+
+// D-1: the engine's locked-map cell for a position, replicating
+// CDoorSystem::GenerateHash32's quantization (Door.cpp:5715, read
+// in the source pass): x and y floor to 1 m cells, z floors into
+// 4 m buckets as (floor(z + 0.5) + 200) / 4. The engine adds its
+// constant world-limit offsets before flooring and packs the
+// triple into one hash; v5 compares the triple itself, which is
+// the same-cell relation the packed key encodes (the offsets
+// shift every door's cell by the same whole-cell amount). The
+// key carries NO model: two doors in one cell share one engine
+// record, whichever model each record claims.
+struct DoorCell {
+    int32_t x = 0, y = 0, z = 0;
+};
+DoorCell DoorCellOf(float x, float y, float z) {
+    DoorCell c;
+    c.x = DoorFloorInt(x + 0.5f);
+    c.y = DoorFloorInt(y + 0.5f);
+    c.z = (DoorFloorInt(z + 0.5f) + 200) / 4;
+    return c;
+}
+bool DoorSameCell(float ax, float ay, float az, float bx, float by,
+                  float bz) {
+    const DoorCell a = DoorCellOf(ax, ay, az);
+    const DoorCell b = DoorCellOf(bx, by, bz);
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+// Fan acceptance (source pass §1.4): a fan hit may pair only if
+// the hit leaf's centre geometry matches a partner's. alongAbs /
+// perpAbs are the centre offset along / across the targeted
+// leaf's plane, dzAbs the centre height difference, cosAbs the
+// heading alignment (1 = parallel or anti-parallel), sumW the
+// two leaves' engine widths (max(-bboxMin.x, bboxMax.x) each).
+// The distance band [0.40, 1.25] x sumW covers the two authoring
+// styles: centre-authored leaves stand (wP + wQ) / 2 apart with
+// engine widths of half that each (ratio 1.0); hinge-authored
+// leaves stand the same distance apart with full-width engine
+// widths (ratio 0.5). A lone door down the wall (ratio ~1.4 for
+// two 1 m leaves at the old 2.8 m reach) now fails, as does a
+// perpendicular neighbour (cos ~ 0).
+bool DoorFanAccept(float alongAbs, float perpAbs, float dzAbs,
+                   float cosAbs, float sumW) {
+    if (sumW <= 0.0f) return false;
+    const float ratio = alongAbs / sumW;
+    if (ratio < 0.40f || ratio > 1.25f) return false;
+    if (perpAbs > 0.45f) return false;
+    if (dzAbs > 0.35f) return false;
+    if (cosAbs < 0.85f) return false;
+    return true;
+}
+
+// D-5 split predicate over record geometry: two records are in a
+// split when both are used, their states disagree, and their
+// positions are pair-like (horizontal distance in the split
+// band, z within kDoorSplitMaxDz). Pure over the record fields —
+// the enforcement pass feeds it real entries, the self-test
+// feeds it synthetic ones.
+struct DoorRecGeom {
+    bool used = false;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool locked = false;
+};
+bool DoorRecordsAreSplit(const DoorRecGeom& a, const DoorRecGeom& b) {
+    if (!a.used || !b.used) return false;
+    if (a.locked == b.locked) return false;
+    const float dz = a.z - b.z;
+    if (dz > kDoorSplitMaxDz || dz < -kDoorSplitMaxDz) return false;
+    const float dx = a.x - b.x, dy = a.y - b.y;
+    const float dh2 = dx * dx + dy * dy;
+    return dh2 >= kDoorSplitMinDist * kDoorSplitMinDist &&
+           dh2 <= kDoorSplitMaxDist * kDoorSplitMaxDist;
+}
+
+// Counted self-tests for the three seams above (one Check2 each
+// in selftest.cpp; the catalog test stays its own check).
+bool DoorLockCellSelfTest() {
+    // Same cell: sub-metre x/y wobble, z inside one 4 m bucket.
+    if (!DoorSameCell(100.2f, 200.3f, 10.0f, 100.4f, 200.1f, 11.4f))
+        return false;
+    // z across a bucket boundary (10.0 -> bucket 52, 12.0 -> 53).
+    if (DoorSameCell(100.2f, 200.3f, 10.0f, 100.2f, 200.3f, 12.0f))
+        return false;
+    // x across a 1 m cell boundary (100.4 -> 100, 100.6 -> 101).
+    if (DoorSameCell(100.4f, 200.3f, 10.0f, 100.6f, 200.3f, 10.0f))
+        return false;
+    // Negative coords floor, not truncate: -0.4 -> cell 0,
+    // -0.6 -> cell -1, so the two are NOT one cell.
+    if (DoorSameCell(-0.4f, 0.0f, 10.0f, -0.6f, 0.0f, 10.0f))
+        return false;
+    if (!DoorSameCell(-0.4f, 0.0f, 10.0f, 0.4f, 0.0f, 10.0f))
+        return false;
+    return true;
+}
+bool DoorFanAcceptSelfTest() {
+    // Centre-authored pair: engine widths 0.5 + 0.5, centres
+    // 1.0 m apart (ratio 1.0), on the line, level, parallel.
+    if (!DoorFanAccept(1.0f, 0.05f, 0.0f, 1.0f, 1.0f)) return false;
+    // Hinge-authored pair: widths 1.0 + 1.0, centres 1.0 apart
+    // (ratio 0.5), anti-parallel heading.
+    if (!DoorFanAccept(1.0f, 0.0f, 0.1f, 1.0f, 2.0f)) return false;
+    // Slid-open partner: centres pushed to ratio 1.15 — inside.
+    if (!DoorFanAccept(2.3f, 0.1f, 0.0f, 0.99f, 2.0f)) return false;
+    // Lone door down the wall: ratio 1.4 — rejected.
+    if (DoorFanAccept(2.8f, 0.0f, 0.0f, 1.0f, 2.0f)) return false;
+    // Perpendicular neighbour (side door of the next cell).
+    if (DoorFanAccept(1.0f, 0.0f, 0.0f, 0.0f, 2.0f)) return false;
+    // Centre well off the fan line.
+    if (DoorFanAccept(1.0f, 0.6f, 0.0f, 1.0f, 2.0f)) return false;
+    // A floor up or down: centre height 0.5 off.
+    if (DoorFanAccept(1.0f, 0.0f, 0.5f, 1.0f, 2.0f)) return false;
+    return true;
+}
+bool DoorSplitDetectSelfTest() {
+    const DoorRecGeom a{true, 0.0f, 0.0f, 0.0f, true};
+    // Pair-like distance, opposite states: a split.
+    if (!DoorRecordsAreSplit(a, DoorRecGeom{true, 1.1f, 0.0f, 0.05f,
+                                            false}))
+        return false;
+    // Same geometry, agreeing states: not a split.
+    if (DoorRecordsAreSplit(a, DoorRecGeom{true, 1.1f, 0.0f, 0.05f,
+                                           true}))
+        return false;
+    // Too far apart to be one frontage.
+    if (DoorRecordsAreSplit(a, DoorRecGeom{true, 5.0f, 0.0f, 0.0f,
+                                           false}))
+        return false;
+    // A floor apart in z.
+    if (DoorRecordsAreSplit(a, DoorRecGeom{true, 1.1f, 0.0f, 1.0f,
+                                           false}))
+        return false;
+    // Same spot (two models, one doorway): below the min
+    // distance, not a pair split.
+    if (DoorRecordsAreSplit(a, DoorRecGeom{true, 0.0f, 0.0f, 0.0f,
+                                           false}))
+        return false;
+    // An unused record never splits.
+    if (DoorRecordsAreSplit(a, DoorRecGeom{false, 1.1f, 0.0f, 0.0f,
+                                           false}))
+        return false;
+    return true;
+}
+
 // Freestanding sin/cos for the camera-ray direction: in this link
 // __builtin_sinf / __builtin_cosf lower to libm calls that do not
 // exist, and a 12 m aim ray needs only ~1e-3 accuracy. Range-reduce
@@ -254,6 +491,25 @@ struct DoorLockState {
         // hasPair/pairModel/pairX/Y/Z reciprocal link is removed
         // with the sweep that fed it. The partner is re-derived
         // by the fan at every press.)
+        // 2026-10-30 fix bookkeeping — none of it is pair state
+        // and none of it ever writes a door state:
+        // liveApplied (D-3): this record's state has been fully
+        // applied to the LIVE door at least once since the door
+        // was last seen unstreamed. Applies while unstreamed land
+        // on the placement dummy's IS_FIXED flag only; the flag
+        // clears then, and the next live resolution completes the
+        // full apply (see the enforcement pass).
+        bool liveApplied = true;
+        // cellPeer (D-1): slot of another record sharing this
+        // record's engine locked-map cell, or -1. Awareness only:
+        // it gates the one-time alias log line at record time.
+        int32_t cellPeer = -1;
+        // splitPeer / splitPeerLocked (D-5): the slot this record
+        // was last logged in a split with, and that record's
+        // state at the time — the episode key that keeps the
+        // split log to one line per split, not one per tick.
+        int32_t splitPeer = -1;
+        bool splitPeerLocked = false;
     };
     Entry entries[kDoorMaxTracked];
     uint64_t probeHandle = 0;
@@ -317,6 +573,43 @@ void ApplyDoorBoth(uint32_t model, float x, float y, float z, bool locked) {
     ApplyDoorUnstreamed(model, x, y, z, locked);
 }
 
+// The engine's doorWidth for a model: max(-bboxMin.x, bboxMax.x)
+// (Door.cpp's own definition, used by its pairing derivation and
+// its script search radius). Zero when the dims native is
+// unregistered — callers treat that as "cannot judge".
+float DoorModelWidthEng(uint32_t model) {
+    if (!g_doorNatives.dims) return 0.0f;
+    Vector3 mn, mx;
+    MISC::GET_MODEL_DIMENSIONS(model, &mn, &mx);
+    return -mn.x > mx.x ? -mn.x : mx.x;
+}
+
+// D-6: the position an apply for a targeted door should pass to
+// the natives. The natives resolve independently of v5 — whole-
+// metre-rounded search position, exact model, closest door at its
+// CURRENT transform — so the position that centres their search
+// on the intended leaf is the leaf's own live position, not the
+// record key (the leaf may have moved since the key was taken,
+// a slid-open slider most of all). Falls back to the target's
+// key coords unless the live handle still verifies as the same
+// door (the fan's own identity guards: model and rounded coords
+// must still match the key).
+void DoorLiveApplyPos(const DoorTarget& t, float& x, float& y,
+                      float& z) {
+    x = t.x;
+    y = t.y;
+    z = t.z;
+    if (t.ent == 0 || !ENTITY::DOES_ENTITY_EXIST(t.ent)) return;
+    if (ENTITY::GET_ENTITY_MODEL(t.ent) != t.model) return;
+    const Vector3 lp = ENTITY::GET_ENTITY_COORDS(t.ent, true);
+    if (DoorRound01(lp.x) != t.x || DoorRound01(lp.y) != t.y ||
+        DoorRound01(lp.z) != t.z)
+        return;
+    x = lp.x;
+    y = lp.y;
+    z = lp.z;
+}
+
 // ----- pairing v5: the raycast fan --------------------------------
 // The bounding-box centre of a live door leaf: GET_MODEL_
 // DIMENSIONS' centre offset carried into the world by GET_OFFSET_
@@ -337,10 +630,13 @@ bool DoorLeafCentre(int32_t ent, uint32_t model, Vector3& out) {
 }
 
 // One side of the fan. verdict: 0 = miss (nothing hit), 1 = hit on
-// a catalog door (the partner candidate; model + rounded key
-// coords filled), 2 = blocked (a non-catalog object was hit —
-// its model is kept for the log), 3 = not ready (the probe never
-// resolved — the verdict the v2/v4 sensor hid; here it prints).
+// a catalog door that PASSED the acceptance test (the partner
+// candidate; model + rounded key coords filled), 2 = blocked
+// (a non-catalog object was hit — its model is kept for the
+// log), 3 = not ready (the probe never resolved — the verdict
+// the v2/v4 sensor hid; here it prints), 4 = rejected (a catalog
+// door was hit but failed the §1.4 acceptance test — model +
+// coords kept for the log; the toggle is a single).
 struct DoorFanSide {
     int32_t verdict = 0;
     uint32_t model = 0;
@@ -410,6 +706,34 @@ void DoorFanProbe(const Vector3& from, const Vector3& to,
     out.verdict = 1;
 }
 
+// Judge one fan side's catalog hit against the §1.4 acceptance
+// test: the hit leaf's bounding-box centre must sit where a
+// partner's centre sits — the expected distance for the two
+// leaves' engine widths along the targeted leaf's plane, close
+// to the fan line, at its height, parallel or anti-parallel to
+// it. A hit that fails becomes verdict 4 (rejected): the probe
+// DID find a door, and the log says which and where, but the
+// toggle stays a single. A hit whose centre cannot be resolved
+// is rejected too — acceptance is verified, never assumed.
+void DoorFanJudge(const Vector3& centre, float rx, float ry,
+                  float primHeading, float wP, DoorFanSide& s) {
+    if (s.verdict != 1) return;
+    Vector3 qc;
+    if (!DoorLeafCentre(s.ent, s.model, qc)) { s.verdict = 4; return; }
+    const float wQ = DoorModelWidthEng(s.model);
+    const float dx = qc.x - centre.x, dy = qc.y - centre.y;
+    const float along = dx * rx + dy * ry;
+    const float perp = dx * -ry + dy * rx;
+    const float dz = qc.z - centre.z;
+    const float hq =
+        ENTITY::GET_ENTITY_HEADING(s.ent) * 0.017453292f;
+    const float cosD = DoorCos(hq - primHeading);
+    if (!DoorFanAccept(__builtin_fabsf(along), __builtin_fabsf(perp),
+                       __builtin_fabsf(dz), __builtin_fabsf(cosD),
+                       wP + wQ))
+        s.verdict = 4;
+}
+
 // Run the fan for a toggle press on the targeted leaf: centre
 // origin, two probes along the leaf's plane (+/- its right vector
 // from its heading) at centre height, kDoorFanLength long. When
@@ -435,14 +759,25 @@ void DoorFanRun(const DoorTarget& primary, DoorFan& fan) {
     const float h =
         ENTITY::GET_ENTITY_HEADING(primary.ent) * 0.017453292f;
     const float rx = DoorCos(h), ry = DoorSin(h); // the right vector
+    // Probe length scales with the targeted leaf's engine width
+    // (§1.4's asymmetric-pair case: the fixed 2.8 m did not scale
+    // at all), floored at the shipped length. The acceptance test
+    // below, not the ray's reach, decides what may pair — a
+    // longer ray only gives the judge more to reject, by name.
+    const float wP = DoorModelWidthEng(primary.model);
+    float fanLen = wP + 2.2f;
+    if (fanLen < kDoorFanLength) fanLen = kDoorFanLength;
+    if (fanLen > kDoorFanMaxLength) fanLen = kDoorFanMaxLength;
     DoorFanProbe(centre,
-                 MakeVec(centre.x - rx * kDoorFanLength,
-                         centre.y - ry * kDoorFanLength, centre.z),
+                 MakeVec(centre.x - rx * fanLen, centre.y - ry * fanLen,
+                         centre.z),
                  primary.ent, primary, fan.left);
     DoorFanProbe(centre,
-                 MakeVec(centre.x + rx * kDoorFanLength,
-                         centre.y + ry * kDoorFanLength, centre.z),
+                 MakeVec(centre.x + rx * fanLen, centre.y + ry * fanLen,
+                         centre.z),
                  primary.ent, primary, fan.right);
+    DoorFanJudge(centre, rx, ry, h, wP, fan.left);
+    DoorFanJudge(centre, rx, ry, h, wP, fan.right);
     const DoorFanSide* win = nullptr;
     if (fan.left.verdict == 1 && fan.right.verdict == 1)
         win = fan.left.hitD2 <= fan.right.hitD2 ? &fan.left : &fan.right;
@@ -460,9 +795,41 @@ void DoorFanRun(const DoorTarget& primary, DoorFan& fan) {
     }
 }
 
+// One ring line naming two records (the door log's stations.txt
+// evidence for the 2026-10-30 findings): the tag, then each
+// record's model, key coords in tenths and state. Shared by the
+// D-1 cell-alias line and the D-5 split line.
+void LogDoorPairLine(const char* tag,
+                     const DoorLockState::Entry& a,
+                     const DoorLockState::Entry& b) {
+    char* line = g_doorLog[g_doorLogHead];
+    g_doorLogHead = (g_doorLogHead + 1) % kDoorLogEntries;
+    if (g_doorLogCount < kDoorLogEntries) ++g_doorLogCount;
+    int len = 0;
+    const int cap = kDoorLogLineCap;
+    line[0] = '\0';
+    LogCat(line, len, cap, tag);
+    const DoorLockState::Entry* rs[2] = {&a, &b};
+    for (int32_t i = 0; i < 2; ++i) {
+        const DoorLockState::Entry& e = *rs[i];
+        if (i) LogCat(line, len, cap, " <-> ");
+        LogHex32(line, len, cap, e.model);
+        LogCat(line, len, cap, " @(");
+        LogNum(line, len, cap, RoundToInt(e.x * 10.0f));
+        LogCat(line, len, cap, ",");
+        LogNum(line, len, cap, RoundToInt(e.y * 10.0f));
+        LogCat(line, len, cap, ",");
+        LogNum(line, len, cap, RoundToInt(e.z * 10.0f));
+        LogCat(line, len, cap, ") ");
+        LogCat(line, len, cap, e.locked ? "locked" : "unlocked");
+    }
+    g_stationLogDirty = true;
+}
+
 void RecordDoor(uint32_t model, float x, float y, float z, bool locked,
                 const Vector3& ppos, int32_t now) {
     int32_t slot = FindDoorEntry(model, x, y, z);
+    bool fresh = slot < 0;
     if (slot < 0)
         for (int32_t i = 0; i < kDoorMaxTracked; ++i)
             if (!g_doors.entries[i].used) { slot = i; break; }
@@ -484,6 +851,66 @@ void RecordDoor(uint32_t model, float x, float y, float z, bool locked,
     e.z = z;
     e.locked = locked;
     e.lastUnstreamed = now;
+    // RecordDoor's only callers are the live targeting paths
+    // (first acquisition, the toggle, the fan partner), so the
+    // state being recorded was just applied to a live door.
+    e.liveApplied = true;
+    if (fresh) {
+        // A new or evicted slot starts with clean fix markers —
+        // it must not inherit the previous door's episodes.
+        e.cellPeer = -1;
+        e.splitPeer = -1;
+        e.splitPeerLocked = false;
+    }
+    // D-1: does another record share this record's engine cell?
+    // The locked map holds ONE record per cell (position only,
+    // no model), so a same-cell pair is backed by a single engine
+    // record, last write wins, whatever v5's two records claim.
+    // v5 cannot change the engine's key; what it can do is know —
+    // detect the sharing here, mark both records, and log the
+    // pair once (the cellPeer transition), so the aliasing is
+    // observable instead of silent.
+    int32_t peer = -1;
+    for (int32_t j = 0; j < kDoorMaxTracked; ++j) {
+        if (j == slot) continue;
+        const DoorLockState::Entry& o = g_doors.entries[j];
+        if (o.used && DoorSameCell(e.x, e.y, e.z, o.x, o.y, o.z)) {
+            peer = j;
+            break;
+        }
+    }
+    if (peer >= 0 && e.cellPeer < 0)
+        LogDoorPairLine("cellalias ", e, g_doors.entries[peer]);
+    e.cellPeer = peer;
+    if (peer >= 0) g_doors.entries[peer].cellPeer = slot;
+}
+
+// D-5 split scan for one record, run by the enforcement pass:
+// if another record is pair-like (DoorRecordsAreSplit) and holds
+// the opposite state, this record is in a split — the fan missed
+// at some press and enforcement has been maintaining the
+// disagreement ever since. Log the pair once per episode (the
+// splitPeer/splitPeerLocked key); the states themselves are
+// NEVER written here — which leaf should win is a ruling, not a
+// mechanism (see the report). No pair-like disagreement closes
+// the episode (splitPeer back to -1), so a later split between
+// the same records logs again.
+void DoorSplitScan(int32_t idx) {
+    DoorLockState::Entry& e = g_doors.entries[idx];
+    const DoorRecGeom a{e.used, e.x, e.y, e.z, e.locked};
+    for (int32_t j = 0; j < kDoorMaxTracked; ++j) {
+        if (j == idx) continue;
+        const DoorLockState::Entry& o = g_doors.entries[j];
+        const DoorRecGeom b{o.used, o.x, o.y, o.z, o.locked};
+        if (!DoorRecordsAreSplit(a, b)) continue;
+        if (e.splitPeer != j || e.splitPeerLocked != o.locked) {
+            LogDoorPairLine("split ", e, o);
+            e.splitPeer = j;
+            e.splitPeerLocked = o.locked;
+        }
+        return;
+    }
+    e.splitPeer = -1;
 }
 
 // One tick of the camera raycast: start a probe when none is pending,
@@ -627,12 +1054,13 @@ void LogSignedDec(char* buf, int& len, int cap, float v) {
 // One fan side's verdict for the toggle line: "L hit 0x0b11ba3d
 // @(4501,-9857,308)" for a catalog hit, "L blocked 0x..." for a
 // non-catalog object, "L nr" for a probe that never resolved,
-// "L miss" for empty air.
+// "L miss" for empty air, "L rejected 0x... @(...)" for a catalog
+// hit the acceptance test turned away (2026-10-30).
 void LogFanSide(char* buf, int& len, int cap, const char* side,
                 const DoorFanSide& s) {
     LogCat(buf, len, cap, side);
-    if (s.verdict == 1) {
-        LogCat(buf, len, cap, " hit ");
+    if (s.verdict == 1 || s.verdict == 4) {
+        LogCat(buf, len, cap, s.verdict == 1 ? " hit " : " rejected ");
         LogHex32(buf, len, cap, s.model);
         LogCat(buf, len, cap, " @(");
         LogNum(buf, len, cap, RoundToInt(s.x * 10.0f));
@@ -754,6 +1182,28 @@ void DoorSphereTick(const Vector3& ppos) {
     }
 }
 
+// One ring line naming a single record and its state (the D-3
+// completing-apply line): tag + model + key coords + state.
+void LogDoorOneLine(const char* tag, const DoorLockState::Entry& e) {
+    char* line = g_doorLog[g_doorLogHead];
+    g_doorLogHead = (g_doorLogHead + 1) % kDoorLogEntries;
+    if (g_doorLogCount < kDoorLogEntries) ++g_doorLogCount;
+    int len = 0;
+    const int cap = kDoorLogLineCap;
+    line[0] = '\0';
+    LogCat(line, len, cap, tag);
+    LogHex32(line, len, cap, e.model);
+    LogCat(line, len, cap, " @(");
+    LogNum(line, len, cap, RoundToInt(e.x * 10.0f));
+    LogCat(line, len, cap, ",");
+    LogNum(line, len, cap, RoundToInt(e.y * 10.0f));
+    LogCat(line, len, cap, ",");
+    LogNum(line, len, cap, RoundToInt(e.z * 10.0f));
+    LogCat(line, len, cap, ") ");
+    LogCat(line, len, cap, e.locked ? "locked" : "unlocked");
+    g_stationLogDirty = true;
+}
+
 void DoorLockTick() {
     DoorLockState& d = g_doors;
     if (g_menu.open) {
@@ -797,10 +1247,13 @@ void DoorLockTick() {
             // and record {locked=false}. From here the record is the
             // truth — never seeded from the game's own door state.
             // Silent: passing in front of a door shows nothing.
-            ApplyDoorClosest(found.model, found.x, found.y, found.z,
-                             false);
-            ApplyDoorUnstreamed(found.model, found.x, found.y, found.z,
-                                false);
+            // (D-6: applied at the target's live coords, so the
+            // natives' own closest-match search centres on the
+            // leaf the player is actually looking at.)
+            float ax, ay, az;
+            DoorLiveApplyPos(found, ax, ay, az);
+            ApplyDoorClosest(found.model, ax, ay, az, false);
+            ApplyDoorUnstreamed(found.model, ax, ay, az, false);
             RecordDoor(found.model, found.x, found.y, found.z, false,
                        ppos, now);
             ei = FindDoorEntry(found.model, found.x, found.y, found.z);
@@ -837,7 +1290,14 @@ void DoorLockTick() {
             // if the leaves' records ever disagree, this re-syncs
             // both to it.
             const bool next = !d.curLocked;
-            ApplyDoorBoth(found.model, found.x, found.y, found.z, next);
+            // (D-6: both leaves are applied at their LIVE coords,
+            // not the record keys — see DoorLiveApplyPos. The
+            // records themselves keep the targeting keys, exactly
+            // as shipped: the key is the identity, the live
+            // position is only where the apply is aimed.)
+            float ax, ay, az;
+            DoorLiveApplyPos(found, ax, ay, az);
+            ApplyDoorBoth(found.model, ax, ay, az, next);
             RecordDoor(found.model, found.x, found.y, found.z, next, ppos,
                        now);
             const bool paired = fan.partner.valid;
@@ -845,8 +1305,9 @@ void DoorLockTick() {
                 // A double door is one lock: the new state lands
                 // on BOTH leaves in the game and on both records
                 // in this same tick, from either leaf.
-                ApplyDoorBoth(fan.partner.model, fan.partner.x,
-                              fan.partner.y, fan.partner.z, next);
+                float px, py, pz;
+                DoorLiveApplyPos(fan.partner, px, py, pz);
+                ApplyDoorBoth(fan.partner.model, px, py, pz, next);
                 RecordDoor(fan.partner.model, fan.partner.x,
                            fan.partner.y, fan.partner.z, next, ppos,
                            now);
@@ -867,6 +1328,9 @@ void DoorLockTick() {
     // locked jail door has to be re-asserted, not set once. Round-
     // robin over the table, a few entries per tick: the closest-door
     // pattern every pass, the unstreamed pattern once a second each.
+    // (D-2: this pass is the persistence mechanism, not a backup
+    // for one — the engine never re-applies locked-map entries per
+    // frame, and SET_STATE writes no record at all.)
     for (int32_t n = 0; n < kDoorEnforcePerTick; ++n) {
         int32_t idx = -1;
         for (int32_t k = 0; k < kDoorMaxTracked; ++k) {
@@ -876,13 +1340,72 @@ void DoorLockTick() {
         if (idx < 0) break;
         d.enforceCursor = (idx + 1) % kDoorMaxTracked;
         DoorLockState::Entry& e = d.entries[idx];
+        // D-5: split detection rides the round-robin (records are
+        // session truth, in or out of enforcement range): a pair-
+        // like record holding the opposite state is logged once
+        // per episode. Detection only — no state is written here.
+        DoorSplitScan(idx);
         if (Dist3Sq(ppos, e.x, e.y, e.z) >
             kDoorEnforceRange * kDoorEnforceRange)
             continue;
-        ApplyDoorClosest(e.model, e.x, e.y, e.z, e.locked);
-        if (now - e.lastUnstreamed >= 1000) {
-            ApplyDoorUnstreamed(e.model, e.x, e.y, e.z, e.locked);
-            e.lastUnstreamed = now;
+        // D-6: resolve the record's live object first (the sphere
+        // tick's pattern: closest object of the record's model at
+        // its key coords, key-verified). When it resolves, the
+        // apply is aimed at the object's LIVE coords, so the
+        // natives' closest-match search centres on the intended
+        // leaf even in a dense same-model run. When it does not
+        // resolve (door unstreamed, or displaced past the key —
+        // a slid-open slider), the shipped key-coords apply runs
+        // as before.
+        bool live = false;
+        float ax = e.x, ay = e.y, az = e.z;
+        if (g_doorNatives.closest) {
+            const Object obj = OBJECT::GET_CLOSEST_OBJECT_OF_TYPE(
+                MakeVec(e.x, e.y, e.z), 1.0f, e.model, false, false,
+                false);
+            if (obj != 0) {
+                const Vector3 dp =
+                    ENTITY::GET_ENTITY_COORDS(obj, true);
+                if (DoorRound01(dp.x) == e.x &&
+                    DoorRound01(dp.y) == e.y &&
+                    DoorRound01(dp.z) == e.z) {
+                    live = true;
+                    ax = dp.x;
+                    ay = dp.y;
+                    az = dp.z;
+                }
+            }
+        }
+        if (live) {
+            ApplyDoorClosest(e.model, ax, ay, az, e.locked);
+            if (!e.liveApplied) {
+                // D-3 completing apply: while this door was
+                // unstreamed, its applies wrote only the dummy's
+                // IS_FIXED flag (the locked-map fallback never
+                // runs on the dummy path). Now that the door is
+                // live, land the FULL apply at once — the
+                // unstreamed pattern included, not waiting for
+                // the 1 s cadence — so a real locked-map record
+                // exists from this visit on.
+                ApplyDoorUnstreamed(e.model, ax, ay, az, e.locked);
+                e.lastUnstreamed = now;
+                e.liveApplied = true;
+                LogDoorOneLine("liveapply ", e);
+            } else if (now - e.lastUnstreamed >= 1000) {
+                ApplyDoorUnstreamed(e.model, ax, ay, az, e.locked);
+                e.lastUnstreamed = now;
+            }
+        } else {
+            // Not resolved live: whatever this visit's applies
+            // write, they write it on the dummy path at best
+            // (D-3) — the record says so until a live visit
+            // completes the apply.
+            e.liveApplied = false;
+            ApplyDoorClosest(e.model, e.x, e.y, e.z, e.locked);
+            if (now - e.lastUnstreamed >= 1000) {
+                ApplyDoorUnstreamed(e.model, e.x, e.y, e.z, e.locked);
+                e.lastUnstreamed = now;
+            }
         }
     }
 

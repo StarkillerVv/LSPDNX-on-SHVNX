@@ -44,6 +44,10 @@ struct StopNatives {
     // Scenario roll (section 15).
     bool driveWander = false, smartFlee = false, leaveVeh = false;
     bool randomInt = false;
+    // Shoot outcome (section 15, the 2026-10-30 addition).
+    bool giveWeapon = false, shootAt = false, aimGun = false;
+    bool combatPed = false, isShooting = false,
+         damagedByWeapon = false, dmgClear = false;
     // Walk-up prompt (section 17): the help-text pair.
     bool helpBegin = false, helpEnd = false;
     // Stop The Ped (section 18): the ordered-out driver's hold.
@@ -150,6 +154,19 @@ struct Pullover {
                        // from a roll of their own
     // Traffic Policer state (section 19), zeroed by StopBegin
     // and StopEnd like everything else in this struct.
+    // Shoot-outcome state (section 15, the 2026-10-30
+    // addition), zeroed by StopBegin and StopEnd like everything
+    // else in this struct. The AIM STANDOFF branch is the one
+    // shoot branch that keeps the stop alive: the driver is out
+    // of the car (orderedOut is set by the branch, so the ped
+    // context, the re-seat suspension and the Stop The Ped page
+    // all treat him as an ordered-out driver) aiming at the
+    // officer under StopScenarioTick's supervision.
+    int32_t standoff;      // 0 none, 1 exiting the car,
+                           // 2 holding the aim
+    int32_t standoffAt;    // next standoff supervision beat
+    int32_t standoffSince; // standoff start (the bounded hold
+                           // window runs from here)
     bool vehRecRolled; // the vehicle record exists (rolled at
                        // the Request ID reveal, like impairment
                        // at the first test): two independent
@@ -276,7 +293,7 @@ void StopLogTicket(const char* name, uint32_t model, int32_t citations, int32_t 
 void StopLogBac(char* line, int& len, int cap, int32_t bac);
 void StopLogBreathalyzer(const char* name, uint32_t model, int32_t bac, int32_t code);
 void StopLogDrugSwab(const char* name, uint32_t model, bool positive);
-void StopLogFrisk(const char* name, uint32_t model, bool found, const char* item);
+void StopLogFrisk(const char* name, uint32_t model, bool found, const char* item, bool firearmUnlicensed);
 void StopLogVehSearch(const char* name, uint32_t model, const char* area, bool found, const char* item);
 bool StopNearStopCar(Ped ped, bool ready);
 void StopRollVehRecord();
@@ -300,6 +317,93 @@ enum StopTicketOutcome : int32_t {
     kStopTicketPartial = 1, // some, not all, filed
     kStopTicketAll = 2,     // every selected offence filed
 };
+// Scenario outcomes (section 15): the EV_SCENARIO journal's
+// integer encoding (api.h) and the roll's return vocabulary —
+// one outcome per Stopped arrival. 3 is the shoot outcome of
+// the 2026-10-30 addition (its branch is carried by the
+// stations.txt scenario line, not by a second journal value).
+constexpr int32_t kScenarioComply = 0, kScenarioFleeVeh = 1,
+                  kScenarioFleeFoot = 2, kScenarioShoot = 3;
+// The shoot outcome's branches (the post-gate split draw's
+// bands; ScenarioShootBranch below is the pure classifier).
+constexpr int32_t kShootBranchCar = 0,     // fire while fleeing
+                  kShootBranchFoot = 1,    // shoot, then flee
+                  kShootBranchStandoff = 2; // aim and hold
+// The post-gate split: ONE draw, three bands. The CAR share
+// is the named constant StarkillerVv's correction 2 set the
+// shape of (car fire is the MAIN branch, share > 50% — 0.3's
+// behaviour is the model, LSPDFR 0.4.9's standard explicitly
+// not followed); the foot-shoot band takes the next slice and
+// the standoff takes the remainder.
+constexpr int32_t kShootCarSharePct = 60;  // draw < 60: car
+constexpr int32_t kShootFootSharePct = 20; // 60..79: foot;
+                                           // 80..99: standoff
+// The scenario structure's pure halves (section 15; the
+// self-test drives these on synthetic inputs — flags and
+// draws in, outcome out; the draws themselves are not
+// testable and carry no checks):
+//   ScenarioClassify — conditions before dice. The shoot
+//     gate, as reconciled by the 2026-10-30 design addition:
+//     carries ∧ (¬licensed ∨ wanted ∨ felony-warrant) -> the
+//     shoot outcome (the felony-warrant leg reads the same
+//     resolved wanted state — the stop resolves ONE wanted
+//     state, so the classifier takes it once); wanted alone
+//     -> flee by car (deterministic); anything else ->
+//     kScenarioComply, meaning NO condition fired and the
+//     residual draw decides (a licensed carrier on a clean
+//     stop never shoots and never flees on the gate: the
+//     gate needs its reason).
+//   ScenarioResidualOutcome — the residual draw's bands
+//     (per-mille: 24 car / 6 foot / rest comply — the 3%
+//     total StarkillerVv set, INVENTED, see pullover.cpp).
+//   ScenarioShootBranch — the post-gate split draw's bands.
+// (The firearm traits themselves — carries and the licence —
+// are persona seed derivations: PersonaSeedCarries /
+// PersonaSeedFirearmLicensed, core.h, stamped onto the
+// record by GeneratePersona's one pass.)
+int32_t ScenarioClassify(bool wanted, bool carries,
+                         bool licensed);
+int32_t ScenarioResidualOutcome(int32_t draw);
+int32_t ScenarioShootBranch(int32_t draw);
+// The illegal-carry discovery decision (2026-10-30,
+// IDCARD-AUDIT Item 2): the pure half of StopFrisk's
+// truth-find branch — the find IS the subject's firearm
+// (pat-table item 0) exactly when the persona carries, holds
+// no valid firearm licence, and the frisk's shipped find
+// roll succeeded. Knowledge only: the discovery files
+// nothing, flags nothing, and writes nothing — the manual
+// File Charge flow is untouched. The self-test drives the
+// four-cell table on synthetic inputs.
+bool FriskFirearmFind(int32_t carries, int32_t licensed,
+                      bool rollSucceeded);
+// The flee-exit gate (F5 remedy, 2026-10-30): the pure half
+// of BOTH exit supervisors — the stop's flee-foot sequence
+// (pullover.cpp) and the pursuit's bail-exit sequence
+// (backup_pursuit.cpp). A scripted leave and a scripted flee
+// can never be issued as a pair (a second script-task
+// delivery flushes the first's still-queued event), so each
+// supervisor issues the leave alone and asks this gate, per
+// beat, what to do with the flee: wait while he is seated
+// and the window is open; issue it when the exit is
+// confirmed; issue it degraded when the window expires with
+// him still seated (smart flee's own start then decides
+// vehicle-vs-foot — it may choose vehicle escape, so the
+// degraded issue is NOT a guaranteed foot flee); and stop,
+// issuing nothing, when he is dead / gone or a custody
+// entry claims him — custody outranks even a confirmed
+// exit, so the flee is unreachable past a claim.
+constexpr int32_t kExitGateWait = 0, kExitGateFlee = 1,
+                  kExitGateFleeLate = 2, kExitGateStop = 3;
+int32_t FleeExitGate(bool alive, bool custody, bool out,
+                     int32_t elapsedMs, int32_t timeoutMs);
+// The standoff's live predicate (the stopped hold's ped-form
+// stand-still refresh stands down while it reads true — the
+// standoff tick owns the driver's task) and the scenario
+// machines' per-frame entry (PulloverTick calls it in every
+// phase: the shoot-then-flee sequence outlives its stop by
+// design, the standoff lives inside one).
+bool StopStandoffActive();
+void StopScenarioTick(Ped ped, bool ready, int32_t now);
 // The pure half of StopIssueTicketCore's confirmation choice
 // (G-09: driven by the filing tally only — the durable counter
 // is the records layer's re-sync, never this function's

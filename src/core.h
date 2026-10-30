@@ -689,10 +689,12 @@ struct TmStore {
         g_tm.brakingOn = w[3] != 0;
         if (w[4] < uint32_t(kTmSceneSlots))
             g_tm.sceneSlot = int32_t(w[4]);
-        const int32_t cat = int32_t(w[5]) - 1;
-        if (cat >= 0 && cat < kTmCatalogCount) g_tm.selCat = cat;
-        const int32_t chk = int32_t(w[6]) - 1;
-        if (chk >= 0 && chk < kDuiTemplateCount) g_tm.chkLayout = chk;
+        // Stored selectors are one-based; validate unsigned words before
+        // converting, so malformed high-bit values cannot wrap through.
+        if (w[5] >= 1u && w[5] <= uint32_t(kTmCatalogCount))
+            g_tm.selCat = int32_t(w[5] - 1u);
+        if (w[6] >= 1u && w[6] <= uint32_t(kDuiTemplateCount))
+            g_tm.chkLayout = int32_t(w[6] - 1u);
     }
     void Save() {
         uint32_t w[8]{};
@@ -1135,6 +1137,13 @@ PersonaRec* StopDriverPersona();
 const char* LicenseStateName(int32_t license);
 void RecPersonName(uint32_t seed, int32_t gender, StrBuf& out);
 void RecDob(uint32_t seed, int32_t& d, int32_t& m, int32_t& y);
+// The firearm traits (the 2026-10-30 design addition): pure
+// seed derivations in the RecDob idiom — carries reads the
+// seed's carry residue; the licence reads the SAME wanted
+// residue generation stamps, so an unlicensed carrier is
+// always a persona from the can-be-wanted class.
+bool PersonaSeedCarries(uint32_t seed);
+bool PersonaSeedFirearmLicensed(uint32_t seed);
 
 
 extern bool g_mrpdMpEntered;

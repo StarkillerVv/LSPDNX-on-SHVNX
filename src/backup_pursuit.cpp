@@ -107,11 +107,10 @@ void BackupPack(const BackupStoreData& d, uint32_t* w, int32_t& n) {
 }
 bool BackupUnpack(const uint32_t* w, int32_t n, BackupStoreData& d) {
     if (n < 2) return false;
+    // Check raw persisted values before narrowing to signed integers.
+    if (w[0] > 1u || w[1] > 1u) return false;
     d.autoDispatch = int32_t(w[0]);
     d.hardcore = int32_t(w[1]);
-    if (d.autoDispatch < 0 || d.autoDispatch > 1 ||
-        d.hardcore < 0 || d.hardcore > 1)
-        return false;
     if (n >= 4 && w[3] == kBkPanicMagic) {
         if (w[2] & ~0xFu) return false;
         d.autoPanic = (w[2] & 1u) ? 1 : 0;
@@ -4157,6 +4156,15 @@ void EmsTick(Ped playerPed, int32_t now) {
 }
 
 // --- The tick --------------------------------------------------------------
+// The car-fire observation watch (defined with the car-fire
+// section below; hosted here on the 250 ms supervision beat).
+void PursuitCarFireObserveTick();
+// The bail exit supervisor (defined with the endings below;
+// hosted here on the same beat — its state is file-scope
+// precisely so this host keeps ticking it across pursuit
+// teardown, which never gates this call).
+void PursuitBailExitTick();
+
 void BackupTick() {
     ProbeBackupNatives();
     // This section rides several custody-probed natives (enter /
@@ -4222,6 +4230,8 @@ void BackupTick() {
         BackupDismissStopUnits(stamp);
     }
     BackupAutoPanicTick(ped, now);
+    PursuitCarFireObserveTick();
+    PursuitBailExitTick();
     EmsTick(ped, now);
     for (int32_t i = 0; i < kBkSlotCount; ++i)
         BackupSuperviseUnit(i, ped, now);
@@ -5131,6 +5141,11 @@ struct PursuitNatives {
                               // (its required enabler)
     bool clockHours = false;  // GET_CLOCK_HOURS (night blocks
                               // get light props)
+    // Car fire (section 15's shoot outcome, 2026-10-30): the
+    // drive-by pair + its underneath query.
+    bool driveBy = false;      // TASK_DRIVE_BY
+    bool driveByUnder = false; // IS_DRIVEBY_TASK_UNDERNEATH_...
+    bool driveByClear = false; // CLEAR_DRIVEBY_TASK_UNDERNEATH_...
 };
 PursuitNatives g_pun;
 void ProbePursuitNatives() {
@@ -5152,6 +5167,22 @@ void ProbePursuitNatives() {
     g_pun.collided = nativeIsAvailable(0x5c5b446ad691dea2ULL);
     g_pun.recordsColl = nativeIsAvailable(0x3aa7fa9ba4f7a9e7ULL);
     g_pun.clockHours = nativeIsAvailable(0x09fc827691dace59ULL);
+    // Car fire (section 15's shoot outcome, 2026-10-30) —
+    // every hash verified in dev_ng AND registered in the
+    // host's native index before use:
+    //   TASK_DRIVE_BY 0x0e6c3a4efa9d9d35
+    //     (commands_task.sch:1807; with the push-underneath
+    //     flag the ped "can be left to continue driving
+    //     whilst shooting" — the firing-pattern argument's
+    //     zero is the game's own default drive-by pattern,
+    //     commands_task.cpp:4896)
+    //   IS_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK
+    //     0x99d3be8c39ba34ff (commands_task.sch:1828)
+    //   CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK
+    //     0xd639b91d6baf25c6 (commands_task.sch:1820)
+    g_pun.driveBy = nativeIsAvailable(0x0e6c3a4efa9d9d35ULL);
+    g_pun.driveByUnder = nativeIsAvailable(0x99d3be8c39ba34ffULL);
+    g_pun.driveByClear = nativeIsAvailable(0xd639b91d6baf25c6ULL);
 }
 
 // --- The phase profile (prep section 1; pure — PHASE11) ---------
@@ -5257,6 +5288,18 @@ struct PursuitState {
     // never falls. Drives the roadblock composition + panel.
     int32_t level = 1;
     int32_t shotsAt = 0; // shots-fired refractory anchor
+    // Car fire (section 15's shoot outcome, 2026-10-30): set
+    // at the stop's latch by PursuitAdoptCarFire when the
+    // scenario gate resolved to the car branch — the suspect
+    // fires from the moving car for this pursuit's whole life
+    // (PursuitCarFireTick500 owns the drive-by task).
+    bool carFire = false;
+    // Car fire, observed (post-v0.9 audit fix, 2026-10-30):
+    // firing actually witnessed by PursuitCarFireObserveTick
+    // — the shots-fired feed line posts on this, never on
+    // the adoption. PursuitFinish reads it to close the
+    // stations record when the window ends unobserved.
+    bool carFireShotsSeen = false;
     // Officer-down watch: crew handles seen alive (Backup
     // registry crews + the partner), so a death is reported
     // once even if Backup's supervision frees the slot first.
@@ -5523,6 +5566,53 @@ bool PursuitStartFromStop(Ped ped, Vehicle veh,
 bool PursuitStartFromCallout(Ped ped, Vehicle veh) {
     return PursuitStart(ped, veh, kPuOriginCallout, -1);
 }
+// The shoot outcome's car-fire hand-over (section 15's
+// addition, 2026-10-30): the stop resolved its gate to the
+// car branch and this pursuit latched on the fleeing pair —
+// mark the adoption so PursuitCarFireTick500 runs the fire
+// for the pursuit's life. The mark lives IN the adoption
+// state (no parallel tracker): validated against the live
+// pursuit's suspect, and it dies with the state reset at
+// every ending. An unprobed drive-by set is named in the log
+// at adoption — the suspect then simply never fires.
+void PursuitAdoptCarFire(Ped ped) {
+    if (!g_pu.active || g_pu.ped != ped) return;
+    g_pu.carFire = true;
+    ProbePursuitNatives();
+    if (!g_pun.driveBy || !g_pun.driveByUnder || !g_pun.driveByClear)
+        StopLogCp("pursuit: car fire adopted but drive-by "
+                  "unprobed - suspect will not fire");
+}
+// The standoff's crew watch (section 15's addition): is the
+// partner or any Backup registry crew member shooting right
+// now? The crew set is Backup's own (the BackupPedOwned
+// scan's population), so the scan lives here.
+bool BackupCrewShooting(Ped& outShooter) {
+    outShooter = 0;
+    ProbePursuitNatives();
+    if (!g_pun.shooting) return false;
+    if (g_bk.partnerPed &&
+        ENTITY::DOES_ENTITY_EXIST(g_bk.partnerPed) &&
+        PED::IS_PED_SHOOTING(g_bk.partnerPed)) {
+        outShooter = g_bk.partnerPed;
+        return true;
+    }
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        const BackupUnit& u = g_bk.units[i];
+        if (!u.used) continue;
+        if (u.driver && ENTITY::DOES_ENTITY_EXIST(u.driver) &&
+            PED::IS_PED_SHOOTING(u.driver)) {
+            outShooter = u.driver;
+            return true;
+        }
+        if (u.pax && ENTITY::DOES_ENTITY_EXIST(u.pax) &&
+            PED::IS_PED_SHOOTING(u.pax)) {
+            outShooter = u.pax;
+            return true;
+        }
+    }
+    return false;
+}
 
 // --- Records writes (prep section 4) ------------------------------
 // The evading charge, found by name in the Lucianboi pack like
@@ -5726,6 +5816,19 @@ void PursuitFinish(int32_t ending) {
     BackupSetPursuit(false, 0, 0, false);
     PursuitStripCleanup();
     PursuitDeployCleanup();
+    // Car fire ends with the pursuit (section 15's addition):
+    // the underneath drive-by is cleared explicitly, not left
+    // to die with the state reset — a surviving task would
+    // keep a freed suspect shooting from his next drive.
+    if (u.carFire && g_pun.driveByClear && u.ped &&
+        ENTITY::DOES_ENTITY_EXIST(u.ped))
+        TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped);
+    // The car-fire observation window closes with the pursuit
+    // (audit Finding 1): if firing was never observed, the
+    // stations record says so — the selection line stands as
+    // the outcome record, and no shots claim was ever posted.
+    if (u.carFire && !u.carFireShotsSeen)
+        StopLogCp("scenario=shoot car (shots never observed)");
     if (u.blip) StopRemoveBlip(u.blip);
     switch (ending) {
         case kPuEndArrested:
@@ -5774,6 +5877,109 @@ void PursuitFinish(int32_t ending) {
 void PursuitEndFromCallout() {
     if (g_pu.active) PursuitFinish(kPuEndGivenUp);
 }
+// --- Bail exit sequence (F5 remedy, 2026-10-30) ----------------
+// The bail's leave + flee pair had the flee-foot funnel's
+// defect: issued back-to-back, the flee's delivery flushed
+// the leave's still-queued script-command event, so the
+// exit the bail announced ("Suspect bailing on foot!") was
+// never actually tasked — smart flee decided vehicle-vs-
+// foot alone on a seated driver. The remedy is the stop
+// side's: the leave alone at the bail, the flee under
+// supervision once the exit is confirmed. The supervisor
+// is a FILE-SCOPE machine, deliberately NOT PursuitState:
+// PursuitFinish zeroes g_pu wholesale (g_pu =
+// PursuitState{}), and this sequence must survive that
+// teardown with its window intact — its state lives
+// beside g_puOutcome, the file's other outliving mailbox,
+// and the pursuit's cleanup neither reads nor writes it.
+// It relinquishes on the suspect's death or disappearance
+// (existence read every beat) and on any custody claim
+// (PursuitCustodyOf — the same read the pursuit's own
+// endings gate on), checked before the exit poll and the
+// timeout on every beat, so no beat of the window —
+// including the beat the exit confirms, the beat the
+// window expires, and the first beat after a teardown —
+// can issue the flee past a claim. One sequence at a
+// time: a pursuit is a singleton and the window is 3.5 s;
+// a bail arms only when no window is open on the same ped.
+// Hosted on Backup's 250 ms supervision beat (BackupTick,
+// beside the car-fire observation watch): that beat
+// freezes while off duty or officer-down, which is the
+// safe direction — no issue can fire from a frozen beat,
+// and the first resumed beat re-runs the full gate before
+// anything is issued.
+struct PursuitBailExitSeq {
+    bool active = false;
+    Ped ped = 0;
+    Vehicle veh = 0;
+    int32_t at = 0; // arm time (the leave's issue time)
+};
+PursuitBailExitSeq g_puBailExit;
+// The bounded window: the existing 3,500 ms exit precedent
+// — the stop side's kShootFootExitTimeoutMs budget for the
+// same exit.
+constexpr int32_t kPuBailExitTimeoutMs = 3500;
+void PursuitBailExitArm(Ped ped, Vehicle veh) {
+    if (g_puBailExit.active && g_puBailExit.ped == ped)
+        return; // this exit is already supervised: the
+                // leave is never issued twice
+    g_puBailExit.active = true;
+    g_puBailExit.ped = ped;
+    g_puBailExit.veh = veh;
+    g_puBailExit.at = MISC::GET_GAME_TIMER();
+    // The leave, ALONE (its probe gates are the shipped
+    // bail's own): the bail issues no further scripted task
+    // to the suspect this frame — the drive-by clear above
+    // it in PursuitBail is a task-clear, not a delivery —
+    // so the queued leave event is the only script-command
+    // event he carries into his next intelligence update,
+    // and the flee is issued beats later, after the poll.
+    if (g_sn.leaveVeh && veh && ENTITY::DOES_ENTITY_EXIST(veh))
+        TASK::TASK_LEAVE_VEHICLE(ped, veh, 0);
+}
+void PursuitBailExitTick() {
+    PursuitBailExitSeq& q = g_puBailExit;
+    if (!q.active) return;
+    const int32_t now = MISC::GET_GAME_TIMER();
+    const bool alive = q.ped && ENTITY::DOES_ENTITY_EXIST(q.ped) &&
+                       !ENTITY::IS_ENTITY_DEAD(q.ped, false);
+    const bool custody = alive && PursuitCustodyOf(q.ped) >= 0;
+    const bool out = alive && !custody && g_p2n.inAnyVeh &&
+                     !PED::IS_PED_IN_ANY_VEHICLE(q.ped, false);
+    const int32_t gate = FleeExitGate(alive, custody, out,
+                                      now - q.at,
+                                      kPuBailExitTimeoutMs);
+    if (gate == kExitGateWait) return;
+    q.active = false;
+    if (gate == kExitGateStop) {
+        if (custody)
+            StopLogCp("pursuit: bail exit aborted - custody "
+                      "claim");
+        return; // death / disappearance stand down silently
+    }
+    // TIMEOUT DEGRADATION, stated plainly: when the gate
+    // reads kExitGateFleeLate he is STILL SEATED at the
+    // window's expiry. The flee is issued anyway — a live
+    // escape beats a suspect stranded in a wrecked car
+    // with no task — and smart flee's own start then
+    // decides vehicle-vs-foot on the seat he is in: it may
+    // choose vehicle escape (the wreck may still roll).
+    // The fallback is NOT a guaranteed foot flee; the
+    // stations line below records which path ran, at a
+    // glance.
+    if (g_sn.smartFlee) {
+        Ped officer = 0;
+        if (PlayerReady(officer))
+            TASK::TASK_SMART_FLEE_PED(q.ped, officer, 100.0f,
+                                      -1, false, false);
+    }
+    StopLogCp(gate == kExitGateFlee
+                  ? "pursuit: bail exit confirmed - fleeing on "
+                    "foot"
+                  : "pursuit: bail exit timeout - vehicle "
+                    "escape possible");
+}
+
 // Bail-out (prep section 1): the car is done — disabled, pinned
 // or stripped to a crawl — so the driver runs. The pursuit
 // continues in foot mode; Custody's tackle/arrest flow owns the
@@ -5789,13 +5995,18 @@ void PursuitBail() {
     u.bailed = true;
     u.surrendered = false;
     if (u.ped && ENTITY::DOES_ENTITY_EXIST(u.ped)) {
-        if (g_sn.leaveVeh && u.veh &&
-            ENTITY::DOES_ENTITY_EXIST(u.veh))
-            TASK::TASK_LEAVE_VEHICLE(u.ped, u.veh, 0);
-        Ped officer = 0;
-        if (g_sn.smartFlee && PlayerReady(officer))
-            TASK::TASK_SMART_FLEE_PED(u.ped, officer, 100.0f, -1,
-                                      false, false);
+        // Car fire is a driving behaviour (section 15's
+        // addition): the bail retires the underneath drive-by
+        // before the leave — on foot he is the plain fleeing
+        // suspect Custody's flow owns.
+        if (u.carFire && g_pun.driveByClear)
+            TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped);
+        // The exit sequence arms (and issues the leave
+        // alone) here; the smart flee that used to be issued
+        // on this same line — the pair whose second delivery
+        // flushed the first — is now the supervisor's to
+        // issue on exit confirmation (PursuitBailExitTick).
+        PursuitBailExitArm(u.ped, u.veh);
     }
     // The seam stays live on the ped (Backup hunts handles, and
     // its on-scene units still converge on the pair's position).
@@ -6581,6 +6792,83 @@ void PursuitPanelRebuild(int32_t now) {
     if (u.bailed) b.Add("  -  ON FOOT");
     CalloutStrCpy(u.panelLine, int32_t(sizeof(u.panelLine)), b.buf);
 }
+// --- Car fire (section 15's shoot outcome, 2026-10-30) ------------------
+// The car branch's fire, owned here in the pursuit's own
+// supervision (the stop handed the gated state over at the
+// latch — PursuitAdoptCarFire): a TASK_DRIVE_BY underneath
+// the flee drive task. The underneath form is the native's
+// own shape for exactly this — issued with the
+// push-underneath flag TRUE, "the ped can be left to
+// continue driving whilst shooting" (commands_task.sch:
+// 1807) — so the wander the stop issued (and this
+// supervision's own re-issues) keep driving while the
+// drive-by rides underneath. The firing-pattern argument is
+// 0: the game's own code substitutes
+// FIRING_PATTERN_BURST_FIRE_DRIVEBY for a zero pattern
+// (commands_task.cpp:4896), so the fire discipline is the
+// game's, not an invention. Issued only while the underneath
+// task reads ABSENT — the query is the supervisor's witness,
+// and a live drive-by is never stacked. The target is the
+// pursuing officer; the task's own abort range (50 m — the
+// proven script call's figure, combat_test.sc:2739) ends
+// fire the chase outruns. When the pursuit ends, the firing
+// ends with it: PursuitFinish and PursuitBail clear the
+// underneath task explicitly.
+constexpr float kPuCarFireAbortRange = 50.0f;
+constexpr int32_t kPuCarFireFrequency = 100;
+void PursuitCarFireTick500(Ped officer, int32_t now) {
+    PursuitState& u = g_pu;
+    (void)now;
+    if (!u.carFire || u.bailed || u.surrendered) return;
+    if (!g_pun.driveBy || !g_pun.driveByUnder) return;
+    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return;
+    if (!g_p2n.inAnyVeh || !PED::IS_PED_IN_ANY_VEHICLE(u.ped, false))
+        return;
+    if (TASK::IS_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped))
+        return;
+    TASK::TASK_DRIVE_BY(u.ped, officer, 0, MakeVec(0, 0, 0),
+                        kPuCarFireAbortRange, kPuCarFireFrequency,
+                        true, 0);
+}
+// The car branch's shots-fired confirmation (post-v0.9 audit
+// Finding 1, 2026-10-30): the stop journalled the OUTCOME at
+// its resolution and posted only the flee line — this watch
+// posts the shots-fired line when firing is OBSERVED, and
+// never before. The witness is IS_PED_SHOOTING on the
+// suspect: the same native this file's level engine already
+// trusts as its shots-fired witness (PursuitLevelTick500)
+// and the standoff's first-shot watch reads stop-side (one
+// probe, latched in this file's set as g_pun.shooting —
+// dev_ng commands_ped.sch:3799, hash 0xe323e6755636a70e).
+// A damage record was rejected as the witness: it proves a
+// HIT, not a shot — a miss is still a shot fired, so it
+// would under-report by construction. Hosted on Backup's
+// 250 ms supervision beat (BackupTick, beside the auto-panic
+// vitals poll) rather than this section's own 500 ms tick:
+// the cost is one native call per beat on the one firing
+// suspect, only while a car-fire pursuit is live and firing
+// is not yet observed. Sampling limit, stated plainly: the
+// native reads an instantaneous state, so a burst that
+// starts and ends inside one 250 ms interval goes unseen —
+// the drive-by's bursts run seconds at a time while the
+// officer is inside the abort range, and the window is the
+// pursuit's whole life, but a pursuit that ends before any
+// sample lands inside a burst closes unobserved
+// (PursuitFinish logs it) and the line never posts. The
+// failure direction is under-claiming, never over-claiming.
+void PursuitCarFireObserveTick() {
+    PursuitState& u = g_pu;
+    if (!u.active || !u.carFire || u.carFireShotsSeen ||
+        u.bailed || u.surrendered)
+        return;
+    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return;
+    ProbePursuitNatives();
+    if (!g_pun.shooting) return;
+    if (!PED::IS_PED_SHOOTING(u.ped)) return;
+    u.carFireShotsSeen = true;
+    Notify("Shots fired - driver fleeing!");
+    StopLogCp("scenario=shoot car (shots observed)");
+}
 void PursuitTick500(Ped officer, int32_t now) {
     PursuitState& u = g_pu;
     // Tactic stage machines first (their cleanups ride the
@@ -6791,6 +7079,7 @@ void PursuitTick500(Ped officer, int32_t now) {
         PursuitBail();
         return;
     }
+    PursuitCarFireTick500(officer, now);
     PursuitPitTick500(officer, now);
 }
 

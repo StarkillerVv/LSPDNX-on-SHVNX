@@ -388,21 +388,21 @@ void CustodyStandStill(CustodyEntry& e) {
 
 // ---------- the presentation owner (S3) ---------------------------------------
 // One owner for how a custody ped LOOKS (custody page fix,
-// 2026-10-19). The defect this replaces: SET_ENABLE_HANDCUFFS
-// is a ragdoll-only flag (dev_ng commands_ped.sch:4144 —
-// "whether hands should be cuffed when ragdolling"), so the
-// old arrest never posed anyone; the 2 s cadence's clear +
-// stand-still was the whole "cuffed state", a plain idle. The
-// arrested presentation is now LSPDFR 0.4.9's own TaskCuffed
-// recipe, mined from the decompilation: the handcuffs flag
-// (kept, for ragdoll correctness) + the cuffs PROP attached
-// to the ped (bone 18905, LSPDFR's offsets — the prop is
-// task-independent, which is exactly why LSPDFR attaches it)
-// + the mp_arresting "idle" cuffed pose. Application is
-// driven by CustodyArrestLeg in the supervision cadence; the
-// pair anim and the pose are first-use-verified there, with
-// the verdicts in stations.txt (custody cuffpair / cuffed /
-// cuffed-nopose / cuffprop-miss).
+// 2026-10-19). The defect this replaces: SET_ENABLE_HANDCUFFS is the
+// game's own cuffed state — a persistent flag (the IsHandCuffed config
+// flag, the same flag IS_PED_CUFFED reads) carrying the ragdoll wrist
+// constraint and cuffed movement encumbrance — but it POSES no one, so
+// the old arrest never posed anyone; the 2 s cadence's clear +
+// stand-still was the whole "cuffed state", a plain idle. The arrested
+// presentation is now LSPDFR 0.4.9's own TaskCuffed recipe, mined from
+// the decompilation: the handcuffs flag (kept — it is the game's own
+// cuffed state, and it carries the encumbrance) + the cuffs PROP
+// attached to the ped (bone 18905, LSPDFR's offsets — the prop is
+// task-independent, which is exactly why LSPDFR attaches it) + the
+// mp_arresting "idle" cuffed pose. Application is driven by
+// CustodyArrestLeg in the supervision cadence; the pair anim and the
+// pose are first-use-verified there, with the verdicts in stations.txt
+// (custody cuffpair / cuffed / cuffed-nopose / cuffprop-miss).
 void CustodyDetachGrab(CustodyEntry& e) {
     if (e.state != kCustHeld) return;
     ProbeCustodyNatives();
@@ -1607,6 +1607,29 @@ enum BookStage : int32_t {
 };
 CustodyBooking g_book;
 
+// G-02 (2026-10-30, his Phase 4 call): the seated booking
+// confirm's liveness, exposed read-only for HeadlightTick's
+// gate. True exactly on the frames CustodyTick's press block
+// will read a D-pad Right press as the dropoff hand-over
+// confirm: on duty, the book machine idle, the menu closed,
+// and the dropoff context live. A pure query over that state
+// — it writes no booking or custody state and consumes
+// nothing; the context evaluation it runs is the same
+// per-frame geometric read CustodyTick itself performs (its
+// only side channel is the tree's run-once native probe,
+// long since latched by the time any caller runs). The
+// confirm state it reports is armed by the context (the
+// officer stopped at a dropoff, prisoner seated), never by
+// the press it gates. The cells walk-in confirm is
+// deliberately not part of it: that press lands on foot,
+// where the headlight classifier cannot run.
+bool CustodyBookingConfirmLive(Ped officer) {
+    if (!g_core.onDuty) return false;
+    if (g_book.stage != kBookIdle) return false;
+    if (g_menu.open) return false;
+    int32_t idx = -1;
+    return CustodyDropoffContext(officer, idx) >= 0;
+}
 void CustodyBookGuardStart(int32_t idx, int32_t drop) {
     if (g_book.stage != kBookIdle) return;
     // A previous booked pair still live in its keeper window
@@ -2809,7 +2832,9 @@ void PtxEscortTake(int32_t now) {
 // back to his seated entry (state only; the entry was
 // never touched otherwise) and the job continues with its
 // remaining prisoners; if he was the only one, the job
-// fails clean with its named feed.
+// fails clean with its named feed. PtxCollectionDone is
+// defined below; the un-commit tail completes through it.
+void PtxCollectionDone(int32_t now);
 void PtxEscortUncommitCar(int32_t now) {
     const int32_t i = g_ptx.loading;
     const int32_t idx = g_ptx.idx[i];
@@ -2829,9 +2854,19 @@ void PtxEscortUncommitCar(int32_t now) {
     g_ptx.ped[g_ptx.count] = 0;
     g_ptx.seatOf[g_ptx.count] = -1;
     g_ptx.escFromCar = 0;
-    if (g_ptx.count == 0 || g_ptx.loading >= g_ptx.count) {
+    if (g_ptx.count == 0) {
+        // He was the only one: the job has nobody left.
         Notify("Transport could not collect the prisoner");
         CustodyTransportFail(true);
+        return;
+    }
+    if (g_ptx.loading >= g_ptx.count) {
+        // Everyone still in the batch is already aboard —
+        // the failed prisoner was the last un-loaded one,
+        // so the collection is complete: the same advance
+        // decision PtxEscortLoaded makes. Failing the job
+        // here would discard the prisoners already loaded.
+        PtxCollectionDone(now);
         return;
     }
     PtxEscortBeginTo(now);

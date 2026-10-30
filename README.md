@@ -31,14 +31,18 @@ tick in one resident NRO.
 
 **Built.** The plugin is complete through every development phase
 below, including the hardening campaign. The source in this repository
-builds to the current build, **v0.9.2** — candidate `b599a078`
-(NRO 966,656 B): it compiles clean, passes the build's fingerprint
-and signature audits (5/5) and its boot self-test design (census 172,
+builds to the current build, **v0.9.3** — candidate `748260fb`
+(NRO 987,136 B): it compiles clean, passes the build's fingerprint
+and signature audits (5/5) and its boot self-test design (census 181,
 passed=8). On top of the deep gameplay audit (G-01 through G-14,
-closed at source level) it accumulates the custody Transport
-Options 1+2, the nine Tier 3 callouts, the Tier 4 choreography
-Director with its first two sheets, the dark-blue dispatch card and
-the STATE ISSUED IDENTIFICATION card.
+closed at source level) and the v0.9.2 content it accumulates the
+DoorLock D-series fixes, the dispatch card returned to the game's
+original background, the traffic-stop flee/compliance replacement
+with its firearm persona model, the frisk illegal-carry discovery
+and the booking-confirmation headlight suppression. The post-v0.9
+audit programme — a scope-by-scope source review of everything
+accumulated since the frozen v0.9 candidate — is closed at
+source-review level.
 
 **Hardware-tested.** Everything documented in
 [FEATURES.md](FEATURES.md) up to its pinned build, `71984a4b`
@@ -49,9 +53,11 @@ marked ✅ there means it ran, not that it compiled.
 **Not tested yet.** Everything accumulated since `71984a4b` — the
 self-test state fix, the persisted-data hardening, the G-series
 audit fixes and the custody-booking fix (frozen as candidate
-`9a992f69`), and all of the v0.9.2 content above — has **not** been
-run on hardware and awaits StarkillerVv's source reviews and the
-consolidated Switch pass (the `9a992f69` checklist is in
+`9a992f69`), and all of the v0.9.2 and v0.9.3 content above — has
+**not** been run on hardware. The source reviews are complete
+(the post-v0.9 audit programme closed at source-review level);
+cumulative hardware acceptance is HOLD and awaits the consolidated
+Switch pass (the `9a992f69` checklist is in
 `docs/WEEKEND-ACCEPTANCE-SHEET.md`). Rare branches that cannot be
 deliberately staged are recorded as NOT FORCED — untested, never
 counted as passed.

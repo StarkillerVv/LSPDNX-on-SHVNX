@@ -1277,6 +1277,11 @@ void PulloverTick() {
     // first-contact acquisition all live with no stop in the
     // world; mid-stop it stands down after supervision.
     ContactTick(ped, ready);
+    // The scenario machines (pullover.cpp section 15): the
+    // same every-phase placement — the shoot-then-flee
+    // sequence outlives its stop by design, the aim standoff
+    // lives inside one.
+    StopScenarioTick(ped, ready, now);
     if (s.phase == 0) {
         // Idle: sticky targeting + the initiation window (LSPDFR's
         // gesture, the original's AUTO_PULLOVER). Context gates, as
@@ -1578,9 +1583,14 @@ void PulloverTick() {
                     // the original's STP arrest). While he is still
                     // exiting, neither fires: the leave task owns
                     // him until he is out.
+                    // A live standoff (section 15) stands this
+                    // refresh down as well: the standoff tick
+                    // owns the driver's aim task, and a
+                    // stand-still re-issue would overwrite it.
                     if (g_sn.standStill && g_p2n.inAnyVeh &&
                         !PED::IS_PED_IN_ANY_VEHICLE(s.driver, false) &&
-                        !CustodyPedBusy(s.driver))
+                        !CustodyPedBusy(s.driver) &&
+                        !StopStandoffActive())
                         TASK::TASK_STAND_STILL(s.driver, 999999);
                 } else if (g_sn.tempAct) {
                     TASK::TASK_VEHICLE_TEMP_ACTION(s.driver, s.veh,
@@ -3297,7 +3307,9 @@ void PulloverMenuFooter(StrBuf& out) {
 // menu topology, never a context, a core, or a gate. The menu
 // exists only while the stop is Stopped.
 constexpr int32_t kTrafficStopMenuRows = 9;
-constexpr int32_t kTsQuestionCount = 7; // section 26's set
+constexpr int32_t kTsQuestionCount = 8; // section 26's set
+                                        // (8th: the firearm
+                                        // question, 2026-10-30)
 bool TrafficStopPageAvailable() {
     return g_stop.phase == 2 || ContactWindowLive();
 }
@@ -3465,6 +3477,15 @@ void TrafficStopInfoFooter(StrBuf& out) {
 // questions: it moves no state but the askMask that remembers
 // he was asked.
 //
+// The firearm question (the 2026-10-30 design addition)
+// reads the persona's firearm traits under this same idiom —
+// no second honesty system, no per-ask roll: a licensed
+// carrier answers truthfully; an unlicensed carrier
+// over-denies in the contraband form (the thing he carries
+// denied until a find makes it moot — no firearm find state
+// exists, so the denial stands for the stop); a wanted
+// driver dodges in the wanted form, licence or not.
+//
 // Amendment (StarkillerVv, 2026-10-19: "Questions text
 // should be way bigger and should have the same page/choices
 // on Ped stop"): the page renders ENLARGED through DrawMenu's
@@ -3476,7 +3497,8 @@ constexpr const char* kTsQuestions[kTsQuestionCount] = {
     "Where are you coming from?", "Where are you headed?",
     "Do you know why I stopped you?",
     "Anything illegal in the vehicle?", "Have you been drinking?",
-    "Have you taken anything?", "Whose vehicle is this?"};
+    "Have you taken anything?", "Whose vehicle is this?",
+    "Is there a firearm in the vehicle?"};
 // Section 18's destination set, verbatim — the same driver
 // asked at the ped gives the same answers he gives here.
 constexpr const char* kTsFromAnswers[5] = {
@@ -3603,7 +3625,27 @@ void StopQuestionAnswer(int32_t q, StrBuf& out) {
                 out.Add("\"No, officer. Never touch the stuff.\"");
             }
             break;
-        default: { // whose vehicle
+        case 7: // firearm in the vehicle — the persona's
+            // firearm traits under the section's own overlays,
+            // in the illegal-items question's precedence: the
+            // over-denial (unlicensed carry) first, then the
+            // wanted dodge, then the truths.
+            if (known && p->carries != 0 &&
+                p->firearmLicensed == 0)
+                // Aboard but unlicensed: the over-denial.
+                out.Add("\"No. Why would there be? I don't "
+                        "have anything like that.\"");
+            else if (wanted)
+                out.Add("\"No! Nothing. Search it if you "
+                        "want.\"");
+            else if (known && p->carries != 0)
+                // A licensed carrier answers truthfully.
+                out.Add("\"Yes - there's a pistol in the "
+                        "glovebox. It's licensed, officer.\"");
+            else
+                out.Add("\"No, officer. No firearms.\"");
+            break;
+        default: { // whose vehicle (q 6, and the clamp's floor)
             char ownerBuf[96];
             ownerBuf[0] = '\0';
             bool stolen = false;
