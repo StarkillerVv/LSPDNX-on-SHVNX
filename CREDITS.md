@@ -69,6 +69,13 @@ embedded Extras or defaults:
 - **kyle** — basicxml (minimal config; also the parser torture test that
   exposed and helped fix two real parser defects).
 
+## Art
+
+- **Zacksly** — the "Switch Button Icons and Controls" pack
+  (CC BY 3.0), the source of the button glyph art LSPDNX draws in
+  its menus and on its welcome screen (White set, renamed flat into
+  `assets/lspdnx/`).
+
 ## Tools and toolchain
 
 - **dexyfex** — CodeWalker, whose RPF format work underpins the project's

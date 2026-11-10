@@ -27,6 +27,14 @@ no behaviour changed. 1,019,904 → 921,600 B; the remaining
 28,672 B over the pre-split 892,928 B is the split's cross-TU
 inlining/string cost, not duplication.
 
+> **Scope note.** This list is pinned to the hardware-documented
+> build above on purpose: a ✅ here means it ran on a Switch.
+> Everything shipped after this pin — v0.9.2, v0.9.3 and v0.9.4
+> (the Phase 4 SirenEditor-format lighting, the Megaphone, the
+> final siren sound model) — is documented in
+> [CHANGELOG.md](CHANGELOG.md) and the release notes, and joins
+> this list only when its hardware pass lands.
+
 Status key: ✅ working on hardware · 🔧 built, awaiting hardware verdict
 
 ## Core & duty ✅

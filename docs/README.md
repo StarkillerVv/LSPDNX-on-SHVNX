@@ -11,6 +11,12 @@ Start with these; the rest is the working record behind them.
 
 - [Weekend acceptance sheet](testing/WEEKEND-ACCEPTANCE-SHEET.md) —
   the consolidated hardware pass for the accumulated builds
+- [Phase 4 migration report](reports/PHASE4-MIGRATION-REPORT.md) —
+  the SirenEditor config format, the new siren controls and the
+  14 embedded defaults, as shipped in v0.9.4 (prep:
+  [design/PHASE4-NEW-DLS-MIGRATION-PREP.md](design/PHASE4-NEW-DLS-MIGRATION-PREP.md))
+- [Menu gate and prompts report](reports/MENU-GATE-AND-PROMPTS-REPORT.md) —
+  menu-open input gating and the D-pad Down prompt suppression
 - [Consolidated gameplay audit](audits/AUDIT-CONSOLIDATED.md) —
   the deep audit (G-01 to G-14) in one document
 - [Tables](specs/TABLES.md) — the source structure: which file

@@ -11,7 +11,9 @@ the controller, all in one plugin.
 - **Platform:** Nintendo Switch · GTA V (GTA5NX port)
 - **Host:** [ScriptHookV-NX](https://github.com/Geekmaxxer/ScriptHookV-NX)
   by Geekmaxxer — LSPDNX is a single freestanding C++17 AArch64 plugin
-  (one `.nro`, subsdk5) — no external plugins and no .NET/ASI components
+  (one `.nro` on the subsdk5 host) — no .NET/ASI components; the
+  release package adds its companion SirenEditor plugin, the siren
+  audio loader (subsdk6) and its tone-pack DLC
 - **Status:** in active development — built and source-reviewed, with
   the latest accumulated build **not yet hardware-tested**; see
   [Project status](#project-status)
@@ -80,12 +82,13 @@ counted as passed.
 - **Police Locker & Vehicle Selector** — get dressed and pick a patrol
   car at the station duty point
 - **DLS lighting** — a real Dynamic Lighting System engine on stock
-  cars: XML configs with stages 0–2 authored per car plus the reserved
-  Stage 3 (the car's stock siren setting, and the default on entry),
-  per-stage sequences, siren audio Auto/Off, BPM, head/tail behaviour,
-  steady-burn sets and brightness — with embedded, SD-card and
-  Livelights-authored configs in one cycle
-- **Traffic stops** — pullover by horn/siren at Stage 3, the Traffic
+  cars, reading the SirenEditor config format: stages declared per
+  car and truly 1-based, cars starting OFF, tap D-pad Left for siren
+  on + stage cycle, hold for off; per-stage pullover, tri-state mute,
+  brightness 0–1000, steady sets and the Breathe hold — with 14
+  embedded per-car defaults and SD-card overrides, authored in the
+  bundled SirenEditor
+- **Traffic stops** — pullover by horn/siren on stages that allow it, the Traffic
   Stop menu at the driver's window (D-pad Right), the Pullover menu
   (LB + D-pad Left), Stop The Ped interactions with any approached ped,
   and a Vehicle menu for any approached car
@@ -110,6 +113,9 @@ counted as passed.
   and coroner services; automatic panic dispatch when you're shot
 - **Pursuit** — fleeing-driver pursuits with phases, judged PITs and
   per-person evading charges filed to the record
+- **Megaphone** — the last page of the main menu: eight spoken lines
+  (pull over, warnings, clear the area, announce arrival) played
+  through the game's own speech with megaphone treatment, on duty
 - **Persistence everywhere** — personas, records, docket, duty state,
   settings and scenes are journaled A/B stores on the SD card, so a
   torn write never produces a half state
@@ -128,6 +134,10 @@ The full, line-by-line feature list with hardware status per item is in
 | LB + D-pad Right | Backup menu |
 | A / B on a dispatch card | Accept / refuse a callout |
 | D-pad Up (on duty) | CompuTeLink computer |
+| Tap D-pad Left (in a patrol car) | Siren on / cycle stage |
+| Hold D-pad Left | Siren off |
+| Hold D-pad Down | Mute toggle |
+| Tap D-pad Down (while muted) | Sound back on, at Wail |
 
 Every other menu is context-anchored — Stop The Ped, Vehicle, Custody,
 Callout — and closes when its context ends. While any LSPDNX menu is
@@ -197,12 +207,31 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 
 ## Installation
 
-1. Install ScriptHookV-NX on the Switch (its own instructions).
-2. Copy the built `lspdnx.nro` with the other ScriptHookV-NX plugins
-   on the SD card (`switch/gtav-scripthook/`).
-3. Launch GTA V. LSPDNX keeps its settings and records in
-   `switch/gtav-scripthook/settings/`, namespaced per plugin; optional
-   DLS configs for individual cars go in the same folder.
+The easy way is the release's **full package**
+(`LSPDNX-v0.9.4-full.zip` on the v0.9.4 release page): extract it and
+merge the `atmosphere/` and `switch/` folders onto the root of the
+SD card. It contains everything below, laid out in place.
+
+1. Install ScriptHookV-NX on the Switch first (its own instructions)
+   — LSPDNX and SirenEditor are plugins for it.
+2. The plugins go in `switch/gtav-scripthook/plugins/`:
+   `lspdnx.nro`, and `sireneditor.nro` for the siren editor.
+3. The button glyphs go in `switch/gtav-scripthook/assets/lspdnx/`
+   (14 PNGs). Without them the menus still work; the glyph slots
+   just stay empty.
+4. The siren sounds are a matched pair — install both:
+   `atmosphere/contents/0100b00b51230000/exefs/subsdk6` (the audio
+   loader module) and
+   `atmosphere/contents/0100b00b51230000/romfs/update/switch/dlcpacks/patchday6ng/dlc.rpf`
+   (the Sapphire tone pack). ⚠ The module takes the **subsdk6
+   slot** and replaces whatever sits there; removing it later does
+   not restore the old module, so keep a copy of yours if you use
+   that slot.
+5. Launch GTA V. LSPDNX keeps its settings and records in
+   `switch/gtav-scripthook/settings/`, namespaced per plugin;
+   optional per-car DLS configs (`dls-<model>.xml`) go in the
+   SirenEditor/LSPDNX settings folder and override the embedded
+   defaults.
 
 ## Documentation
 
@@ -219,7 +248,7 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 - Tier 4 choreography beyond Build 1 — the Director and its first
   two beat sheets are in; the remaining sheets are still to come
 - The Deadly Weapons damage model (research-gated; its Auto-Panic half
-  is in), dispatch scanner audio, and megaphone speech — the polish tail
+  is in) and dispatch scanner audio — the polish tail
 - The EUP locker / freemode duty character and the police DLC packs —
   parked, code and catalogues preserved
 
