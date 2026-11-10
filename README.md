@@ -14,9 +14,9 @@ the controller, all in one plugin.
   (one `.nro` on the subsdk5 host) — no .NET/ASI components; the
   release package adds its companion SirenEditor plugin, the siren
   audio loader (subsdk6) and its tone-pack DLC
-- **Status:** in active development — built and source-reviewed, with
-  the latest accumulated build **not yet hardware-tested**; see
-  [Project status](#project-status)
+- **Status:** in active development — see the
+  [latest release](https://github.com/StarkillerVv/LSPDNX-on-SHVNX/releases/latest)
+  for the current build
 - **Repository:** private, single author — see [Credits](#credits) and
   the [AI disclaimer](#ai-disclaimer) at the bottom of this page
 
@@ -28,50 +28,6 @@ LSPDNX is built from scratch in C++, modelled on the architecture of
 systems were studied and built natively against the Switch build's own
 native table and ScriptHookV-NX's plugin ABI, inside one cooperative
 tick in one resident NRO.
-
-## Project status
-
-**Built.** The plugin is complete through every development phase
-below, including the hardening campaign. The source in this repository
-builds to the current build, **v0.9.4** — candidate `666acac1`
-(NRO 1,089,536 B, ModuleId `eaa9eab1`): it compiles clean and passes
-the build's fingerprint (5/5) and signature audits and post-build
-checks. On top of the v0.9.3 content it accumulates the Phase 4
-lighting migration — the SirenEditor config format with declared
-1-based stages, the tap/hold D-pad Left control scheme and 14
-embedded per-car defaults — the Megaphone menu page, real button
-glyphs on drawn surfaces, the siren engage/disengage and Breathe
-hold fixes, the final siren sound model (the game's own tones; the
-mod's tone layer was built, tested in source and removed again),
-and the menu-gate and prompt-suppression fixes. This release also
-bundles **SirenEditor** (see the release assets), the companion
-siren-behaviour editor plugin.
-
-**Hardware-tested.** Everything documented in
-[FEATURES.md](FEATURES.md) up to its pinned build, `71984a4b`
-(2026-10-25), is verified working on a real Switch — that pin is
-deliberately kept at the last hardware-documented build, so a feature
-marked ✅ there means it ran, not that it compiled.
-
-**A note on the hardware-tested line.** Even at the pinned build
-`71984a4b`, not every feature has been individually run on a Switch
-on that exact build — the feature set was verified across the
-hardware-tested builds leading up to it, and this build's own
-spot-check is part of the pending consolidated pass below. So not
-everything may work exactly as intended, including at the pin.
-
-**Not tested yet.** Everything accumulated since `71984a4b` — the
-self-test state fix, the persisted-data hardening, the G-series
-audit fixes and the custody-booking fix (frozen as candidate
-`9a992f69`), and all of the v0.9.2, v0.9.3 and v0.9.4 content
-above — has **not** completed its run on hardware. Individual
-pieces have been booted and reported on since (the Phase 4 line
-boots and plays; gameplay fixes are still being worked through),
-but cumulative hardware acceptance is HOLD and awaits the
-consolidated Switch pass (the `9a992f69` checklist is in
-`docs/testing/WEEKEND-ACCEPTANCE-SHEET.md`). Rare branches that cannot be
-deliberately staged are recorded as NOT FORCED — untested, never
-counted as passed.
 
 ## Features
 
@@ -214,6 +170,13 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 
 ## Installation
 
+> ⚠️ **Do not use LSPDNX while playing through story mode.** It is
+> built for free-roam patrol play on a completed (or disposable)
+> save: going on duty takes over your character, vehicle and
+> wanted state, and its systems assume a sandbox session. Finish
+> the story first — or keep a separate save for LSPDNX — before
+> installing.
+
 The easy way is the release's **full package**
 (`LSPDNX-v0.9.4-full.zip` on the v0.9.4 release page): extract it and
 merge the `atmosphere/` and `switch/` folders onto the root of the
@@ -239,6 +202,28 @@ SD card. It contains everything below, laid out in place.
    optional per-car DLS configs (`dls-<model>.xml`) go in the
    SirenEditor/LSPDNX settings folder and override the embedded
    defaults.
+
+## Uninstall
+
+Delete what the package added — nothing else on the card is
+touched:
+
+1. `switch/gtav-scripthook/plugins/lspdnx.nro` and
+   `switch/gtav-scripthook/plugins/sireneditor.nro`
+2. `switch/gtav-scripthook/assets/lspdnx/` (the button glyphs)
+3. `atmosphere/contents/0100b00b51230000/exefs/subsdk6` — the siren
+   audio module. ⚠ If you had your own module in the subsdk6 slot
+   before installing, put *that* file back now; deleting this one
+   leaves the slot empty, it does not restore yours.
+4. `atmosphere/contents/0100b00b51230000/romfs/update/switch/dlcpacks/patchday6ng/`
+   (the Sapphire tone pack)
+
+Your records are **not** removed with the plugins: LSPDNX's
+settings, personas and court records live in
+`switch/gtav-scripthook/settings/lspdnx/`. Delete that folder too
+for a completely clean removal, or keep it — a later reinstall
+picks everything back up. Your game save is never touched either
+way.
 
 ## Documentation
 
