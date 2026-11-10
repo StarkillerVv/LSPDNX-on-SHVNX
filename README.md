@@ -137,6 +137,7 @@ The full, line-by-line feature list with hardware status per item is in
 | Tap <img src="docs/images/buttons/dpad_left.png" width="20" alt="D-pad Left"> (in a patrol car) | Siren on / cycle stage |
 | Hold <img src="docs/images/buttons/dpad_left.png" width="20" alt="D-pad Left"> | Siren off |
 | Hold <img src="docs/images/buttons/dpad_down.png" width="20" alt="D-pad Down"> | Mute toggle |
+| Tap <img src="docs/images/buttons/dpad_down.png" width="20" alt="D-pad Down"> | Cycle tone (Wail → Yelp → Priority → Wail) |
 | Tap <img src="docs/images/buttons/dpad_down.png" width="20" alt="D-pad Down"> (while muted) | Sound back on, at Wail |
 
 <sub>Button art: Zacksly's Switch Button Icons (CC BY 3.0) — see
