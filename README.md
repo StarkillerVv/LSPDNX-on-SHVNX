@@ -136,19 +136,21 @@ open, the game never sees the bumpers, D-pad, A or B.
   closed at source level. Output: the frozen candidate `9a992f69`,
   awaiting the consolidated Switch pass that promotes it.
 
-## Repository layout
+## Repository structure
 
-```
-src/       the plugin source (core, duty, dls, dls_mem, pullover,
-           ped_menus, custody, records_computelink, callouts,
-           backup_pursuit, traffic_manager, doorlock, tools,
-           selftest, menu) plus the table headers the tools generate
-tools/     the ten Python generators that produce src/*_tables.h
-docs/      design preps, audits, fix reports and test sheets
-build.sh   full build · build-inc.sh / build-inc.py  incremental build
-FEATURES.md  the feature list, pinned per verified build
-CREDITS.md   every creator this project builds on
-```
+| Directory | Responsibility |
+| --- | --- |
+| `src/` | The plugin source — one translation unit per system (core, duty, DLS lighting, pullover, ped menus, custody, records & CompuTeLink, callouts, backup & pursuit, traffic manager, DoorLock, megaphone, button glyphs, menu, boot self-test) plus the generated table headers |
+| `src/parked/` | Parked systems, preserved but not built (the EUP locker) |
+| `tools/` | The ten Python generators that produce the `src/*_tables.h` data tables, and the host test suite |
+| `docs/` | The working record, filed by kind: `audits/`, `reports/`, `design/`, `testing/`, `specs/` — indexed in [docs/README.md](docs/README.md) |
+| `docs/images/` | README art (the button glyph chips) |
+| `docs/final-configs/` | The shipped DLS configuration XMLs |
+
+Root files: `build.sh` (full build) and `build-inc.sh` /
+`build-inc.py` (incremental build); `FEATURES.md` (the feature
+list, pinned per verified build); `CHANGELOG.md`; `CREDITS.md`
+(every creator this project builds on); `LICENSE`.
 
 ## Building
 
