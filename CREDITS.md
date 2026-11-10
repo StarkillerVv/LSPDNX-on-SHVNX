@@ -69,6 +69,15 @@ embedded Extras or defaults:
 - **kyle** — basicxml (minimal config; also the parser torture test that
   exposed and helped fix two real parser defects).
 
+## Audio
+
+- **bakerxgooty** — the Whelen CenCom Sapphire siren tones
+  (studio-recorded through a Federal Signal AS124 speaker), the
+  tone set carried in the Sapphire pack (`patchday6ng`) that ships
+  with the release: [Whelen Cencom Sapphire | FiveM Ready | Studio
+  Recorded](https://www.lcpdfr.com/downloads/gta5mods/audio/22875-whelen-cencom-sapphire-fivem-ready-studio-recorded/)
+  on LCPDFR.com.
+
 ## Art
 
 - **Zacksly** — the "Switch Button Icons and Controls" pack
