@@ -839,10 +839,16 @@ bool StopWalkupGate(Ped ped, bool ready) {
 // StopRequestIdCore at the genuine presentation — the
 // messagetext feed post on the callout card's machinery
 // (callouts.cpp's CalloutPostCard is the tree's reference
-// call), char_multiplayer in both texture slots (the
-// freemode silhouette — FIRST USE on this port; his
-// screenshot verdict settles the icon), IsImportant true,
-// icon 0, the persona's name as subtitle AND as the blue
+// call), CHAR_CALL911 in both texture slots — swapped
+// 2026-11-01 from the original char_multiplayer (the
+// freemode silhouette, first use on this port) after his
+// hardware photo showed that texture rendering as
+// corrupted blocks on this port, while the card's text
+// and layout passed; CHAR_CALL911 is the pair the
+// dispatch card (callouts.cpp) and the Speed Radar post
+// (tools.cpp) already render with on this port.
+// IsImportant true, icon 0, the persona's name as
+// subtitle AND as the blue
 // first body line, the gender / born line under it. Two
 // body components, LSPDFR's construction: "~b~" + name,
 // then "~y~~n~" + gender + "~w~, Born: ~y~" + the birthday
@@ -855,9 +861,9 @@ bool StopWalkupGate(Ped ped, bool ready) {
 // one the computer's person page reads, no stored field, no
 // second formula. The ender is this family's first use
 // outside the card sites, so the post is probe-gated on a
-// file-local lazy availability check — the CalloutCardBgReady
-// pattern (callouts.cpp), itself the ThefeedRemoveReady
-// pattern (core.cpp). Without the ender there is NO post at
+// file-local lazy availability check (IdCardEnderReady,
+// below) — the ThefeedRemoveReady pattern (core.cpp).
+// Without the ender there is NO post at
 // all: a flattened Notify ticker is not a substitute for
 // this card, and the reveal's own Notify line stands alone,
 // exactly as the flow behaved before the card existed.
@@ -894,7 +900,7 @@ void StopPostIdCard(const PersonaRec& p, const char* name) {
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line1.buf);
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line2.buf);
     HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
-        "char_multiplayer", "char_multiplayer", true, 0,
+        "CHAR_CALL911", "CHAR_CALL911", true, 0,
         "STATE ISSUED IDENTIFICATION", name);
 }
 // Request ID: reveal the persona into the readout and mark
@@ -1287,10 +1293,15 @@ void PulloverTick() {
         // gesture, the original's AUTO_PULLOVER). Context gates, as
         // before: on duty, the player driving, in a DLS-configured
         // (police) vehicle, no fleet test, menu closed, LB free (LB
-        // chords belong to the menu) — and DLS stage 3 (his rule,
-        // 2026-10-18: a car pulls over ONLY on DLS3). The gate is
-        // sampled here and nowhere else: below stage 3 a horn tap
-        // or siren blip opens no window and latches nothing (the
+        // chords belong to the menu) — and the stage must ALLOW a
+        // stop to start (Phase 4: the per-stage pullover= rule,
+        // DlsStagePulloverAllowed — in the new defaults only the
+        // stock stage, Stage 3, carries pullover="1"; a legacy
+        // config keeps its old shape, eligible on Stage 3 only).
+        // The gate is
+        // sampled here and nowhere else: on a stage that does not
+        // allow it a horn tap or siren blip opens no window and
+        // latches nothing (the
         // gesture is consumed by the edge tracking above, so it
         // cannot carry over when he cycles up), and nothing in the
         // running stop ever reads the stage — cycling mid-stop,
@@ -1307,18 +1318,43 @@ void PulloverTick() {
                 driving =
                     VEHICLE::GET_PED_IN_VEHICLE_SEAT(cur, -1, false) == ped;
         }
+        // The gate's siren state (DLS on/off option,
+        // 2026-11-01): On, the EFFECTIVE state, as always;
+        // Off, the raw SOUNDING state — system on AND audio
+        // on (DlsSirenGateState). In Off the blip edge is the
+        // sounding rising edge, and a muted car never raises
+        // one.
         const bool sirenNow =
             driving && g_sn.sirenOn &&
-            DlsSirenEffectiveOn(cur,
-                                VEHICLE::IS_VEHICLE_SIREN_ON(cur));
+            DlsSirenGateState(cur,
+                              VEHICLE::IS_VEHICLE_SIREN_ON(cur),
+                              g_sn.sirenAudioOn &&
+                                  VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON(
+                                      cur));
         const bool sirenEdge = sirenNow && !s.prevSiren;
         s.prevSiren = sirenNow;
         const bool ctx = driving && g_core.onDuty &&
                          !FleetTestActive() && !g_menu.open &&
                          !CtrlDown(kCtrlLb) &&
                          g_dls.veh == cur && g_dls.cfg &&
-                         g_dls.stage == 3 && // DLS3-only initiation
-                                             // (his rule, section 13)
+                         (DlsEnabled()
+                              ? DlsStagePulloverAllowed(g_dls.cfg,
+                                                        g_dls.stage)
+                              : sirenNow) && // per-stage pullover=
+                                             // initiation (Phase 4;
+                                             // legacy configs read
+                                             // Stage 3 only, as
+                                             // before); DLS Off
+                                             // instead gates
+                                             // on the siren SOUNDING
+                                             // (his rule, 2026-11-01):
+                                             // the term is the state
+                                             // itself, so a window
+                                             // cannot outlive the
+                                             // sound, and a muted car
+                                             // fails here silently —
+                                             // the stage gate's own
+                                             // refusal shape.
                          g_sn.park && g_sn.closestVeh; // fail closed
         if (!ctx) {
             s.windowUntil = 0; // a gesture never outlives its context
@@ -1455,11 +1491,18 @@ void PulloverTick() {
     // stage-cycle side effect.
     if (now - s.sirenCheckAt >= 0) {
         s.sirenCheckAt = now + kStopSuperviseMs;
-        const bool sirenOn = officerOk && g_sn.sirenOn &&
-                             DlsSirenEffectiveOn(
-                                 s.officerVeh,
+        // DLS Off reads the RAW stock state (2026-11-01): the
+        // sample is the system on/off, nothing else — lights
+        // switched off ends the stop; a mute (audio off, the
+        // system still on) does not. On, the sample is the
+        // effective state exactly as before.
+        const bool sirenNative = officerOk && g_sn.sirenOn &&
                                  VEHICLE::IS_VEHICLE_SIREN_ON(
-                                     s.officerVeh));
+                                     s.officerVeh);
+        const bool sirenOn =
+            DlsEnabled()
+                ? DlsSirenEffectiveOn(s.officerVeh, sirenNative)
+                : sirenNative;
         if (sirenOn) {
             s.sirenSeenOn = true;
             s.sirenOffChecks = 0;
@@ -1580,7 +1623,7 @@ void PulloverTick() {
                     // a stand-still on the hold cadence keeps him
                     // standing where he got out (the original's
                     // own ped hold: TASK_STAND_STILL at 999999,
-                    // the original's STP arrest). While he is still
+                    // traffic.sc's STP arrest). While he is still
                     // exiting, neither fires: the leave task owns
                     // him until he is out.
                     // A live standoff (section 15) stands this

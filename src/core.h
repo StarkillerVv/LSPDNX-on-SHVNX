@@ -211,8 +211,8 @@ inline constexpr const char* kStpQuestionNames[3] = {"Licence", "Destination",
 // menu surfaced the prompt with no menu input involved (his
 // photo, 2026-10-19 22:12). The original build's own menu
 // capture disabled exactly 288 / 289 / 302 against the same
-// leak (lspdnx/the original, LSPDNX_MENU_CAPTURE_INPUT); the
-// project's capture never carried them. The whole family is
+// leak (lspdnx/globals.sc, LSPDNX_MENU_CAPTURE_INPUT); the
+// rewrite's capture never carried them. The whole family is
 // captured (see CaptureReplayControls): every remaining id is
 // a Rockstar Editor control with no meaning outside the
 // editor, and disabling an unbound id is a no-op.
@@ -569,13 +569,19 @@ struct ToolsStore {
     int32_t radarOn = 1, alprOn = 1, radarMode = 0;
     int32_t radarThresh = 70, radarUnits = 0;
     int32_t radarRadius = 70; // metres; radar range + ALPR envelope
+    // The DLS master switch (2026-11-01, his spec): OFF is the
+    // marked state (word 6), so a record written before the
+    // field existed — word 6 zero, as ToolsPack always wrote
+    // it — and a store with no record at all both mean DLS On,
+    // the default. 0 = DLS enabled, 1 = DLS off (stock siren).
+    int32_t dlsOff = 0;
     bool hadRecord = false;
     ToolsStore()
         : store(kStoreTagTools, 1, "tools-a.bin", "tools-b.bin") {}
     void Load() {
         uint32_t w[8];
         if (!store.Load(w)) return;
-        int32_t v[6];
+        int32_t v[7];
         ToolsUnpack(w, v);
         radarOn = v[0];
         alprOn = v[1];
@@ -583,11 +589,12 @@ struct ToolsStore {
         radarThresh = v[3];
         radarUnits = v[4];
         radarRadius = v[5];
+        dlsOff = v[6];
         hadRecord = true;
     }
     void Save() {
-        const int32_t v[6] = {radarOn, alprOn, radarMode, radarThresh,
-                              radarUnits, radarRadius};
+        const int32_t v[7] = {radarOn, alprOn, radarMode, radarThresh,
+                              radarUnits, radarRadius, dlsOff};
         uint32_t w[8];
         ToolsPack(v, w);
         store.Save(w);
@@ -1192,6 +1199,7 @@ void FleetTestRowValue(StrBuf& out);
 void HlLogPush(const char* text);
 void NotifyMute(const char* text);
 void NotifyStage(const char* text);
+void NotifyTone(const char* text);
 void RestoreFaceApply(Ped ped);
 bool SaveCapturedFace(bool present);
 void StationLogFlush();

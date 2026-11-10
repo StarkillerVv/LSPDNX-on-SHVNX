@@ -197,6 +197,72 @@ void FinishDutyOffFallback() {
     g_core.dirty = true;
 }
 
+// ---------- agency follows the outfit (StarkillerVv, 2026-11-01) ----------
+// His ruling: "Should be associated with the outfit u take."
+// The agency selection is owned by the outfit worn for the
+// shift — there is no in-game agency selection surface (the
+// locker's Agency row died in an older rework; the only other
+// writer is the API's SET_AGENCY, exercised by the boot
+// self-test and restored away). A stale persisted selection
+// (his save carried an explicit SAHP) therefore can never
+// outrank the worn outfit again: LockerConfirm commits the
+// selection from the outfit it commits, and BeginDutyOn
+// resolves the shift's agency from the outfit being worn and
+// persists THAT as the selection.
+//
+// The uniform -> agency map (kAgencies indices), derived
+// from two in-tree tables that agree on every model: the
+// inverse of kCharMap (uniform_tables.h — the creator's
+// agency x gender map: LSPD / LSSD / SAHP / SAPR / FIB /
+// SWAT) converted into kAgencies indices (SAPR 3 -> 15,
+// FIB 4 -> 11, SWAT 5 -> 6 — kCharPresets' SWAT-model
+// characters carry home agency 6, NOOSE), cross-checked
+// against kCharPresets' per-model home agencies.
+static const int32_t kUniformAgency[kUniformCount] = {
+    0,  // Cop Male — LSPD
+    0,  // Cop Female — LSPD
+    2,  // Highway — SAHP
+    1,  // Sheriff — LSSD
+    1,  // Sheriff Female — LSSD
+    11, // FIB Agent — FIB
+    6,  // SWAT — NOOSE
+    15, // Ranger — SAPR
+    15, // Ranger Female — SAPR
+};
+int32_t UniformAgency(int32_t uniform) {
+    if (uniform < 0 || uniform >= kUniformCount) return -1;
+    return kUniformAgency[uniform];
+}
+// The uniform index a model belongs to (-1 = not a uniform
+// model). kUniforms models are unique across the table.
+int32_t UniformIndexForModel(uint32_t model) {
+    if (model == 0) return -1;
+    for (int32_t i = 0; i < kUniformCount; ++i)
+        if (kUniforms[i].model == model) return i;
+    return -1;
+}
+// Write the agency selection from an outfit application:
+// the same fields ApplyPendingAgency writes (agency /
+// selAgency / agencyExplicit), persisted through the same
+// dirty channel, with the same agency-changed event when
+// the selection actually moves. Deliberately NOT copied
+// from ApplyPendingAgency: its presetModel / presetIdx /
+// loadoutAgency resets and its loadoutIdx clamp — those
+// orphan a pick when an abstract agency selection changes,
+// but here the outfit pick IS the cause of the write (at
+// LockerConfirm it was set one breath earlier by the same
+// commit; at BeginDutyOn the loadout index is indexed in
+// DutyLoadoutAgency's list, not the shift agency's).
+void OutfitAgencySelect(int32_t a) {
+    const bool changed = !g_core.agencyExplicit ||
+                         g_core.selAgency != a || g_core.agency != a;
+    g_core.agency = a;
+    g_core.selAgency = a;
+    g_core.agencyExplicit = true;
+    if (changed) PushEvent(LxApi::EV_AGENCY_CHANGED, a, 1);
+    g_core.dirty = true;
+}
+
 void BeginDutyOn(Ped ped) {
     int32_t st = 0;
     if (!DutyPointContext(ped, true, kDutyPointRange, st)) {
@@ -204,9 +270,32 @@ void BeginDutyOn(Ped ped) {
         return;
     }
     g_core.station = st;
+    // The shift's agency is the worn outfit's agency (the
+    // enforcement point of the ruling above): a uniform
+    // outfit (presetModel, BeginDutyOn's own precedence for
+    // the duty model below) resolves through the uniform
+    // map; a Default outfit is the resolved loadout's own
+    // ped, so a loadout pick in flight owns it through its
+    // agency. With no outfit evidence this shift (no locker
+    // pick in flight at all), the legacy resolution stands —
+    // explicit selection, else the station's agency. An
+    // outfit-resolved agency is persisted as the selection,
+    // so a stale selAgency can never outrank the worn
+    // outfit at a later duty-on either.
+    int32_t outfitAgency = -1;
+    if (g_core.presetModel != 0) {
+        const int32_t u = UniformIndexForModel(g_core.presetModel);
+        if (u >= 0) outfitAgency = UniformAgency(u);
+    }
+    if (outfitAgency < 0 && g_core.loadoutAgency >= 0)
+        outfitAgency = g_core.loadoutAgency;
     const int32_t agency =
-        g_core.agencyExplicit ? g_core.selAgency : kStations[st].agency;
+        outfitAgency >= 0
+            ? outfitAgency
+            : g_core.agencyExplicit ? g_core.selAgency
+                                    : kStations[st].agency;
     g_core.agency = agency;
+    if (outfitAgency >= 0) OutfitAgencySelect(agency);
     const int32_t la = DutyLoadoutAgency();
     if (g_core.loadoutIdx < 0 ||
         g_core.loadoutIdx >= kAgencyLoadouts[la].count)
@@ -360,7 +449,7 @@ void GeneratePersona(PersonaRec& p) {
 // ---------- station access log ----------------------------------------------
 // Station outcomes are only known when the player visits each station,
 // long after the boot self-test file is written, so station access keeps
-// its own live log in the settings folder: stations.txt is overwritten
+// its own live log in the settings folder: stations.txt is rewritten
 // from state on every station event (SaveStationLog, in the
 // station-access section below).
 bool g_stationLogDirty = false;
@@ -432,13 +521,13 @@ WelcomeLogState g_welcomeLog;
 // Mission Row's full interior (locker room, cells, back rooms) lives in
 // the heist police-station IPL, which is part of the MP changeset: single
 // player never mounts it, so REQUEST_IPL alone can never stream the
-// interior. The old script mods (mpld/oai) hit the same wall and solved it
+// interior. The old standalone mods hit the same wall and solved it
 // by entering the MP map mode once at boot; the plugin does the same
 // from inside, with DLC::ON_ENTER_MP() before the first IPL request.
 //
 // ON_ENTER_MP triggers the game's MP transition — roughly a 10 s freeze
 // with the loading circle and an "entering online" notice. That is the
-// healthy signature of the call (hardware-verified for the original mods),
+// healthy signature of the call (hardware-verified for the standalone mods),
 // not a hang, and it is one-shot per session. The IPL request only fires
 // on a later tick, once the transition has had its frame. After the
 // changeset is mounted the IPL streams normally: request it once the
@@ -544,7 +633,7 @@ void MrpdIplTick() {
 // one-time nativeIsAvailable probe: a native the runtime does not
 // register skips its step silently and is counted in stations.txt
 // instead of breaking the tick. (SET_INTERIOR_ACTIVE, absent from the
-// original headers, IS present in the C++ SDK: STREAMING
+// original-era headers, IS present in the C++ SDK: STREAMING
 // namespace, hash 0x28a0a1eb9d59910d.)
 
 constexpr uint64_t kHashRequestIpl = 0x13a763a67ba2a95bULL;
@@ -1725,7 +1814,7 @@ void ProbeStationBlipNatives() {
 // Set station i's sprite on `blip`, recording the invoke status and
 // the GET_BLIP_SPRITE readback in the diag. Marks the station log
 // dirty when either value changes, so stations.txt always carries
-// the latest truth without being overwritten every pass.
+// the latest truth without being rewritten every pass.
 void ApplyStationBlipSprite(int32_t i, Blip blip) {
     const StationBlipNatives& n = g_stationBlipNat;
     StationBlipDiag& d = g_stationBlipDiag[i];
@@ -2340,7 +2429,7 @@ void GarageTick() {
 // locker no longer changes, and the 36 named presets' table
 // stays as data only. The LSPDFR outfit catalog stays removed
 // (2026-10-19, parked) and the LXP5 store stays dormant: the
-// restored selection is the original one, which persisted
+// restored selection is the original-era one, which persisted
 // nothing — the worn look's LXP13 record (Last Duty Outfit) is
 // the one deliberate addition. The vehicle selection scene below replaces
 // the Garage page at the same stations: a scripted camera on
@@ -3000,11 +3089,18 @@ void LockerConfirm() {
     // gets) — decomposed to its owning agency + index for the
     // duty path's loadout resolution, and the uniform pick as
     // the duty model (presetModel, BeginDutyOn's precedence:
-    // it outranks the loadout's own ped). The agency itself is
-    // standing state now: the locker no longer changes it (its
-    // row is gone), so no agency state is written here.
+    // it outranks the loadout's own ped). The agency follows
+    // the outfit taken (StarkillerVv, 2026-11-01): Confirm is
+    // the locker's one commit point — every selection effect
+    // lands here, never on an adjust (the Outfit cycle, the
+    // slider nudges and the Last Duty Outfit wear only stage
+    // g_charLook, exactly as they always have; an aborted
+    // locker visit therefore moves no agency). A uniform
+    // outfit commits its map agency; a Default outfit is the
+    // inventory pick's own ped, so the pick's agency commits.
     int32_t ag = LockerAgency(), li = 0;
-    if (!LockerInvAt(LockerInventoryIdx(), ag, li)) {
+    const bool invOk = LockerInvAt(LockerInventoryIdx(), ag, li);
+    if (!invOk) {
         ag = LockerAgency();
         li = 0;
     }
@@ -3014,6 +3110,11 @@ void LockerConfirm() {
                              ? kUniforms[g_charLook.uniform].model
                              : 0;
     g_core.presetIdx = -1;
+    const int32_t outfitAgency =
+        g_charLook.uniform >= 0
+            ? UniformAgency(g_charLook.uniform)
+            : invOk ? ag : -1;
+    if (outfitAgency >= 0) OutfitAgencySelect(outfitAgency);
     g_core.dirty = true;
     LockerSceneEnd();
     g_menu.open = false;

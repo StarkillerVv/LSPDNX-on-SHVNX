@@ -145,7 +145,7 @@ FLAGS=(-march=armv8-a+crc -mtune=cortex-a57 -mtp=soft -fPIC -O2 -g
   -fno-threadsafe-statics -fvisibility=hidden -mno-outline-atomics
   -std=c++17 -Wall -Wextra -Werror -I"$SHVNX/include")
 
-UNITS=("$SHVNX/sdk/plugin_api.cpp" "$SHVNX/sdk/plugin_start.s" "$ROOT/src/svc.s" "$ROOT/src/core.cpp" "$ROOT/src/selftest.cpp" "$ROOT/src/doorlock.cpp" "$ROOT/src/tools.cpp" "$ROOT/src/records_computelink.cpp" "$ROOT/src/traffic_manager.cpp" "$ROOT/src/custody.cpp" "$ROOT/src/callouts.cpp" "$ROOT/src/backup_pursuit.cpp" "$ROOT/src/dls.cpp" "$ROOT/src/dls_mem.cpp" "$ROOT/src/duty.cpp" "$ROOT/src/pullover.cpp" "$ROOT/src/ped_menus.cpp" "$ROOT/src/menu.cpp")
+UNITS=("$SHVNX/sdk/plugin_api.cpp" "$SHVNX/sdk/plugin_start.s" "$ROOT/src/svc.s" "$ROOT/src/core.cpp" "$ROOT/src/selftest.cpp" "$ROOT/src/doorlock.cpp" "$ROOT/src/tools.cpp" "$ROOT/src/records_computelink.cpp" "$ROOT/src/traffic_manager.cpp" "$ROOT/src/custody.cpp" "$ROOT/src/callouts.cpp" "$ROOT/src/backup_pursuit.cpp" "$ROOT/src/dls.cpp" "$ROOT/src/dls_mem.cpp" "$ROOT/src/duty.cpp" "$ROOT/src/pullover.cpp" "$ROOT/src/ped_menus.cpp" "$ROOT/src/menu.cpp" "$ROOT/src/btnicons.cpp" "$ROOT/src/megaphone.cpp")
 OBJS=()
 for i in "${!UNITS[@]}"; do
   obj="$OUT/$i.o"

@@ -87,6 +87,12 @@ uint32_t DmBufU32(const uint8_t* b, uint64_t off) {
 // ---------- settings-table geometry (DLS-MEMORY.md §5k/§6) -----------
 constexpr uint64_t kDmRecordSize = 0x48;         // one EmergencyLight
 constexpr uint64_t kDmFlashSeqOff = 0x20;        // FlashSeq in a record
+// Phase 4 compose word offsets (record-relative; kDmPhaseOff /
+// kDmF18Off / kDmColorOff live in dls_mem.h): flashiness speed,
+// the direction/sync tail word, and the corona intensity word.
+constexpr uint64_t kDmSpeedOff = 0x1C;
+constexpr uint64_t kDmTailOff = 0x24;
+constexpr uint64_t kDmCoronaOff = 0x28;
                                                  // the face-split value
                                                  // (Steadybar v13 proof:
                                                  // it selects which face
@@ -1262,6 +1268,151 @@ void DlsComposeStageImage(const DlsMode& mode, const uint32_t* snap,
     img[0x38 / 4] = ht[2];
     img[0x3C / 4] = ht[3];
 }
+// ----- Phase 4 compose (declared configs) --------------------------------------
+// The full record word set under the SirenEditor format spec §4
+// (the steady recipe) and §5.4 (brightness / corona), mirrored
+// from the editor's backend so both consumers compose the same
+// stage to the same words. LEGACY configs keep the 4-word
+// compose above, bit-for-bit — this path runs only for configs
+// carrying a <Stages> declaration.
+// Whether stage's steady recipe claims this light: the master
+// is On and the light is in the authored set.
+bool DlsSteadyMember(const DlsMode& mode, int32_t light) {
+    return mode.steadyOn &&
+           (mode.steadySet & (1u << uint32_t(light))) != 0;
+}
+// The corona word at brightness h (hundredths, > 100): the
+// STOCK SNAPSHOT's per-record float scaled by the same
+// multiplier the colour scales by (editor's EdScaleCoronaWord:
+// float32 from the snapshot bits, one multiply, back to bits —
+// never live memory, so re-applying a stage cannot compound).
+uint32_t DlsScaleCoronaWord(uint32_t stockWord, int32_t hundredths) {
+    union {
+        float f;
+        uint32_t u;
+    } cvt;
+    cvt.u = stockWord;
+    cvt.f = cvt.f * (float(hundredths) * 0.01f);
+    return cvt.u;
+}
+// The compensated peak start (+0x18) for a steady member (and
+// for every light of a Breathe-Off stage — the editor's
+// peak-start-only class): wrap2pi(pi - stagger), stagger = the
+// light's index counted against its direction from its
+// EFFECTIVE delta — the authored phase= when the light's item
+// carries one, else the stock +0x14 float (the editor's
+// 2026-11-07 direction x steady fix: the game computes the
+// freeze stagger from the LIVE delta). The wrap is spelled out
+// in double (trunc toward zero), no libm.
+float DlsFloatFromBits(uint32_t u) {
+    float f = 0.0f;
+    __builtin_memcpy(&f, &u, sizeof(f));
+    return f;
+}
+uint32_t DlsSteadyPeakWord(const DlsMode& mode, int32_t light,
+                           const uint32_t* snap) {
+    const uint32_t base =
+        (0x48u + uint32_t(light) * uint32_t(kDmRecordSize)) / 4u;
+    uint32_t deltaWord = snap[base + kDmPhaseOff / 4];
+    for (int32_t i = 0; i < mode.itemCount; ++i) {
+        const DlsSeqItem& it = mode.items[i];
+        if (it.kind == kDlsSiren && it.id == light + 1 &&
+            it.phase >= 0)
+            deltaWord = DlsPhaseWordForHundredths(it.phase);
+    }
+    const float delta = DlsFloatFromBits(deltaWord);
+    const uint32_t tail = snap[base + kDmTailOff / 4];
+    const bool dirBack = ((tail >> 8) & 0xFFu) != 0;
+    const double stagger =
+        double(dirBack ? (20 - light) : light) * double(delta);
+    constexpr double kPi = 3.141592653589793;
+    constexpr double kTwoPi = 6.283185307179586;
+    double s = kPi - stagger;
+    const double q = s / kTwoPi;
+    const double t = double(int64_t(q)); // trunc toward zero
+    s -= t * kTwoPi;
+    if (s < 0) s += kTwoPi;
+    return FloatBits(float(s));
+}
+// The seven words one light's record takes under a declared
+// stage. flash / phase follow the legacy derivation (authored
+// sequence bit-reversed; authored phase else stock); colour
+// takes the authored color= as its base when present (the
+// record's stock alpha rides), scaled by brightness exactly
+// like a stock base; corona is the stock word unless brightness
+// exceeds 1.00, when it scales from the snapshot float.
+void DlsComposeLightWordsV2(const DlsMode& mode, int32_t light,
+                            const uint32_t* snap, uint32_t& flash,
+                            uint32_t& phase, uint32_t& f18,
+                            uint32_t& speed, uint32_t& tail,
+                            uint32_t& corona, uint32_t& color) {
+    const uint32_t base =
+        (0x48u + uint32_t(light) * uint32_t(kDmRecordSize)) / 4u;
+    flash = 0;
+    phase = snap[base + kDmPhaseOff / 4];
+    int32_t authoredColor = -1;
+    for (int32_t i = 0; i < mode.itemCount; ++i) {
+        const DlsSeqItem& it = mode.items[i];
+        if (it.kind != kDlsSiren || it.id != light + 1) continue;
+        flash = DlsBitReverse32(it.seq);
+        if (it.phase >= 0)
+            phase = DlsPhaseWordForHundredths(it.phase);
+        if (it.color >= 0) authoredColor = it.color;
+    }
+    const bool member = DlsSteadyMember(mode, light);
+    if (member) {
+        f18 = DlsSteadyPeakWord(mode, light, snap);
+        speed = 0;
+        tail = snap[base + kDmTailOff / 4] & ~0x00010000u;
+    } else if (!mode.breatheOn) {
+        // Breathe-Off stage, non-member: peak start only —
+        // speed and tail stay stock (the editor's class (b)).
+        f18 = DlsSteadyPeakWord(mode, light, snap);
+        speed = snap[base + kDmSpeedOff / 4];
+        tail = snap[base + kDmTailOff / 4];
+    } else {
+        f18 = snap[base + kDmF18Off / 4];
+        speed = snap[base + kDmSpeedOff / 4];
+        tail = snap[base + kDmTailOff / 4];
+    }
+    const uint32_t snapColor = snap[base + kDmColorOff / 4];
+    uint32_t cbase = snapColor;
+    if (authoredColor >= 0)
+        cbase = (snapColor & 0xFF000000u) | uint32_t(authoredColor);
+    color = mode.brightness >= 0
+                ? DlsScaleColorWord(cbase, mode.brightness)
+                : cbase;
+    corona = snap[base + kDmCoronaOff / 4];
+    if (mode.brightness > 100)
+        corona = DlsScaleCoronaWord(corona, mode.brightness);
+}
+// The V2 stage image (the self-test's residue proof surface
+// for declared stages): every word DlsMemApplyMode writes for
+// a declared config, plus the header words.
+void DlsComposeStageImageV2(const DlsMode& mode, const uint32_t* snap,
+                            uint32_t* img) {
+    for (int32_t light = 0; light < kSigLights; ++light) {
+        uint32_t flash = 0, phase = 0, f18 = 0, speed = 0, tail = 0,
+                 corona = 0, color = 0;
+        DlsComposeLightWordsV2(mode, light, snap, flash, phase, f18,
+                               speed, tail, corona, color);
+        const uint32_t base = (0x48u + uint32_t(light) * 0x48u) / 4u;
+        img[base + kDmPhaseOff / 4] = phase;
+        img[base + kDmF18Off / 4] = f18;
+        img[base + kDmSpeedOff / 4] = speed;
+        img[base + kDmFlashSeqOff / 4] = flash;
+        img[base + kDmTailOff / 4] = tail;
+        img[base + kDmCoronaOff / 4] = corona;
+        img[base + kDmColorOff / 4] = color;
+    }
+    img[0x2C / 4] = DlsStageRateWord(mode, snap[0x2C / 4]);
+    uint32_t ht[4];
+    DlsComposeHeadTailWords(mode, snap, ht);
+    img[0x30 / 4] = ht[0];
+    img[0x34 / 4] = ht[1];
+    img[0x38 / 4] = ht[2];
+    img[0x3C / 4] = ht[3];
+}
 // Self-test readers over a parsed mode: the phase the LAST siren
 // item for `id` carries (-1 = the light has no authored phase),
 // and how many siren items carry a phase at all.
@@ -1279,15 +1430,29 @@ int32_t DlsTestPhaseCount(const DlsMode& mode) {
             ++n;
     return n;
 }
-// Apply one mode to one id's block: every light's four record
-// words are written (see DlsComposeLightWords) — except the
-// white lamps above (the color rule), which are never written:
-// no word of a white lamp's record is touched, in any setting,
-// by any config. RotationSeq (+0x0C) likewise stays stock: no
-// field of the contract writes it.
+// Whether the stage authors a colour for this light (the
+// white-lamp carve-out's one disposition, §6.5).
+bool DlsModeAuthorsColor(const DlsMode& mode, int32_t light) {
+    for (int32_t i = 0; i < mode.itemCount; ++i)
+        if (mode.items[i].kind == kDlsSiren &&
+            mode.items[i].id == light + 1 && mode.items[i].color >= 0)
+            return true;
+    return false;
+}
+// Apply one mode to one id's block: every light's record words
+// are written (see DlsComposeLightWords / the V2 compose) —
+// except the white lamps above (the color rule): no word of a
+// white lamp's record is touched, in any setting, by any
+// config — with ONE declared-format exception (§6.5): a stage
+// that authors a colour for a white lamp writes THAT lamp's
+// colour word (brightness-scaled when set); brightness alone
+// never writes it, and its other words stay stock regardless.
+// RotationSeq (+0x0C) likewise stays stock: no field of the
+// contract writes it.
 // Returns 1 = applied, 0 = table not ready (retry later),
 // -1 = failed (verify gate or write fault; fail dark).
-int32_t DlsMemApplyMode(int32_t id, const DlsMode& mode) {
+int32_t DlsMemApplyMode(int32_t id, const DlsMode& mode,
+                        bool newFormat) {
     DlsMemState& m = g_dlsMem;
     if (!m.finished || !m.found) return 0;
     if (id <= 0 || id >= 16) return -1;
@@ -1306,14 +1471,57 @@ int32_t DlsMemApplyMode(int32_t id, const DlsMode& mode) {
         g_dlsMemSnapValid = true;
     }
     for (int32_t light = 0; light < kSigLights; ++light) {
-        if (DlsMemIsWhiteLamp(id, light))
-            continue; // white lamp: keeps its stock words (color rule)
-        uint32_t flash = 0, phase = 0, f18 = 0, color = 0;
-        DlsComposeLightWords(mode, light, g_dlsMemSnap, flash, phase,
-                             f18, color);
         const uint64_t rec = block + 0x48 +
                              uint64_t(light) * kDmRecordSize;
         uint32_t rb = 0;
+        if (DlsMemIsWhiteLamp(id, light)) {
+            // White lamp: keeps its stock words (color rule) —
+            // except the §6.5 carve-out: a DECLARED stage that
+            // authors a colour for it writes the colour word
+            // only (the editor's EdComposeColorWord rule).
+            if (newFormat && DlsModeAuthorsColor(mode, light)) {
+                uint32_t flash = 0, phase = 0, f18 = 0, speed = 0,
+                         tail = 0, corona = 0, color = 0;
+                DlsComposeLightWordsV2(mode, light, g_dlsMemSnap,
+                                       flash, phase, f18, speed,
+                                       tail, corona, color);
+                if (!DmWriteWord32(rec + kDmColorOff, color, rb) ||
+                    rb != color) {
+                    (void)DlsMemWriteSnapshotBack(block);
+                    return -1;
+                }
+            }
+            continue;
+        }
+        if (newFormat) {
+            uint32_t flash = 0, phase = 0, f18 = 0, speed = 0,
+                     tail = 0, corona = 0, color = 0;
+            DlsComposeLightWordsV2(mode, light, g_dlsMemSnap, flash,
+                                   phase, f18, speed, tail, corona,
+                                   color);
+            if (!DmWriteWord32(rec + kDmFlashSeqOff, flash, rb) ||
+                rb != flash ||
+                !DmWriteWord32(rec + kDmPhaseOff, phase, rb) ||
+                rb != phase ||
+                !DmWriteWord32(rec + kDmF18Off, f18, rb) ||
+                rb != f18 ||
+                !DmWriteWord32(rec + kDmSpeedOff, speed, rb) ||
+                rb != speed ||
+                !DmWriteWord32(rec + kDmTailOff, tail, rb) ||
+                rb != tail ||
+                !DmWriteWord32(rec + kDmCoronaOff, corona, rb) ||
+                rb != corona ||
+                !DmWriteWord32(rec + kDmColorOff, color, rb) ||
+                rb != color) {
+                // Partial write: put the snapshot back.
+                (void)DlsMemWriteSnapshotBack(block);
+                return -1;
+            }
+            continue;
+        }
+        uint32_t flash = 0, phase = 0, f18 = 0, color = 0;
+        DlsComposeLightWords(mode, light, g_dlsMemSnap, flash, phase,
+                             f18, color);
         if (!DmWriteWord32(rec + kDmFlashSeqOff, flash, rb) ||
             rb != flash ||
             !DmWriteWord32(rec + kDmPhaseOff, phase, rb) ||
@@ -1369,26 +1577,29 @@ bool g_sceneSirenOwnsSync = false;
 // detach (no desire),
 // the active id changes, the config object changes, and a
 // default-siren stage taking over a written id. A stage change on
-// the same id + config needs no restore-first: ApplyMode overwrites
+// the same id + config needs no restore-first: ApplyMode rewrites
 // every record word it owns (all but the never-written white lamps).
-// The stage argument is a stage NUMBER (0..3, stages[stage] 1:1)
-// or kDlsStageOff for no desire (LIVELIGHTS-STAGE-PREP §1).
+// The stage argument is a stage NUMBER (stages[stage] 1:1 —
+// legacy 0..3, declared 1..8) or kDlsStageOff for no desire
+// (LIVELIGHTS-STAGE-PREP §1; Phase 4 for the declared range).
 void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
                 int32_t settingId) {
     DlsMemState& m = g_dlsMem;
     int32_t wantId = 0;
     const DlsMode* wantMode = nullptr;
     bool wantDefault = false;
-    if (active && cfg && stage >= 0 && settingId > 0) {
+    if (active && cfg && stage >= 0 && stage <= 8 && settingId > 0) {
         wantId = settingId;
         wantMode = &cfg->stages[stage];
-        // Stage 3 is the RESERVED stock stage (§1 final model): it
-        // takes the default/restore path BY NUMBER, whatever the
-        // mode in the slot says — producers canonicalize the slot
-        // to the stock mode (applyDefaultSiren set), and this term
-        // makes the rule structural so no cfg provenance can ever
-        // apply Stage 3 content.
-        wantDefault = wantMode->applyDefaultSiren || stage == 3;
+        // The stock stage takes the default/restore path BY
+        // NUMBER, whatever the mode in the slot says — producers
+        // canonicalize the slot to the stock mode
+        // (applyDefaultSiren set), and this term makes the rule
+        // structural so no cfg provenance can ever apply stock
+        // content. Legacy: the reserved Stage 3 (§1 final
+        // model); declared: the config's own stockStageNum.
+        wantDefault = wantMode->applyDefaultSiren ||
+                      stage == cfg->stockStageNum;
     }
     if (!m.apActive && !wantId) return;
     if (m.apActive && wantId && m.apId == wantId &&
@@ -1430,7 +1641,7 @@ void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
     if (m.failLatched && m.failId == wantId && m.failStage == stage &&
         m.failCfg == cfg)
         return;  // known-bad target; wait for a different desire
-    const int32_t r = DlsMemApplyMode(wantId, *wantMode);
+    const int32_t r = DlsMemApplyMode(wantId, *wantMode, cfg->hasDecl);
     if (r == 1) {
         m.apActive = true;
         m.apWritten = true;
@@ -1459,6 +1670,15 @@ void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
         S.bpm = wantMode->bpm;
         S.siren = wantMode->siren;
         S.pin = wantMode->pin ? 1 : 0;
+        {
+            int32_t mp = -1, yp = -1;
+            DlsSirenDemand(wantMode, stage == cfg->stockStageNum,
+                           mp, yp);
+            S.mute = mp;
+            S.yield = yp;
+        }
+        S.pull = wantMode->pullover;
+        S.breathe = wantMode->breatheOn ? 1 : 0;
     } else if (r == -1) {
         m.failLatched = true;
         m.failId = wantId;
@@ -1555,7 +1775,7 @@ bool HeadlightProbesSelfTest() {
 // 21.8: the walk-up gate logged why=onfoot at every window while
 // the officer stood on the pavement), so the fetch is gated on
 // IS_PED_IN_ANY_VEHICLE — the in-vehicle test the original
-// (the original) and shipped MG code use as the gate everywhere,
+// (traffic.sc) and shipped MG code use as the gate everywhere,
 // and the one DoorLock already used in this tree. Returns 0
 // when he is on foot, whatever he last sat in.
 Vehicle OfficerVehicle(Ped ped) {
@@ -1590,19 +1810,32 @@ Vehicle OfficerVehicle(Ped ped) {
 // cfg argument no longer shapes the walk; it stays in the
 // signature because every caller resolves a config to step in,
 // and a null config still means "no stage to step to".
+// The stage walk (Phase 4 generalized): step within the
+// config's own cycle (cfg.cycleStage / cycleLen — legacy the
+// fixed {0,1,2,3}, declared the declared stages in number
+// order), wrapping at both ends; a value outside the cycle
+// (the OFF sentinel above all) enters at the front going
+// forward, at the back going backward. For a legacy cycle this
+// reproduces the old (cur + dir) mod 4 exactly.
 int32_t DlsStageStep(const DlsCfg* cfg, int32_t cur, int32_t dir) {
-    if (!cfg) return kDlsStageOff;
-    if (cur < 0 || cur > 3) return dir < 0 ? 3 : 0; // sentinel entry
-    int32_t next = (cur + dir) % 4;
-    if (next < 0) next += 4;
-    return next;
+    if (!cfg || cfg->cycleLen <= 0) return kDlsStageOff;
+    int32_t idx = -1;
+    for (int32_t i = 0; i < cfg->cycleLen; ++i)
+        if (cfg->cycleStage[i] == cur) { idx = i; break; }
+    if (idx < 0)
+        return dir < 0 ? cfg->cycleStage[cfg->cycleLen - 1]
+                       : cfg->cycleStage[0];
+    int32_t next = (idx + dir) % cfg->cycleLen;
+    if (next < 0) next += cfg->cycleLen;
+    return cfg->cycleStage[next];
 }
 DlsInstance g_dls;
 
 void DlsRunInstance(DlsInstance& in, int32_t now) {
     const DlsCfg& c = *in.cfg;
     const int32_t step = (now / kDlsStepMs) % 32;
-    const DlsMode* mode = in.stage >= 0 ? &c.stages[in.stage] : nullptr;
+    const DlsMode* mode =
+        (in.stage >= 0 && in.stage <= 8) ? &c.stages[in.stage] : nullptr;
     // Special items: only the indicators are driven here
     // (genuinely per-side). Head/tail items fall through the
     // switch untouched — they are applied by the memory
@@ -1659,7 +1892,9 @@ void DlsAttach(DlsInstance& in, Vehicle veh, const DlsCfg* cfg,
     in.source = source;
     in.sel = sel;
     in.model = model;
-    in.stage = kDlsStageDefault; // every car starts at Stage 3
+    in.stage = DlsInitialStage(cfg); // legacy: Stage 3; declared:
+                                     // OFF (Phase 4 — a car starts
+                                     // off, the table at stock)
     in.settingId = DlsSettingIdForModel(VehicleModelKey(model));
     in.indState = 0xFF;
 }
@@ -1678,11 +1913,11 @@ void DlsShutdownInstance(DlsInstance& in) {
         }
     }
     in.veh = 0;
-    in.cfg = nullptr;
     in.model = 0;
     in.source = 0;
     in.sel = 0;
-    in.stage = kDlsStageDefault; // reset to the attach state
+    in.stage = DlsInitialStage(in.cfg); // reset to the attach state
+    in.cfg = nullptr;
     in.settingId = 0;
     in.indState = 0xFF;
     // Detach is an episode boundary for the DLS runtime lines:
@@ -1699,38 +1934,77 @@ void DlsShutdownInstance(DlsInstance& in) {
 // by the press's measured duration, never by which branch a frame
 // happened to sample, and a press whose context drops mid-press
 // (menu opens, player leaves the vehicle) is classified at the
-// drop instead of being silently discarded. The toggle flips
-// g_dleftBaseMuted, the muted state captured at the press's
-// rising edge — live-derived when the siren is on (siren on +
-// audio off = muted; the port's own hold-left transient is why
-// the state is NOT read when the hold fires), the tracked latent
-// value when it is not: the SDK has no getter for the muted flag
-// under an off siren, so the plugin tracks it in
-// g_dlsMutedLatent, re-synced at every rising edge the siren is
-// on and at every plugin mute write (this toggle, the pullover
-// Code 3 engage/restore).
+// drop instead of being silently discarded. The manual mute
+// is a STORED state (reliability fix, 2026-11-08, on
+// StarkillerVv's "mute toggle doesnt work reliably" report):
+// g_dlsMutedLatent is the one truth and it is written to the
+// vehicle by DlsSirenTick's per-frame Auto assertion. It is
+// NEVER re-derived from the live audio state: the pre-fix
+// press-edge capture read IS_VEHICLE_SIREN_AUDIO_ON as the
+// mute truth, but the game's own audio gate
+// (GetIsSirenAudioOn) also reads false inside the random
+// engagement delay (bRandomlyDelaySiren), so an unmuted siren
+// in its delay window captured as "muted" and the flip landed
+// as a no-op — the toggle felt dead exactly when pressed
+// right after engaging.
 constexpr int32_t kDleftHoldMs = 600;
 int32_t g_dleftPressAt = 0;
 bool g_dleftDown = false;
 bool g_dleftConsumed = false;
-bool g_dleftBaseMuted = false;
 bool g_dlsMutedLatent = false;
-// The siren="off" stage latch state (the runtime shell,
+// D-pad Down classifier state (Phase 4): the mute toggle's
+// new home — same measured-duration discipline, its own press
+// state so the two classifiers can never eat each other's
+// press. Tap Down steps the ELS-way tone selection
+// (2026-11-09, DlsToneTap below); hold Down is the toggle.
+int32_t g_ddownPressAt = 0;
+bool g_ddownDown = false;
+bool g_ddownConsumed = false;
+// Menu/LB suspension latches (2026-11-10): while a menu
+// owns the pad or LB is held, the classifiers stand down
+// (DlsTick) — a press in flight is swallowed whole, and a
+// press still physically held when the suspension ends
+// must not register as a fresh press: these latches hold
+// the direction dead until the button is seen up again.
+bool g_dleftSwallow = false;
+bool g_ddownSwallow = false;
+// The duty state DlsTick last saw, for the duty-start OFF
+// edge (Phase 4: a declared-config car starts OFF at duty
+// start too).
+bool g_dlsDutyPrev = false;
+// The siren stage legs' runtime state (the runtime shell,
 // DlsSirenTick, lives in the pin/siren section below; the
-// state sits here because the D-pad Left machinery and the
-// mod's siren consumers read the latch through the effective-
-// state helpers). An Off stage NEVER disengages the siren:
-// `latch` means the stage holds this vehicle audio-muted with
-// has_siren_on set off via ACT_AS_IF — the system stays
-// engaged and the lights burn.
+// state sits here because the key machinery and the mod's
+// siren consumers read the pins through the effective-state
+// helpers). Phase 4 split the old single Off-stage latch into
+// PER-LEG pins (format spec §3.4): mutePinned / yieldPinned
+// say a stage leg currently holds this vehicle; a stage NEVER
+// disengages the siren — the pins hold the vehicle audio-muted
+// (per the mute pin) and/or the mod-internal effective
+// has_siren_on masked off (the yield pin at 0) while the
+// system stays engaged and the lights burn. On LEGACY configs
+// the yield pin ALSO writes that presentation to the game via
+// ACT_AS_IF (the pre-Phase-4 mechanism, kept bit-for-bit);
+// on DECLARED configs it writes nothing (amendment,
+// 2026-11-07: ACT_AS_IF is additive-only in the game and
+// cannot stop traffic yielding to an engaged siren — the
+// yield leg's truthful reach is the mod's own state).
 struct DlsSirenRt {
-    bool latch = false;        // an Off stage holds this vehicle
-    bool savedMuted = false;   // toggle latent at latch entry
+    bool mutePinned = false;   // the mute leg holds this vehicle
+    bool muteValue = false;    // the pinned mute value
+    bool yieldPinned = false;  // the yield leg holds this vehicle
+    bool yieldOff = false;     // the yield pin's value is OFF
+                               // (effective has_siren_on masked)
+    bool savedMuted = false;   // toggle latent at mute-pin entry
     bool actAsIf = true;       // last ACT_AS_IF value this runtime
                                // wrote (or the engagement-matched
                                // value it last synced to)
+    bool actAsIfOwed = false;  // a legacy pin's ACT_AS_IF write
+                               // is outstanding on veh — owed its
+                               // one restore write (DlsSirenStep)
     bool actFailLogged = false; // the unavailable-native line ran
-    Vehicle veh = 0;           // vehicle the latch belongs to
+    bool muteFailLogged = false; // same, for the mute native
+    Vehicle veh = 0;           // vehicle the pins belong to
     int32_t stage = -1;        // stage the state line last named
     int32_t stateStage = -1;   // stage the periodic counter owns
     int32_t lastStateAt = 0;   // last periodic state line (ms)
@@ -1743,42 +2017,143 @@ struct DlsSirenRt {
 };
 DlsSirenRt g_dlsSirenRt;
 // The mod-internal EFFECTIVE siren state (§2, corrected
-// semantics): under the Off latch the player's DLS vehicle
+// semantics): under a yield pin at OFF the player's DLS vehicle
 // reads has_siren_on = OFF even though the siren system is
 // engaged (native sirenOn stays 1, the lights burn). Consumers
 // reading the player's staged vehicle route their native read
 // through DlsSirenEffectiveOn; reads of OTHER vehicles stay
-// native (the helper only bites on the latched vehicle).
+// native (the helper only bites on the pinned vehicle). This
+// state is the MOD's alone (2026-11-07 basis): the game's AI
+// reads GetIsSirenOn() itself and yields to any engaged
+// siren — the yield leg steers LSPDNX's own logic (stop
+// initiation and every other internal reader), nothing else.
 bool DlsSirenApplyLatch(bool nativeOn, bool latch) {
     return nativeOn && !latch;
 }
 bool DlsSirenEffectiveOn(Vehicle veh, bool nativeOn) {
     return DlsSirenApplyLatch(
-        nativeOn, g_dlsSirenRt.latch && g_dlsSirenRt.veh == veh);
+        nativeOn, g_dlsSirenRt.yieldOff &&
+                      g_dlsSirenRt.veh == veh);
 }
-bool DlsSirenEffectiveAudioOn(Vehicle veh, bool nativeAudioOn) {
-    return DlsSirenApplyLatch(
-        nativeAudioOn, g_dlsSirenRt.latch && g_dlsSirenRt.veh == veh);
+// The DLS master switch (2026-11-01, his spec): the persisted
+// tools-store field, Off the marked state — no store yet (the
+// boot window before Run publishes it) reads as the default,
+// On. Every DLS-off behaviour keys off this one predicate.
+bool DlsEnabled() { return !g_toolsStore || !g_toolsStore->dlsOff; }
+// The previous tick's predicate, for the on/off edge in
+// DlsTick: entering Off is a one-time teardown (the pin
+// release in DlsOffEnterInstance), not a per-frame state.
+bool g_dlsEnabledPrev = true;
+// The traffic stop's gate/baseline siren read (declared in
+// dls.h): On, the effective state exactly as before; Off, the
+// raw sounding state — native on AND native audio on. Off has
+// no latch (DlsSirenTick never runs there), so the raw reads
+// are the whole truth the gate needs.
+bool DlsSirenGateState(Vehicle veh, bool nativeOn,
+                       bool nativeAudioOn) {
+    if (DlsEnabled()) return DlsSirenEffectiveOn(veh, nativeOn);
+    return nativeOn && nativeAudioOn;
 }
 void DlsDleftCycleTap(DlsInstance& in) {
+    // DLS Off (the master setting): the stage cycle is inert —
+    // no step, no "DLS: N" feed. The hold half of the press is
+    // handled by the classifier (in Off it switches the stock
+    // siren off, 2026-11-08 — see DlsOffModeSirenOff).
+    if (!DlsEnabled()) return;
+    // Phase 4: the tap turns the siren ON and advances — from
+    // the OFF state it enters the cycle's first stage (Stage 1
+    // on a declared config); at the last stage it wraps to the
+    // first (DlsStageStep over the config's own cycle). The
+    // engage write is below (added 2026-11-08 — until then
+    // this comment claimed an action the code never took).
     in.stage = DlsStageStep(in.cfg, in.stage, 1);
     // Help text (his rename, 2026-10-24): "DLS: N" — the word
-    // "Stage" is gone, and there is no Off post: the cycle is
-    // the fixed 0-1-2-3, so a tap on a bound instance lands on
-    // a stage number. The sentinel outcome (no config to step
-    // in — unreachable on this bound path) names nothing: no
-    // stage was entered.
+    // "Stage" is gone. The sentinel outcome (no cycle to step
+    // in — unreachable on this bound path) names nothing.
     if (in.stage == kDlsStageOff) return;
+    // Phase 4 engagement (2026-11-08, his order "like pc
+    // mod"): the tap IS the siren's on switch (PC DLS
+    // CYCLE_STAGES engages). One write at the tap's single
+    // firing, only when the siren reads off; an already-on
+    // siren is left alone. The stage's mute=/yield= legs keep
+    // governing on top — a muted stage engages with its audio
+    // muted and its lights burning, exactly as authored.
+    if (g_p2n.setSiren && g_p2n.sirenState &&
+        !VEHICLE::IS_VEHICLE_SIREN_ON(in.veh)) {
+        VEHICLE::SET_VEHICLE_SIREN(in.veh, true);
+        StrBuf eline;
+        eline.Add("siren engage (tap)");
+        DlsRtLogPush(eline.buf);
+    }
     StrBuf m;
     m.Add("DLS: ");
     m.Num(in.stage);
     NotifyStage(m.buf);
 }
+// The D-pad Left HOLD under the Phase 4 scheme: siren OFF —
+// the instance drops to the OFF state; the next sync restores
+// the stock snapshot exactly once and DLS writes nothing while
+// off. Already off: the press is consumed with no action (the
+// state is the action's target and it already holds).
+void DlsDleftHoldOff(DlsInstance& in) {
+    if (in.stage == kDlsStageOff) return;
+    in.stage = kDlsStageOff;
+    // Phase 4 disengagement (2026-11-08, the hold's other
+    // half — PC TOGGLE_STAGES' off): entering the OFF state
+    // switches the siren itself off, sound and lights. One
+    // write at the hold's single firing, only when the siren
+    // reads on; before this write the hold moved only the
+    // stage variable and left the siren sounding.
+    if (g_p2n.setSiren && g_p2n.sirenState &&
+        VEHICLE::IS_VEHICLE_SIREN_ON(in.veh)) {
+        VEHICLE::SET_VEHICLE_SIREN(in.veh, false);
+        StrBuf dline;
+        dline.Add("siren disengage (hold-off)");
+        DlsRtLogPush(dline.buf);
+    }
+    StrBuf line;
+    line.Add("stage hold-off");
+    DlsRtLogPush(line.buf);
+    NotifyStage("DLS: Off");
+}
+// The D-pad Left HOLD while the DLS master setting is Off
+// (2026-11-08, his order: "when holding left D-pad, dls off
+// should turn siren off"): under the Phase 4 scheme hold-Left
+// means siren OFF, so in Off mode — where the siren sounding
+// is the game's own stock siren and no DLS stage state
+// exists to drop — the hold switches that siren off directly.
+// This replaces the 2026-11-01 legacy behaviour (hold-Left =
+// the mute toggle) in Off mode only; mute lives on D-pad
+// Down hold, which is DLS-On only, so Off mode has no mute
+// toggle after this change. One write, at the hold's single
+// firing: an already-off siren is a no-op (nothing claimed,
+// nothing logged), and no DLS stage, mute or table state is
+// touched — the next DLS-On attach starts from the stock
+// state exactly as before.
+void DlsOffModeSirenOff(Vehicle veh) {
+    if (!g_p2n.setSiren) return; // no write, no claim (probe)
+    if (!(g_p2n.sirenState && VEHICLE::IS_VEHICLE_SIREN_ON(veh)))
+        return; // already off: nothing to do
+    VEHICLE::SET_VEHICLE_SIREN(veh, false);
+    StrBuf line;
+    line.Add("siren off (DLS off mode)");
+    DlsRtLogPush(line.buf);
+}
+// The mute toggle's firing (D-pad Down hold, DLS On): flip
+// the STORED latent and write it — nothing is read live and
+// nothing was captured at the press edge (the pre-fix
+// DlsCaptureMuteBase press-edge capture, removed with this
+// fix, derived the flip from IS_VEHICLE_SIREN_AUDIO_ON and
+// ASSIGNED the latent from that read — the desync: the
+// game's audio gate reads false inside its random engagement
+// delay, so an unmuted siren captured as muted and the flip
+// wrote "unmuted" back as a no-op). The flip here is a pure
+// function of the player's own switch.
 void DlsDleftFireHold(Vehicle veh) {
     if (!g_p2n.muteSirens) return; // no write, no claim (probe)
-    const bool newMuted = !g_dleftBaseMuted;
-    VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(veh, newMuted);
+    const bool newMuted = !g_dlsMutedLatent;
     g_dlsMutedLatent = newMuted;
+    VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(veh, newMuted);
     // Feed wording reflects observability: with the siren on the
     // flip is audible at once; with it off the flag is latent and
     // takes effect when the siren next engages. Single-instance,
@@ -1814,13 +2189,18 @@ void DlsDleftFireHold(Vehicle veh) {
 // first build's disengage killed the Stage 0/1 lights). While
 // the Off stage runs, the stage latches the audio muted
 // (SET_VEHICLE_HAS_MUTED_SIRENS true) and sets has_siren_on
-// off (SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON false), so game AI
-// treats the car as siren-off and traffic does not yield even
-// though the system is engaged; the mod's own player-vehicle
-// siren consumers read the same effective state. Leaving
-// restores the prior Auto behaviour EXACTLY: muted returns to
-// the manual toggle's latent and ACT_AS_IF is restored to
-// match engagement. Auto stages (expressly Stage 2 with no
+// off (SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON false); the mod's
+// own player-vehicle siren consumers read the same effective
+// state. (The 2026-10-25 reading that this also made game AI
+// treat the car as siren-off was SUPERSEDED 2026-11-07,
+// hardware + game source: ACT_AS_IF is additive-only, reset
+// every AI update, and traffic yields to any engaged siren —
+// the write never gated AI. It survives on the legacy path
+// bit-for-bit; the effective state is what the legs govern.)
+// Leaving restores the prior Auto behaviour EXACTLY: muted
+// returns to the manual toggle's latent and ACT_AS_IF is
+// restored to match engagement. Auto stages (expressly
+// Stage 2 with no
 // siren=, and Stage 3 the stock slot) are governed SOLELY by
 // the manual muted-siren toggle (g_dlsMutedLatent + the
 // D-pad Left hold): the stage never forces mute or unmute
@@ -1828,6 +2208,24 @@ void DlsDleftFireHold(Vehicle veh) {
 // and the Off latch releases INTO that rule — a mute set
 // before/during the Off stage is honoured; the Off latch
 // never leaks forward as a permanent mute.
+//
+// Phase 4 (2026-11-07): the single bundle latch is split into
+// the two per-stage legs the format declares — mute= and
+// yield=, resolved by DlsSirenDemand (the siren= bundle is
+// their default source; an explicit leg overrides its own).
+// The mute pin writes SET_VEHICLE_HAS_MUTED_SIRENS and fails
+// dark on its missing native, exactly as above. The yield
+// pin's write is FORMAT-SPLIT (amendment, 2026-11-07): on a
+// legacy config it writes the ACT_AS_IF presentation as
+// above (kept bit-for-bit); on a DECLARED config it writes
+// NOTHING — the leg holds the mod-internal effective state
+// only, because the game yields to any engaged siren and no
+// presentation write can change that while the lights run.
+// Engagement is never written by either leg. His settled
+// mute precedence: a stock stage's mute demand is Auto
+// whatever the file says; Auto means the manual latent
+// (now toggled by holding D-pad Down) applies; stage entry
+// never resets it.
 //
 // PIN x SIREN coordination: the siren stays engaged on a
 // siren="off" stage, so the pin uses its NORMAL gates on
@@ -2050,7 +2448,7 @@ struct DlsPinState {
     // two-word header spot-check (DlsPinHeaderPlausible) and
     // re-locates only when the key changes or the check fails.
     // The 80 word writes per frame are untouched — holding the
-    // buffer against the game's rework is the pin's function.
+    // buffer against the game's rewrite is the pin's function.
     uint64_t cacheVeh = 0;
     const DlsCfg* cacheCfg = nullptr;
     int32_t cacheStage = -1;
@@ -2281,64 +2679,156 @@ void DlsPinTick(const DlsInstance& in, bool driving) {
 // (the first build's disengage killed the Stage 0/1 lights on
 // hardware). There is no disengage output anywhere in this
 // path.
+// PHASE 4 ADDENDUM (2026-11-08): engagement IS owned one
+// level up, by the D-pad Left input handlers — the tap
+// engages the siren (DlsDleftCycleTap) and the hold into
+// the OFF state disengages it (DlsDleftHoldOff), the PC DLS
+// CYCLE_STAGES / TOGGLE_STAGES split he ordered. The stage
+// legs in THIS runtime still never write SET_VEHICLE_SIREN:
+// the paragraph above stands for stages, not for the keys.
 //   latch: this runtime currently holds the vehicle on behalf
 //     of an Off stage (audio muted + has_siren_on set off).
 //   savedMuted: the manual toggle's latent captured when the
 //     latch took (kept for the log; the exit restore uses the
-//     toggle's CURRENT latent, which the shell keeps re-synced
-//     around the latch — see DlsSirenTick).
+//     toggle's CURRENT latent — the stored state only the
+//     toggle itself ever changes — see DlsSirenTick).
 //   setMuted/mutedValue: issue SET_VEHICLE_HAS_MUTED_SIRENS.
 //     On the shell side the toggle's latent is never adopted
 //     from the stage: on entry the stage forces the vehicle
 //     muted while the latent keeps the toggle's value; on
 //     exit mutedValue IS that latent.
 //   setActAsIf/actAsIfValue: issue
-//     SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON. Off entry/steady
-//     write false (game AI treats the car as siren-off —
-//     traffic must not yield — while the system stays
-//     engaged); the exit restore writes the live engagement
-//     (true iff the siren is on at exit). Auto stages write
-//     no ACT_AS_IF besides that exit restore.
-DlsSirenPlan DlsSirenStep(bool stageOff, bool latch,
-                          bool savedMuted, bool manualMuted,
-                          bool sirenOn) {
+//     SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON. LEGACY configs only:
+//     Off entry/steady write false (the pre-Phase-4
+//     presentation — kept bit-for-bit; it never gated game
+//     AI, which yields to any engaged siren: basis corrected
+//     2026-11-07); the exit restore writes the live
+//     engagement (true iff the siren is on at exit). Auto
+//     stages write no ACT_AS_IF besides that exit restore.
+//     DECLARED configs: the yield leg never sets this output
+//     (see the yield rows below).
+// The per-leg step (pure; Phase 4 split of the old bundle
+// latch). For each leg independently:
+//   pin >= 0 AND native available: the leg pins — the plan
+//     writes the pin value (re-asserted every frame; the siren
+//     itself is never written — engagement is not a leg).
+//     EXCEPTION (amendment, 2026-11-07): a DECLARED config's
+//     yield leg pins WITHOUT any write and without consulting
+//     the native — the pin is the mod-internal effective
+//     state, which exists whether or not the native does.
+//   pin >= 0, native missing: the leg is INERT (fail-dark per
+//     leg, §3.4) — no write, not pinned, no restore write.
+//     (The mute leg in both formats, and the yield leg on
+//     legacy configs; never a declared yield leg.)
+//   pin < 0 (Auto): the leg does not pin. The MUTE leg
+//     asserts the manual toggle's stored latent EVERY frame
+//     (2026-11-08 reliability fix: the restore-only rule lost
+//     the player's state whenever the game reset the flag
+//     under a running siren — the toggle now governs any
+//     unforced stage outright; the pin-lift restore is the
+//     same write, no longer a special frame). The YIELD leg
+//     carries its one restore write — ACT_AS_IF back to the
+//     live engagement — exactly once, as before.
+//   actAsIfOwed (in/out): a legacy pin's ACT_AS_IF write is
+//     outstanding. The plan restores it exactly once — value
+//     = the live engagement — on the first frame it is seen,
+//     whatever the current demand or format (a declared stage
+//     taking over from a legacy pin still cleans the write
+//     up; cleanup of our own earlier write is not a pin).
+//     On the legacy path yieldPinned and actAsIfOwed are the
+//     same fact (a pin is a write); the flag earns its keep
+//     across the format split, where a leg can hold with no
+//     write outstanding.
+DlsSirenPlan DlsSirenStep(int32_t mutePin, int32_t yieldPin,
+                          bool mutePinned, bool yieldPinned,
+                          bool manualMuted, bool sirenOn,
+                          bool muteNativeOk, bool yieldNativeOk,
+                          bool declaredFormat, bool actAsIfOwed) {
     DlsSirenPlan p;
-    if (stageOff) {
-        p.latch = true;
-        // Entry and steady are the same row: mute the audio
-        // and hold has_siren_on off. Re-asserted every frame
-        // while the stage runs; the siren itself is never
-        // written — if the system is engaged it stays engaged
-        // (lights burn), and nothing here engages it either.
-        p.setMuted = true;
-        p.mutedValue = true;
-        p.setActAsIf = true;
-        p.actAsIfValue = false;
-        (void)savedMuted;
-        return p;
-    }
-    // Auto: the manual toggle owns the vehicle, solely. The
-    // latch releasing writes back the toggle's CURRENT latent
-    // and restores ACT_AS_IF to match engagement; nothing else
-    // is written — an Auto stage never engages, mutes,
-    // unmutes or writes ACT_AS_IF on its own.
-    p.latch = false;
-    if (latch) {
+    p.actAsIfOwed = actAsIfOwed;
+    if (mutePin >= 0) {
+        if (muteNativeOk) {
+            p.setMuted = true;
+            p.mutedValue = mutePin == 1;
+            p.mutePinned = true;
+        }
+    } else if (muteNativeOk) {
+        // Auto (unforced) leg: the manual toggle governs —
+        // the plan asserts the stored manual state EVERY call
+        // (2026-11-08 reliability fix), not only as the
+        // one-time restore on the frame a pin lifts. The
+        // game's side of the flag is a live input to its
+        // audio gate, but vehicle creation / population
+        // resets it to unmuted under a running siren, so a
+        // one-shot write can be lost and never corrected;
+        // re-asserting the player's own state is the
+        // correction, and the pin-lift restore is now simply
+        // this same write. mutePinned stays false: pin
+        // bookkeeping remains pin-only.
         p.setMuted = true;
         p.mutedValue = manualMuted;
-        p.setActAsIf = true;
-        p.actAsIfValue = sirenOn;
     }
-    (void)savedMuted;
+    if (yieldPin >= 0) {
+        if (declaredFormat) {
+            // Internal-only hold: the leg pins the effective
+            // state and writes nothing — not the pin value,
+            // not on entry, not per frame. A legacy write
+            // left outstanding on this vehicle is restored
+            // once, here, then owed no more.
+            p.yieldPinned = true;
+            if (actAsIfOwed) {
+                p.setActAsIf = true;
+                p.actAsIfValue = sirenOn;
+                p.actAsIfOwed = false;
+            }
+        } else if (yieldNativeOk) {
+            p.setActAsIf = true;
+            p.actAsIfValue = yieldPin == 1;
+            p.yieldPinned = true;
+            p.actAsIfOwed = true;
+        } else {
+            // Legacy inert leg (native missing): the old
+            // table forgot the pin whole — no write, not
+            // pinned, nothing owed. (Unreachable in practice:
+            // availability is boot-probed and constant, so a
+            // pin can only exist while the native stands.)
+            p.actAsIfOwed = false;
+        }
+    } else {
+        // The demand lifted: the leg unpins. Its restore
+        // write exists only where a write is outstanding —
+        // on the legacy path that is exactly the old
+        // yieldPinned row (a legacy pin IS a write); a
+        // declared hold owes nothing and restores nothing.
+        p.yieldPinned = false;
+        if (actAsIfOwed) {
+            p.setActAsIf = true;
+            p.actAsIfValue = sirenOn;
+            p.actAsIfOwed = false;
+        }
+    }
+    (void)mutePinned;   // both legs' next states are decided
+    (void)yieldPinned;  // by the demand + owed rows above;
+                        // the inputs survive for signature
+                        // parity (and the shell's wasPinned
+                        // edge reads the runtime's own fields,
+                        // not the plan's)
     return p;
 }
 // The stations.txt state line's shape, composed in one
 // place so the boot self-test can pin it exactly. sirenOn /
 // audioOn are the NATIVE reads; actAsIf is the value this
-// runtime last wrote (or synced to); hasSirenOn is the
-// EFFECTIVE state the mod and game AI see — on an Off stage
-// the expected line is sirenOn=1 audioOn=0 muted=1 actAsIf=0
-// hasSirenOn=0: engaged and lit, silent, treated as off.
+// runtime last wrote (or synced to — on a DECLARED episode
+// nothing is ever written, so it reads as the native
+// engagement it syncs to); hasSirenOn is the EFFECTIVE state
+// the MOD's own logic reads (never a game-AI state: the game
+// yields on its own GetIsSirenOn read). On a legacy Off
+// stage the expected line is sirenOn=1 audioOn=0 muted=1
+// actAsIf=0 hasSirenOn=0: engaged and lit, silent, mod-off.
+// A DECLARED muted / no-yield stage differs in exactly one
+// field — actAsIf=1 (unpinned, native): the two formats'
+// lines are told apart by it, and hasSirenOn=0 means the
+// same mod-internal thing in both.
 void DlsSirenStateLine(StrBuf& line, int32_t stage, bool sirenOn,
                        bool audioOn, bool mutedEff, bool actAsIf,
                        bool hasSirenOn, bool toggle,
@@ -2385,45 +2875,76 @@ uint32_t DlsSirenRtSignature(int32_t stage, bool stageOff,
     return s;
 }
 // The runtime shell (called from DlsTick after the backend
-// sync): one isolated function owns the Off stage's mute +
-// act-as-if behaviour (§2's corrected shape). `toggleMuted`
-// is the manual toggle's latent, re-synced by the caller from
-// the live audio state whenever the siren is engaged and this
-// runtime is not latched — the toggle's own writes are the
-// only other writer of the latent. The latch state itself
-// (g_dlsSirenRt) is declared with the D-pad Left machinery
+// sync): one isolated function owns the stage legs' mute +
+// act-as-if behaviour (§2's corrected shape, Phase 4's per-leg
+// split). `toggleMuted` IS the manual toggle's stored latent
+// (the caller passes g_dlsMutedLatent itself) — since the
+// 2026-11-08 reliability fix it is never re-derived from the
+// live audio state: the shell used to overwrite it with
+// !audioOn whenever the siren was engaged and unpinned, and
+// a siren inside the game's random engagement delay reads
+// audio-off while unmuted, corrupting the stored state the
+// toggle flips. The native audioOn read survives below as
+// EVIDENCE in the state lines only (it shows the flag's
+// effect; it is no longer a state source). The pin state
+// itself (g_dlsSirenRt) is declared with the key machinery
 // above, where the effective-state helpers read it.
 void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
                   bool& toggleMuted) {
     DlsSirenRt& rt = g_dlsSirenRt;
-    const bool stageOffNamed =
-        in.stage >= 0 && in.stage < 3 && in.cfg &&
-        in.cfg->stages[in.stage].siren == 1;
-    // Fail dark: without the ACT_AS_IF native the Off stage
-    // cannot set has_siren_on off, so it does NOTHING — no
-    // latch, no mute write, and above all no fallback to
-    // disengaging (that fallback is what killed the lights
-    // in the first build). The miss is logged once.
-    const bool stageOff = stageOffNamed && g_p2n.actAsIfSiren;
-    if (stageOffNamed && !g_p2n.actAsIfSiren && !rt.actFailLogged) {
+    const DlsMode* mode =
+        (in.cfg && in.stage >= 0 && in.stage <= 8)
+            ? &in.cfg->stages[in.stage]
+            : nullptr;
+    const bool stockStage =
+        in.cfg && in.stage >= 0 && in.stage == in.cfg->stockStageNum;
+    const bool declared = in.cfg && in.cfg->hasDecl;
+    int32_t mutePin = -1, yieldPin = -1;
+    DlsSirenDemand(mode, stockStage, mutePin, yieldPin);
+    // Fail dark, PER LEG (§3.4 — a deliberate change from the
+    // bundle's all-or-nothing gate): a pinned leg whose native
+    // is missing is inert on its own leg only; above all there
+    // is no fallback to disengaging (that fallback is what
+    // killed the lights in the first build). Each miss is
+    // logged once. The yield leg's miss is a LEGACY-only
+    // concern (amendment, 2026-11-07): a declared yield leg
+    // never consults the native — it holds the mod-internal
+    // state, which exists whether the native does or not, so
+    // there is no inert leg to log.
+    if (mutePin >= 0 && !g_p2n.muteSirens && !rt.muteFailLogged) {
+        rt.muteFailLogged = true;
+        StrBuf line;
+        line.Add("siren rt: SET_VEHICLE_HAS_MUTED_SIRENS "
+                 "unavailable — stage mute= legs inert");
+        DlsRtLogPush(line.buf);
+    }
+    if (!declared && yieldPin >= 0 && !g_p2n.actAsIfSiren &&
+        !rt.actFailLogged) {
         rt.actFailLogged = true;
         StrBuf line;
         line.Add("siren rt: SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON "
-                 "unavailable — siren=\"off\" stages inert "
+                 "unavailable — stage yield= legs inert "
                  "(no disengage fallback)");
         DlsRtLogPush(line.buf);
     }
-    if (rt.latch && rt.veh != in.veh) {
-        // The latched car was left behind: the latch dies
-        // with its binding (nothing is written to the new
-        // car by the release — it was never latched).
-        rt.latch = false;
+    if ((rt.mutePinned || rt.yieldPinned || rt.actAsIfOwed) &&
+        rt.veh != in.veh) {
+        // The pinned car was left behind: the pins die with
+        // their binding (nothing is written to the new car by
+        // the release — it was never pinned). An outstanding
+        // legacy write dies with the binding too, exactly as
+        // the pins always have (the game resets the flag on
+        // its own AI cadence; it was never persistent state).
+        rt.mutePinned = false;
+        rt.yieldPinned = false;
+        rt.yieldOff = false;
+        rt.actAsIfOwed = false;
         rt.stage = -1;
         rt.stateLines = 0;
         rt.logSig = 0xFFFFFFFFu;  // the new binding's first
                                   // tick pushes its own line
         StrBuf line;
-        line.Add("siren rt: latch dropped (vehicle change)");
+        line.Add("siren rt: pins dropped (vehicle change)");
         DlsRtLogPush(line.buf);
     }
     rt.veh = in.veh;
@@ -2431,56 +2952,66 @@ void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
                          VEHICLE::IS_VEHICLE_SIREN_ON(in.veh);
     const bool audioOn = sirenOn && g_p2n.sirenAudio &&
                          VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON(in.veh);
-    if (!rt.latch && sirenOn && g_p2n.sirenAudio)
-        toggleMuted = !audioOn;  // the toggle's live truth
-    const bool wasLatch = rt.latch;
+    const bool wasPinned = rt.mutePinned || rt.yieldPinned;
     const DlsSirenPlan plan =
-        DlsSirenStep(stageOff, rt.latch, rt.savedMuted,
-                     toggleMuted, sirenOn);
-    if (stageOff && !wasLatch) rt.savedMuted = toggleMuted;
-    rt.latch = plan.latch;
+        DlsSirenStep(mutePin, yieldPin, rt.mutePinned,
+                     rt.yieldPinned, toggleMuted, sirenOn,
+                     g_p2n.muteSirens, g_p2n.actAsIfSiren,
+                     declared, rt.actAsIfOwed);
+    if (plan.mutePinned && !rt.mutePinned)
+        rt.savedMuted = toggleMuted; // provenance for the log
+    rt.mutePinned = plan.mutePinned;
+    rt.yieldPinned = plan.yieldPinned;
+    rt.actAsIfOwed = plan.actAsIfOwed;
+    rt.muteValue = plan.mutePinned ? (mutePin == 1) : false;
+    rt.yieldOff = plan.yieldPinned && yieldPin == 0;
     if (plan.setMuted && g_p2n.muteSirens) {
         // The write lands on the VEHICLE only: the toggle's
         // latent (toggleMuted) is the toggle's own state and
-        // is never adopted from the stage — on entry the stage
-        // forces the vehicle muted while the latent keeps the
-        // toggle's pre-stage value (rt.savedMuted proves it);
-        // on release plan.mutedValue IS the toggle's current
-        // latent, so the restore is the same write.
+        // is never adopted from the stage — while pinned the
+        // stage forces the vehicle; on Auto — the pin-lift
+        // frame included — plan.mutedValue IS the toggle's
+        // stored latent, asserted every frame.
         VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(in.veh,
                                               plan.mutedValue);
     }
     if (plan.setActAsIf && g_p2n.actAsIfSiren) {
-        // has_siren_on, the AI-facing state: false under the
-        // latch (traffic must not yield for the silent car),
-        // restored to the live engagement on exit. The siren
-        // system itself is never written by this path.
+        // The ACT_AS_IF write — reachable ONLY from a legacy
+        // yield pin (its pin value, re-asserted) or from the
+        // one restore of an outstanding legacy write (the
+        // live engagement). A declared episode never plans
+        // it: its yield leg holds the mod-internal state and
+        // writes nothing, in either direction (amendment,
+        // 2026-11-07 — the flag is additive-only in the game
+        // and cannot stop traffic yielding to an engaged
+        // siren). The siren system itself is never written
+        // by this path.
         VEHICLE::SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON(
             in.veh, plan.actAsIfValue);
         rt.actAsIf = plan.actAsIfValue;
     }
-    if (!plan.setActAsIf)
-        rt.actAsIf = rt.latch ? false : sirenOn;
-    const bool hasSirenOn = DlsSirenApplyLatch(sirenOn, rt.latch);
+    if (!plan.setActAsIf) rt.actAsIf = sirenOn;
+    const bool hasSirenOn = DlsSirenApplyLatch(sirenOn, rt.yieldOff);
+    const bool anyPinned = rt.mutePinned || rt.yieldPinned;
     // Transition-only logging (2026-10-25 lag fix): the writes
-    // above re-assert every frame BY DESIGN, so keying the push
-    // on "wrote" logged the identical line on every frame of
-    // an Off stage. The line now pushes only when its reported
-    // outputs change (DlsSirenRtSignature); a steady stage —
-    // Off or Auto — pushes nothing, and the 1 Hz state line
-    // below remains the steady-state evidence. The latch-edge
-    // suffixes ride the same gate: the latch bit is in the
-    // signature, so an edge always changes it.
-    const bool mutedShown = stageOff || rt.latch || toggleMuted;
+    // above re-assert every frame BY DESIGN, so the line
+    // pushes only when its reported outputs change
+    // (DlsSirenRtSignature); a steady stage pushes nothing,
+    // and the 1 Hz state line below remains the steady-state
+    // evidence. The pin-edge suffixes ride the same gate: a
+    // pin bit is in the signature, so an edge always changes
+    // it.
+    const bool mutedShown =
+        rt.mutePinned ? rt.muteValue : toggleMuted;
     const uint32_t sig = DlsSirenRtSignature(
-        in.stage, stageOff, rt.latch, sirenOn, audioOn,
+        in.stage, anyPinned, rt.yieldPinned, sirenOn, audioOn,
         mutedShown, rt.actAsIf, hasSirenOn, toggleMuted);
     if (sig != rt.logSig) {
         rt.logSig = sig;
         StrBuf line;
         line.Add("siren rt: stage=");
         line.Num(in.stage);
-        line.Add(stageOff ? " off" : " auto");
+        line.Add(anyPinned ? " pinned" : " auto");
         line.Add(" sirenOn=");
         line.Num(sirenOn ? 1 : 0);
         line.Add(" audioOn=");
@@ -2494,21 +3025,24 @@ void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
         line.Add(" toggle=");
         line.Num(toggleMuted ? 1 : 0);
         line.Add(" owner=");
-        line.Add(stageOff ? "stage-off" : "toggle");
-        line.Add(rt.latch && !wasLatch ? " latched"
-                 : !rt.latch && wasLatch ? " released"
-                                         : "");
+        line.Add(anyPinned ? "stage-off" : "toggle");
+        line.Add(anyPinned && !wasPinned ? " pinned"
+                 : !anyPinned && wasPinned ? " released"
+                                           : "");
         DlsRtLogPush(line.buf);
         rt.stage = in.stage;
     }
     // The periodic state line (1 Hz, capped at 120 per stage
-    // episode): the acceptance evidence — while an Off stage
-    // runs, the expected line is sirenOn=1 audioOn=0 muted=1
-    // actAsIf=0 hasSirenOn=0 with owner=stage-off (system
-    // engaged, lights burning, audio muted, AI-facing state
-    // off); on Auto stages (2 and 3 expressly) owner=toggle
-    // and muted is the toggle's own state, so his log can
-    // tell who holds the siren on every stage.
+    // episode): the acceptance evidence — while a muted /
+    // no-yield stage runs, the expected line is sirenOn=1
+    // audioOn=0 muted=1 hasSirenOn=0 with owner=stage-off
+    // (system engaged, lights burning, audio muted, the MOD's
+    // effective state off); actAsIf tells the format apart —
+    // 0 on a legacy episode (the pin write), 1 on a declared
+    // one (unpinned, synced to the native engagement). On
+    // Auto stages owner=toggle and muted is the toggle's own
+    // state, so his log can tell who holds the siren on every
+    // stage.
     if (rt.stateStage != in.stage) {
         rt.stateStage = in.stage;
         rt.stateLines = 0;
@@ -2517,15 +3051,1293 @@ void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
         rt.stateLines < 120) {
         StrBuf line;
         DlsSirenStateLine(line, in.stage, sirenOn, audioOn,
-                          stageOff || rt.latch || toggleMuted,
-                          rt.actAsIf, hasSirenOn, toggleMuted,
-                          stageOff);
+                          mutedShown, rt.actAsIf, hasSirenOn,
+                          toggleMuted, anyPinned);
         DlsRtLogPush(line.buf);
         rt.lastStateAt = now;
         ++rt.stateLines;
         rt.stage = in.stage;
     }
     (void)driving;
+}
+
+// ----- ELS-way tone selection (2026-11-09) -------------------------------------
+// The model (PC-TONE-MODELS-2026-11-09.md §3; probe verdict
+// HOLD-OK, sirenprobe d1840591, his ears confirming P1 =
+// priority and P2 = yelp): this plugin plays NO sound and
+// never mutes the game's voice. The Sapphire pack feeds each
+// car's own siren set; this runtime selects the tone by
+// working the game's own siren state machine through its
+// real inputs — the audio entity's player-horn bit and the
+// vehicle's sequential-press counter — the same validated
+// in-process surface family as the siren block at veh+0x1230.
+//   Wail     = surface released: the machine rests at SLOW
+//              and plays the car's own wail.
+//   Yelp     = counter written 1 once, horn bit held: the
+//              FAST loop is created on the FAST (yelp) child.
+//   Priority = counter written 0 once, horn bit held: the
+//              FAST loop is created on the WARNING child.
+// The child is picked at FAST loop CREATION only, so moving
+// between bursts first releases (the loop falls to SLOW) and
+// re-enters on the new counter — the shell below sequences
+// that; the pure step (DlsToneStep, dls.h) decides only the
+// selection and the surface action owed.
+// RE-ENTRY FIX (2026-11-09, hardware conviction on f0a6c370
+// + his stations_4_nkyg.txt): the first shell waited on any
+// non-FAST state read and wrote the counter once — the
+// stations ring was perfect (every burst-enter on the right
+// counter) yet yelp/priority sounded the same most of the
+// time, sometimes working: the re-entry landed on
+// transitions the audio update never acted on (StopAndForget
+// is asynchronous; the state variable alone, read as "not
+// FAST", does not prove the loop was recreated), and a lone
+// counter write could be disturbed before the creation
+// pass read it. The sequenced entry now is: a burst-to-
+// burst step releases WITHOUT restoring the counter and
+// waits until m_SirenState is OBSERVED == SLOW (the
+// machine's own confirmation the FAST loop is gone; a
+// 1000 ms cap degrades to entering anyway, logged, never a
+// hang); the entry writes the counter and then HOLDS it
+// written — re-written every tick — until the state is
+// observed == FAST, so the creation pass, whenever it
+// runs, reads the pick this step made; the burst deadline
+// runs from the entry, not the step, so the wait never
+// eats the burst. The wait decision is the pure
+// DlsToneReenter* family (dls.h), host-covered.
+// The horn bit's clearer is the game's own StopHorn, called
+// every frame the physical L3 is idle: it stomps the bit
+// between writes (the probe's samples read it back 0 in
+// 37/38 samples), and re-asserting it EVERY tick from this
+// runtime is what holds FAST — hardware-proven over two
+// 5-second holds with zero dropouts. At the counter's TRUE
+// address (0x1356, see the offsets note below) the game's
+// creation reset DOES fire — the field is zeroed right
+// after the creation pass reads it — so the hold may
+// rewrite the entry value for a tick or two after creation;
+// that is harmless, and the counter is still restored to 0
+// at release so vanilla L3 behaviour stays stock. L3 itself
+// is never read, disabled or sampled
+// by this section (control 86 is the game's alone); if he
+// holds L3 mid-burst the game and the burst assert the same
+// bit — harmless.
+// Offsets (build 2699, binary-evidenced in
+// SIREN-SURFACE-PROBE-2026-11-09.md; the counter corrected
+// by COUNTER-OFFSET-REDERIVATION-2026-11-09.md): the audio
+// entity pointer reuses the pin's kDlsPinVehAudioPtrOff
+// (veh+0x860, production-proven); m_Vehicle back-pointer
+// ent+0x6c8; m_HornSound ent+0x648; the horn bit is bit 1 of
+// the u16 at ent+0x838; m_SirenState (u32: 0 OFF / 1 SLOW /
+// 2 FAST / 3 WARNING) ent+0xd70; the press counter (u8)
+// veh+0x1356 — the game's two sites (FAST creation and the
+// input-layer writer) address it as [veh+0x830 + 0xb26]
+// because 0x1356 exceeds the ARM64 byte-access immediate
+// range; 0xb26 alone is a dead byte no siren code reads
+// (the f0a6c370 / 2d7f62fa defect — the picks were written
+// there, truthful in the logs, never seen by the game).
+// Memory access reuses this file's existing stack — the
+// guid-pool resolver (DlsPinResolveVeh) and the svc query
+// discipline (DmReadable / DmQueryRange) — no second stack.
+constexpr uint64_t kDlsToneEntVehicleOff = 0x6c8;
+constexpr uint64_t kDlsToneEntHornSoundOff = 0x648;
+constexpr uint64_t kDlsToneEntHornBitsOff = 0x838;
+constexpr uint64_t kDlsToneEntStateOff = 0xd70;
+constexpr uint64_t kDlsToneVehCounterOff = 0x1356;
+constexpr int32_t kDlsToneHornBit = 1;
+
+DlsTonePlan DlsToneStep(int32_t tone, int32_t ev) {
+    DlsTonePlan p;
+    p.tone = tone;
+    if (ev == kDlsToneEvTap) {
+        if (tone == kDlsToneWail) {
+            p.tone = kDlsToneYelp;
+            p.enterBurst = true;
+            p.counter = 1;  // FAST (yelp) child at creation
+            p.burstMs = kDlsToneYelpMs;
+        } else if (tone == kDlsToneYelp) {
+            p.tone = kDlsTonePriority;
+            p.release = true;  // the playing FAST loop must
+            p.enterBurst = true;  // fall and be re-created
+            p.counter = 0;     // on the WARNING (priority)
+            p.burstMs = kDlsTonePriorityMs;  // child
+        } else {
+            // Priority (or any out-of-range selection): the
+            // cycle wraps to Wail — a plain release.
+            p.tone = kDlsToneWail;
+            p.release = true;
+        }
+    } else if (ev == kDlsToneEvExpired ||
+               ev == kDlsToneEvReset) {
+        if (tone != kDlsToneWail) p.release = true;
+        p.tone = kDlsToneWail;
+    }
+    // Any other event value is no event: the selection
+    // persists untouched. Stage changes carry no tone event
+    // at all — that absence IS the persist rule.
+    return p;
+}
+
+DlsMuteTapPlan DlsMuteTapStep(bool muted, int32_t tone) {
+    DlsMuteTapPlan p;
+    // Muted: the tap is the unmute — the selection does
+    // not step, it resets to Wail, from any tone. Unmuted:
+    // no opinion; the caller runs the ordinary cycle step.
+    p.unmute = muted;
+    p.tone = muted ? kDlsToneWail : tone;
+    return p;
+}
+
+DlsToneReenter DlsToneReenterArm(DlsToneReenter w,
+                                 int32_t counter,
+                                 int32_t burstMs,
+                                 bool waitForSlow) {
+    w.counter = counter;
+    w.burstMs = burstMs;
+    // A wait already in progress continues across a
+    // retarget: the fall it watches for is the old loop's,
+    // whichever tone the entry will start.
+    w.waiting = w.waiting || waitForSlow;
+    return w;
+}
+
+DlsToneReenter DlsToneReenterCancel(DlsToneReenter w) {
+    w.waiting = false;
+    return w;
+}
+
+DlsToneReenterPlan DlsToneReenterTick(DlsToneReenter w,
+                                      uint32_t state,
+                                      int32_t elapsedMs) {
+    DlsToneReenterPlan p;
+    if (!w.waiting) return p;
+    if (state == 1) {
+        // Observed SLOW: the machine itself confirms the
+        // FAST loop is gone — the only fall that counts.
+        p.enter = true;
+        p.sawSlow = true;
+    } else if (elapsedMs >= kDlsToneReenterTimeoutMs) {
+        // Degrade, never hang: enter on the pre-fix
+        // behaviour and let the log say so.
+        p.enter = true;
+        p.timeout = true;
+    }
+    return p;
+}
+
+const char* DlsToneName(int32_t tone) {
+    switch (tone) {
+        case kDlsToneYelp: return "Yelp";
+        case kDlsTonePriority: return "Priority";
+        default: return "Wail";
+    }
+}
+
+struct DlsToneRt {
+    int32_t tone = kDlsToneWail;  // the selection (pure-step
+                                  // state; Wail at rest)
+    Vehicle veh = 0;         // vehicle the binding belongs to
+    uint64_t vehPtr = 0;     // resolved CVehicle*
+    uint64_t audio = 0;      // resolved audVehicleAudioEntity*
+    bool validated = false;  // the probe chain passed for veh
+    bool inert = false;      // validation failed for veh: no
+                             // writes, no re-try until the
+                             // vehicle changes (one log line)
+    bool asserting = false;  // a burst is live: the horn bit
+                             // is re-asserted every sounding
+                             // tick
+    bool pending = false;    // a burst entry is owed (its
+                             // counter/burst ride in reenter)
+    DlsToneReenter reenter;  // the pending entry's counter +
+                             // burst, and the SLOW-observation
+                             // wait gating it (burst-to-burst)
+    int32_t waitSince = 0;   // game-clock ms the current
+                             // re-entry wait began (set only
+                             // on the not-waiting -> waiting
+                             // transition, so a retarget
+                             // continues the same wait)
+    bool counterHold = false;  // an entry has begun and the
+                             // counter is being held written
+                             // until the state is observed
+                             // FAST (the creation pass reads
+                             // the held value)
+    int32_t deadline = 0;    // game-clock ms the live burst
+                             // reverts to Wail — set at ENTRY
+                             // (runs through mute gaps)
+};
+DlsToneRt g_dlsTone;
+
+void DlsToneLog(const StrBuf& line) { DlsRtLogPush(line.buf); }
+
+// The probe's validation chain (query-first, veh+0x1230
+// discipline): every leg is a read; a single failure names
+// its reason and no write is ever made on an unvalidated
+// surface. The state leg is a RANGE check only (<= 3) — a
+// freshly engaged or muted siren legitimately reads state 0
+// (the probe v1/v2 lesson: UpdateSiren early-returns while
+// muted and waits out its 350 ms startup gate), so no
+// consistency-with-native leg exists here.
+bool DlsToneValidate(Vehicle veh, const char*& reason) {
+    DlsToneRt& rt = g_dlsTone;
+    rt.vehPtr = 0;
+    rt.audio = 0;
+    if (!veh) {
+        reason = "no vehicle";
+        return false;
+    }
+    const uint64_t vehPtr = DlsPinResolveVeh(uint32_t(veh));
+    if (!vehPtr) {
+        reason = "entity resolve failed";
+        return false;
+    }
+    if (!DmReadable(vehPtr + kDlsPinVehAudioPtrOff, 8)) {
+        reason = "audio pointer unreadable";
+        return false;
+    }
+    const uint64_t audio =
+        DlsPinReadU64(vehPtr + kDlsPinVehAudioPtrOff);
+    if (!audio) {
+        reason = "audio entity null";
+        return false;
+    }
+    if (!DmReadable(audio, 0xd80)) {
+        reason = "entity span unreadable";
+        return false;
+    }
+    if (DlsPinReadU64(audio + kDlsToneEntVehicleOff) != vehPtr) {
+        reason = "back-pointer mismatch";
+        return false;
+    }
+    if (DmReadU32(audio + kDlsToneEntStateOff) > 3) {
+        reason = "siren state out of range";
+        return false;
+    }
+    const uint64_t hs =
+        DlsPinReadU64(audio + kDlsToneEntHornSoundOff);
+    if (hs && !DmReadable(hs, 8)) {
+        reason = "horn sound pointer implausible";
+        return false;
+    }
+    rt.vehPtr = vehPtr;
+    rt.audio = audio;
+    return true;
+}
+// The cheap per-tick re-check while driving the surface:
+// span still mapped, back-pointer still ours, state still a
+// state. A failure is a validation loss (the caller resets
+// and the feature goes inert for this vehicle).
+bool DlsToneSurfaceAlive() {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.vehPtr || !rt.audio) return false;
+    if (!DmReadable(rt.audio, 0xd80)) return false;
+    if (DlsPinReadU64(rt.audio + kDlsToneEntVehicleOff) !=
+        rt.vehPtr)
+        return false;
+    if (DmReadU32(rt.audio + kDlsToneEntStateOff) > 3)
+        return false;
+    return true;
+}
+uint32_t DlsToneState() {
+    return DmReadU32(g_dlsTone.audio + kDlsToneEntStateOff);
+}
+// The only two writes. Each is behind its own svc
+// writability query and reports rejection, so a surface that
+// moved mid-burst surfaces as a write failure, never a blind
+// store (the probe's discipline).
+bool DlsToneSetBit(bool on) {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.audio) return false;
+    const uint64_t a = rt.audio + kDlsToneEntHornBitsOff;
+    if (!DmQueryRange(a, 2, true)) return false;
+    volatile uint16_t* p =
+        reinterpret_cast<volatile uint16_t*>(a);
+    const uint16_t v = *p;
+    *p = on ? uint16_t(v | (1u << kDlsToneHornBit))
+            : uint16_t(v & ~(1u << kDlsToneHornBit));
+    __asm__ volatile("" ::: "memory");
+    return true;
+}
+bool DlsToneSetCounter(uint8_t n) {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.vehPtr) return false;
+    const uint64_t a = rt.vehPtr + kDlsToneVehCounterOff;
+    if (!DmQueryRange(a, 1, true)) return false;
+    *reinterpret_cast<volatile uint8_t*>(a) = n;
+    __asm__ volatile("" ::: "memory");
+    return true;
+}
+// Read the counter back (the burst-active log's evidence
+// read): same surface, read-only query; an unreadable
+// surface reports -1 rather than inventing a value.
+int32_t DlsToneReadCounter() {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.vehPtr) return -1;
+    const uint64_t a = rt.vehPtr + kDlsToneVehCounterOff;
+    if (!DmReadable(a, 1)) return -1;
+    return int32_t(*reinterpret_cast<volatile uint8_t*>(a));
+}
+// End any live burst for good: the bit cleared ONCE and
+// the counter restored to 0, so the car is left exactly as
+// vanilla L3 expects it; any pending entry, re-entry wait
+// or counter hold dies with it. Safe to call in any state —
+// the writes are individually guarded and the bookkeeping
+// is idempotent.
+void DlsToneRelease() {
+    DlsToneRt& rt = g_dlsTone;
+    if (rt.audio) DlsToneSetBit(false);
+    if (rt.vehPtr) DlsToneSetCounter(0);
+    rt.asserting = false;
+    rt.pending = false;
+    rt.counterHold = false;
+    rt.reenter = DlsToneReenterCancel(rt.reenter);
+}
+// A burst-to-burst step's release — NOT a final release:
+// the bit is cleared once and the assertion stops, but the
+// counter is deliberately NOT restored (the re-entry writes
+// it next, and the ordering stays provably entry-last) and
+// the pending entry / wait bookkeeping is the caller's.
+void DlsToneStepRelease() {
+    DlsToneRt& rt = g_dlsTone;
+    if (rt.audio) DlsToneSetBit(false);
+    rt.asserting = false;
+    rt.counterHold = false;
+}
+// Selection back to Wail with a release if a burst was live
+// (the pure step's reset row); logged only when something
+// actually changed — a standing Wail resets silently.
+void DlsToneReset(const char* reason) {
+    DlsToneRt& rt = g_dlsTone;
+    const bool active = rt.tone != kDlsToneWail ||
+                        rt.asserting || rt.pending;
+    const DlsTonePlan plan = DlsToneStep(rt.tone, kDlsToneEvReset);
+    rt.tone = plan.tone;
+    DlsToneRelease();
+    if (active) {
+        StrBuf line;
+        line.Add("tone reset (");
+        line.Add(reason);
+        line.Add(")");
+        DlsToneLog(line);
+    }
+}
+// A surface failure while bound: release, land on Wail, and
+// go inert for this vehicle (no re-validation until the
+// binding changes — one log line per vehicle, no spam).
+void DlsToneFailInert(const char* reason) {
+    DlsToneRt& rt = g_dlsTone;
+    DlsToneRelease();
+    rt.tone = kDlsToneWail;
+    rt.validated = false;
+    rt.inert = true;
+    StrBuf line;
+    line.Add("tone reset (");
+    line.Add(reason);
+    line.Add(")");
+    DlsToneLog(line);
+}
+// The D-pad Down tap's firing (from the classifier in
+// DlsTick): step the selection through the pure step and
+// apply its surface bookkeeping — a step that ends a burst
+// for good is a final release; a burst-to-burst step is a
+// step-release (bit cleared, counter NOT restored) plus an
+// armed, SLOW-gated re-entry. The entry writes themselves
+// are the tick's. A tap outside the live context (no
+// validated binding, stage OFF, siren not engaged) is
+// inert: the selection is Wail there by the reset rules,
+// and a step taken in silence would be reset by the next
+// tick anyway.
+void DlsToneTap(int32_t now) {
+    DlsToneRt& rt = g_dlsTone;
+    DlsInstance& in = g_dls;
+    // The muted tap (his request, 2026-11-10): while the
+    // MANUAL mute is on, the tap is the unmute, not a cycle
+    // step — the latent flips through the hold's own firing
+    // (DlsDleftFireHold, whose feed line is the action's one
+    // line: the mute family's "Siren sound on"), and the
+    // selection resets to Wail with the standard release if
+    // a burst was somehow live. The decision is the pure
+    // DlsMuteTapStep (dls.h). This branch stands ahead of
+    // the surface gates below on purpose: the unmute is a
+    // mute-family action, not a surface action — it owes
+    // nothing to tone validation, and a car whose surface
+    // went inert still unmutes on tap. The tone reset is
+    // stations-logged, never feed-posted (one line total).
+    if (g_dlsMutedLatent) {
+        const DlsMuteTapPlan mp =
+            DlsMuteTapStep(true, rt.tone);
+        DlsDleftFireHold(in.veh);
+        rt.tone = mp.tone;
+        DlsToneRelease();
+        StrBuf line;
+        line.Add("muted tap: unmute, tone reset to Wail");
+        DlsToneLog(line);
+        return;
+    }
+    if (rt.veh != in.veh || !rt.validated || rt.inert) return;
+    if (in.stage == kDlsStageOff) return;
+    if (!(g_p2n.sirenState && VEHICLE::IS_VEHICLE_SIREN_ON(in.veh)))
+        return;
+    const DlsTonePlan plan = DlsToneStep(rt.tone, kDlsToneEvTap);
+    rt.tone = plan.tone;
+    if (plan.enterBurst) {
+        // Live = a burst is asserted, mid-entry, or already
+        // owed: stepping on from one with a release owed is
+        // the burst-to-burst case, gated on observed SLOW.
+        const bool live = rt.asserting || rt.counterHold ||
+                          rt.pending;
+        const bool wasWaiting = rt.reenter.waiting;
+        rt.reenter = DlsToneReenterArm(rt.reenter,
+                                       plan.counter,
+                                       plan.burstMs,
+                                       plan.release && live);
+        if (plan.release) DlsToneStepRelease();
+        if (rt.reenter.waiting && !wasWaiting)
+            rt.waitSince = now;
+        rt.pending = true;
+    } else if (plan.release) {
+        // A step to Wail: the final release — it also
+        // cancels any wait in progress (stay released).
+        DlsToneRelease();
+    }
+    StrBuf feed;
+    feed.Add("Tone: ");
+    feed.Add(DlsToneName(rt.tone));
+    NotifyTone(feed.buf);
+    StrBuf line;
+    line.Add("tone select tone=");
+    line.Add(DlsToneName(rt.tone));
+    if (plan.enterBurst) {
+        line.Add(" counter=");
+        line.Num(plan.counter);
+        line.Add(" burst=");
+        line.Num(plan.burstMs);
+    }
+    DlsToneLog(line);
+}
+// The per-frame tone driver (called from DlsTick's runtimes
+// block, after DlsSirenTick). Owns the binding, validation,
+// burst deadlines and the surface writes; the selection
+// itself is DlsToneStep's. Stage changes are NOT an input —
+// the selection and a live burst ride across them untouched.
+void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
+    DlsToneRt& rt = g_dlsTone;
+    if (rt.veh != in.veh) {
+        // The binding moved: release against the OLD binding
+        // (its pointers are still rt's; the writes are
+        // guarded) and start the new vehicle from Wail.
+        if (rt.tone != kDlsToneWail || rt.asserting ||
+            rt.pending) {
+            DlsToneRelease();
+            StrBuf line;
+            line.Add("tone reset (vehicle change)");
+            DlsToneLog(line);
+        }
+        rt.veh = in.veh;
+        rt.vehPtr = 0;
+        rt.audio = 0;
+        rt.validated = false;
+        rt.inert = false;
+        rt.tone = kDlsToneWail;
+        rt.asserting = false;
+        rt.pending = false;
+        rt.counterHold = false;
+        rt.reenter.waiting = false;
+    }
+    if (!driving) {
+        // Out of the driver's seat the burst cannot be held
+        // (the probe's context rule): release and reset.
+        DlsToneReset("not driving");
+        return;
+    }
+    const bool sirenOn = g_p2n.sirenState &&
+                         VEHICLE::IS_VEHICLE_SIREN_ON(in.veh);
+    if (in.stage == kDlsStageOff || !sirenOn) {
+        DlsToneReset("siren off");
+        return;
+    }
+    if (rt.inert) return;
+    if (!rt.validated) {
+        const char* reason = "";
+        if (DlsToneValidate(in.veh, reason)) {
+            rt.validated = true;
+            StrBuf line;
+            line.Add("tone surface validated veh=");
+            line.Hex64(rt.vehPtr);
+            line.Add(" audio=");
+            line.Hex64(rt.audio);
+            DlsToneLog(line);
+        } else {
+            rt.inert = true;
+            StrBuf line;
+            line.Add("tone surface unvalidated: ");
+            line.Add(reason);
+            line.Add(" - tone selection inert for this "
+                     "vehicle");
+            DlsToneLog(line);
+            return;
+        }
+    }
+    if (!DlsToneSurfaceAlive()) {
+        DlsToneFailInert("validation lost");
+        return;
+    }
+    // Burst expiry, on the game clock: the deadline is set
+    // at ENTRY and runs through mute gaps, so a burst whose
+    // time passes in a gap is already Wail when the sound
+    // returns. Asserting is true exactly while an entered
+    // burst lives — a pending entry or a re-entry wait has
+    // no deadline yet (a step's wait never eats the burst).
+    if (rt.asserting && int32_t(now - rt.deadline) >= 0) {
+        const DlsTonePlan plan =
+            DlsToneStep(rt.tone, kDlsToneEvExpired);
+        rt.tone = plan.tone;
+        if (plan.release) DlsToneRelease();
+        StrBuf feed;
+        feed.Add("Tone: ");
+        feed.Add(DlsToneName(rt.tone));
+        NotifyTone(feed.buf);
+        StrBuf line;
+        line.Add("tone revert (burst expired)");
+        DlsToneLog(line);
+        return;
+    }
+    const uint32_t state = DlsToneState();
+    const bool audioOn =
+        g_p2n.sirenAudio &&
+        VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON(in.veh);
+    // Sounding: the machine is up (SLOW or FAST) or the audio
+    // native says the voice is live. Nothing is asserted
+    // while the siren is off, muted or not yet sounding —
+    // during a mute gap the burst simply waits (its deadline
+    // above keeps running).
+    const bool sounding = audioOn || state == 1 || state == 2;
+    if (rt.pending && rt.reenter.waiting) {
+        // The re-entry wait: stay released until the
+        // machine itself is observed back at SLOW (or the
+        // cap degrades the wait to an immediate entry —
+        // logged either way). Nothing else runs meanwhile.
+        const DlsToneReenterPlan wp = DlsToneReenterTick(
+            rt.reenter, state, int32_t(now - rt.waitSince));
+        if (!wp.enter) return;
+        rt.reenter.waiting = false;
+        StrBuf line;
+        if (wp.sawSlow) {
+            line.Add("tone reentry sawSlow ms=");
+            line.Num(int32_t(now - rt.waitSince));
+        } else {
+            line.Add("tone reentry timeout");
+        }
+        DlsToneLog(line);
+        // Fall through to the entry below (still sounding-
+        // gated, like every entry).
+    }
+    if (rt.pending && !rt.reenter.waiting && sounding) {
+        // Burst entry: the counter is written before the
+        // first assert, so the FAST loop the assert creates
+        // is born on the right child — and from here it is
+        // HELD written (the counter-hold below) until the
+        // state is observed FAST, so the creation pass
+        // reads this step's pick whenever it runs. The
+        // burst deadline starts now, at entry.
+        if (!DlsToneSetCounter(uint8_t(rt.reenter.counter))) {
+            DlsToneFailInert("write rejected");
+            return;
+        }
+        rt.pending = false;
+        rt.asserting = true;
+        rt.counterHold = true;
+        rt.deadline = now + rt.reenter.burstMs;
+        StrBuf line;
+        line.Add("tone burst enter tone=");
+        line.Add(DlsToneName(rt.tone));
+        line.Add(" counter=");
+        line.Num(rt.reenter.counter);
+        DlsToneLog(line);
+    }
+    if (rt.counterHold) {
+        // Hold the pick: re-write the entry's counter every
+        // tick until the machine is observed in FAST (the
+        // loop creation reads it in that window). Nothing
+        // may disturb the pick in between — not the game's
+        // input layer, not a creation-side consume.
+        // On the FAST-observed tick the counter is read back
+        // BEFORE this tick's re-write: at the true address
+        // the creation pass zeroes the field right after
+        // reading the pick, so a consumed Yelp entry reads 0
+        // there — the burst-active line's fingerprint that
+        // 0x1356 is finally the live field. (Priority reads
+        // 0 trivially: its pick IS 0.)
+        const int32_t cntNow =
+            state == 2 ? DlsToneReadCounter() : -1;
+        if (!DlsToneSetCounter(uint8_t(rt.reenter.counter))) {
+            DlsToneFailInert("write rejected");
+            return;
+        }
+        if (state == 2) {
+            rt.counterHold = false;
+            StrBuf line;
+            line.Add("tone burst active tone=");
+            line.Add(DlsToneName(rt.tone));
+            line.Add(" cntNow=");
+            line.Num(cntNow);
+            DlsToneLog(line);
+        }
+    }
+    if (rt.asserting && sounding) {
+        // The hold itself: re-assert the horn bit every tick
+        // against the game's per-frame StopHorn clear.
+        if (!DlsToneSetBit(true)) {
+            DlsToneFailInert("write rejected");
+            return;
+        }
+    }
+}
+// The runtimes stand-down (DLS Off / scene owns the sync):
+// release and reset, logged once when something was live.
+void DlsToneStandDown() { DlsToneReset("runtime off"); }
+// The vehicle-gone detach: the car no longer exists, so
+// there is nothing to release TO — the state is simply
+// forgotten (the siren runtime's fields die the same way in
+// that block).
+void DlsToneForget() {
+    DlsToneRt& rt = g_dlsTone;
+    rt.tone = kDlsToneWail;
+    rt.asserting = false;
+    rt.pending = false;
+    rt.counterHold = false;
+    rt.reenter.waiting = false;
+    rt.veh = 0;
+    rt.vehPtr = 0;
+    rt.audio = 0;
+    rt.validated = false;
+    rt.inert = false;
+}
+
+// ----- Phase 4: the breathe forcer ----------------------------------------------
+// The runtime half of breathe= (SirenEditor format spec §5.4),
+// ported from the editor's proven forcer (its forcer.cpp,
+// Audit #3 + the on-foot hold): while the applied stage has
+// Breathe Off, the game's own breathing modulation would keep
+// breathing the stage's pattern — its sequencer stamps expire
+// a lamp 100 s after its last on-step, and the breathing curve
+// gates which lit lamps actually glow. The forcer drives the
+// driven vehicle's sequencer buffer directly, once per frame,
+// for every NON-member light: pattern bit set at the current
+// beat -> both mask words all-ones and both timestamps at the
+// game's own newest stamp; bit clear -> the expired stamp
+// (fresh - 100 s). Steady members are never driven (the pin's
+// steady look owns them through the table compose). When the
+// forcer disengages it simply stops writing; the stamps age
+// out under stock data — restore is graceful degradation,
+// there is no snapshot to put back.
+// The buffer is located through CVehicle::m_sirenData
+// (veh + 0x1230; block base = payload - 0x10) with the
+// editor's A2-F01 validation discipline: the slot read only
+// after its range is proven; the payload's full 0x190 span
+// proven readable, then writable, BY QUERY before any byte is
+// read; only then the header gate (size 0x190, class word,
+// self-address). Entity resolution reuses the pin's guid-pool
+// family (DlsPinResolveVeh / DlsPinVehAlive above).
+constexpr uint64_t kDlsForceVehSirenDataOff = 0x1230;
+constexpr uint64_t kDlsForceBufBeatOff = 0x18;    // BeatNumber
+constexpr uint64_t kDlsForceBufA1MaskOff = 0x54;  // A1 masks
+constexpr uint64_t kDlsForceBufT1Off = 0xA4;      // T1 times
+constexpr uint64_t kDlsForceBufA2MaskOff = 0xBC;  // A2 masks
+constexpr uint64_t kDlsForceBufT2Off = 0x10C;     // T2 times
+constexpr uint32_t kDlsForceExpireMs = 100000;
+constexpr int32_t kDlsForceLocIntervalMs = 1000;
+constexpr int32_t kDlsForceDiagNone = 0;
+constexpr int32_t kDlsForceDiagNoEntity = 1;
+constexpr int32_t kDlsForceDiagSirenPtr = 2;
+constexpr int32_t kDlsForceDiagHeader = 5;
+constexpr int32_t kDlsForceDiagNotWritable = 6;
+constexpr int32_t kDlsForceDiagSirenOff = 7;
+// The locate heartbeat (pure; the editor's EdForceLocStep):
+// silent inside the first interval, then one line per
+// interval, its form chosen by the failure kind.
+constexpr int32_t kDlsForceLocWait = 0;
+constexpr int32_t kDlsForceLocFormHeader = 1;
+constexpr int32_t kDlsForceLocFormSirenPtr = 2;
+constexpr int32_t kDlsForceLocFormNoEntity = 3;
+constexpr int32_t kDlsForceLocFormNotWritable = 4;
+int32_t DlsForceLocStep(int32_t kind, int32_t sinceOpenMs,
+                        int32_t sinceLastMs) {
+    if (sinceOpenMs < kDlsForceLocIntervalMs ||
+        sinceLastMs < kDlsForceLocIntervalMs)
+        return kDlsForceLocWait;
+    switch (kind) {
+        case kDlsForceDiagHeader: return kDlsForceLocFormHeader;
+        case kDlsForceDiagSirenPtr: return kDlsForceLocFormSirenPtr;
+        case kDlsForceDiagNoEntity: return kDlsForceLocFormNoEntity;
+        case kDlsForceDiagNotWritable:
+            return kDlsForceLocFormNotWritable;
+        default: return kDlsForceLocWait;
+    }
+}
+bool DlsForceCacheHit(uint64_t cacheBlock, uint64_t cacheVeh,
+                      int32_t cacheId, uint64_t veh, int32_t id) {
+    return cacheBlock != 0 && cacheVeh == veh && cacheId == id &&
+           veh != 0;
+}
+bool DlsForceHeaderPlausible(uint64_t block, uint32_t h00,
+                             uint32_t h04) {
+    return block != 0 && h00 == uint32_t(block & 0xFFFFFFFFull) &&
+           h04 == 0x190u;
+}
+// The per-frame decision (pure; the editor's EdForceDecide):
+// no output while Breathe is On or the beat is not live; for
+// each driven (non-member) lamp, the stamp is fresh when the
+// lamp's composed step bit is set at the current beat, the
+// expired stamp otherwise. seq words are the composed
+// (game-convention) flash words of the applied stage.
+void DlsForceDecide(const uint32_t seq[kDlsMaxLights],
+                    uint32_t memberMask, bool breatheOff,
+                    int32_t beat, uint32_t fresh,
+                    DlsForcePlan& plan) {
+    plan.driveMask = 0;
+    for (int32_t i = 0; i < kDlsMaxLights; ++i) plan.stamp[i] = 0;
+    if (!breatheOff || beat < 0) return;
+    const uint32_t stepBit = 1u << uint32_t(31 - (beat % 32));
+    for (int32_t i = 0; i < kDlsMaxLights; ++i) {
+        if (memberMask & (1u << uint32_t(i))) continue;
+        plan.driveMask |= 1u << uint32_t(i);
+        plan.stamp[i] = (seq[i] & stepBit) ? fresh
+                                           : fresh - kDlsForceExpireMs;
+    }
+}
+struct DlsForceState {
+    bool engaged = false;   // stamps written for (veh, id, stage)
+    uint64_t block = 0;     // the engaged block
+    int32_t diagKind = 0;   // last announced diagnosis
+    uint64_t vehPtr = 0;    // resolved entity pointer
+    uint32_t guid = 0;      // tracked vehicle handle
+    const DlsCfg* cfg = nullptr; // tracked config
+    int32_t stage = 0;      // tracked stage
+    uint64_t cacheVeh = 0;  // validated-block cache, (veh, id)
+    int32_t cacheId = 0;
+    uint64_t cacheBlock = 0;
+    bool huntOpen = false;  // a breathe-off locating period
+    int32_t huntStartMs = 0;
+    int32_t huntLastMs = 0;
+    // The on-foot hold (the editor's Audit #3 hold): a
+    // validated block kept stamping after the driving context
+    // is lost, re-proven every frame.
+    bool holdActive = false;
+    uint32_t holdGuid = 0;
+    Vehicle holdVeh = 0;
+    uint64_t holdBlock = 0;
+    int32_t holdId = 0;
+    int32_t holdStage = 0;
+};
+DlsForceState g_dlsForce;
+// The composed (game-convention) flash word of one light of a
+// mode: the value DlsComposeLightWords writes to the table.
+uint32_t DlsForceSeqWord(const DlsMode& mode, int32_t light) {
+    uint32_t seq = 0;
+    for (int32_t i = 0; i < mode.itemCount; ++i)
+        if (mode.items[i].kind == kDlsSiren &&
+            mode.items[i].id == light + 1)
+            seq = mode.items[i].seq;
+    return DlsBitReverse32(seq);
+}
+// The slot read (A2-F01): the pointer value is read only
+// after its range is proven. No fallback chain: an unreadable
+// slot is a dead end, not a detour.
+bool DlsForceReadSirenSlot(uint64_t veh, uint64_t& payload) {
+    payload = 0;
+    if (!veh) return false;
+    if (!DmReadable(veh + kDlsForceVehSirenDataOff, 8)) return false;
+    payload = DlsPinReadU64(veh + kDlsForceVehSirenDataOff);
+    return true;
+}
+// Full validation of a candidate payload, in the A2-F01
+// order: the full span proven readable, then writable, BY
+// QUERY — under those proofs the header words are read and
+// gated. Returns a kDlsForceDiag* kind (None = validated).
+int32_t DlsForceValidateBlock(uint64_t payload, uint64_t& block,
+                              uint32_t& h00, uint32_t& h04,
+                              uint32_t& h0C) {
+    block = 0;
+    h00 = h04 = h0C = 0;
+    if (!payload || payload < 0x10) return kDlsForceDiagSirenPtr;
+    const uint64_t base = payload - 0x10;
+    if (!DmReadable(base, 0x190)) return kDlsForceDiagSirenPtr;
+    if (!DmQueryRange(base, 0x190, true))
+        return kDlsForceDiagNotWritable;
+    h00 = DmReadU32(base + 0);
+    h04 = DmReadU32(base + 4);
+    h0C = DmReadU32(base + 0x0c);
+    if (!DlsForceHeaderPlausible(base, h00, h04) ||
+        h0C != 0x08000001u)
+        return kDlsForceDiagHeader;
+    block = base;
+    return kDlsForceDiagNone;
+}
+// The cached block's full revalidation (A2-F01, incl. the F1
+// drift half: the vehicle's m_sirenData must still name the
+// cached block).
+bool DlsForceValidateCachedBlock(uint64_t block, uint64_t vehPtr) {
+    if (!block) return false;
+    uint64_t cur = 0;
+    if (!DlsForceReadSirenSlot(vehPtr, cur) || cur < 0x10 ||
+        cur - 0x10 != block)
+        return false;
+    uint64_t b2 = 0;
+    uint32_t h00 = 0, h04 = 0, h0C = 0;
+    return DlsForceValidateBlock(cur, b2, h00, h04, h0C) ==
+               kDlsForceDiagNone &&
+           b2 == block;
+}
+void DlsForceDiag(int32_t kind, uint64_t block, uint64_t payload,
+                  uint32_t h00, uint32_t h04, uint32_t h0C) {
+    if (kind == g_dlsForce.diagKind) return;
+    g_dlsForce.diagKind = kind;
+    StrBuf line;
+    switch (kind) {
+        case kDlsForceDiagNoEntity:
+            line.Add("force: no entity");
+            break;
+        case kDlsForceDiagSirenPtr:
+            line.Add("force: siren pointer dead");
+            break;
+        case kDlsForceDiagHeader:
+            line.Add("force: header mismatch ptr=");
+            line.Hex64(payload);
+            line.Add(" +00=");
+            DlsPinHex8(line, h00);
+            line.Add(" +04=");
+            DlsPinHex8(line, h04);
+            line.Add(" +0C=");
+            DlsPinHex8(line, h0C);
+            break;
+        case kDlsForceDiagNotWritable:
+            line.Add("force: block not writable");
+            break;
+        case kDlsForceDiagSirenOff:
+            line.Add("force: validated buf=");
+            line.Hex64(block);
+            line.Add(" siren off");
+            break;
+        default:
+            return;
+    }
+    DlsRtLogPush(line.buf);
+}
+void DlsForceHuntFail(int32_t kind, uint32_t h04, int32_t nowMs) {
+    const int32_t form = DlsForceLocStep(
+        kind, nowMs - g_dlsForce.huntStartMs,
+        nowMs - g_dlsForce.huntLastMs);
+    if (form == kDlsForceLocWait) return;
+    StrBuf line;
+    line.Add("force: locating (");
+    switch (form) {
+        case kDlsForceLocFormHeader:
+            line.Add("+04=");
+            DlsPinHex8(line, h04);
+            break;
+        case kDlsForceLocFormSirenPtr: line.Add("pointer"); break;
+        case kDlsForceLocFormNoEntity: line.Add("no entity"); break;
+        case kDlsForceLocFormNotWritable:
+            line.Add("not writable");
+            break;
+        default: return;
+    }
+    line.Add(")");
+    DlsRtLogPush(line.buf);
+    g_dlsForce.huntLastMs = nowMs;
+}
+void DlsForceEndEngagement() {
+    if (!g_dlsForce.engaged) return;
+    StrBuf line;
+    line.Add("force off");
+    DlsRtLogPush(line.buf);
+    g_dlsForce.engaged = false;
+    g_dlsForce.block = 0;
+}
+// Stand-down on the SAME vehicle + config (Breathe flipped On,
+// the applied stage stood down, the per-car OFF state, DLS
+// Off): the stamps stop and the diagnostics re-arm, but the
+// resolved pointer and a validated block cache are KEPT — the
+// tick's pre-hunt maintains them while Breathe is On, so a
+// flip back re-engages from the cache with no hunt window.
+void DlsForceStandDown() {
+    DlsForceEndEngagement();
+    g_dlsForce.diagKind = 0;
+    g_dlsForce.huntOpen = false;
+    g_dlsForce.huntStartMs = 0;
+    g_dlsForce.huntLastMs = 0;
+}
+void DlsForceHoldEnd(const char* reason); // below
+// Full clear: the vehicle context itself is gone — the hold,
+// the resolved pointer, the guid and any cached block all die
+// with it.
+void DlsForceClearAll() {
+    if (g_dlsForce.holdActive) DlsForceHoldEnd("context gone");
+    DlsForceEndEngagement();
+    g_dlsForce.diagKind = 0;
+    g_dlsForce.vehPtr = 0;
+    g_dlsForce.guid = 0;
+    g_dlsForce.cfg = nullptr;
+    g_dlsForce.stage = 0;
+    g_dlsForce.cacheVeh = 0;
+    g_dlsForce.cacheId = 0;
+    g_dlsForce.cacheBlock = 0;
+    g_dlsForce.huntOpen = false;
+    g_dlsForce.huntStartMs = 0;
+    g_dlsForce.huntLastMs = 0;
+}
+void DlsForceStandDownAll() {
+    DlsForceClearAll();
+    DlsForceStandDown();
+}
+// The stamp frame: one validated block, one live beat — the
+// forcer's write half, shared verbatim by the driving path
+// and the on-foot hold so the two can never drift apart.
+// fresh is the game's own newest stamp (the max over both
+// time arrays); fresh == 0 means no lamp has ever been
+// stamped and nothing is written this frame.
+void DlsForceStampFrame(uint64_t block, const DlsMode& mode,
+                        int32_t id, int32_t stage, int32_t beat) {
+    volatile uint32_t* t1 = reinterpret_cast<volatile uint32_t*>(
+        block + kDlsForceBufT1Off);
+    volatile uint32_t* t2 = reinterpret_cast<volatile uint32_t*>(
+        block + kDlsForceBufT2Off);
+    uint32_t fresh = 0;
+    for (int32_t i = 0; i < 20; ++i) {
+        if (t1[i] > fresh) fresh = t1[i];
+        if (t2[i] > fresh) fresh = t2[i];
+    }
+    if (!fresh) return;  // beat live but no stamp yet: transient
+    uint32_t seq[kDlsMaxLights];
+    uint32_t memberMask = 0;
+    for (int32_t i = 0; i < kDlsMaxLights; ++i) {
+        seq[i] = DlsForceSeqWord(mode, i);
+        if (DlsSteadyMember(mode, i))
+            memberMask |= 1u << uint32_t(i);
+    }
+    DlsForcePlan plan;
+    DlsForceDecide(seq, memberMask, true, beat, fresh, plan);
+    volatile uint32_t* a1 = reinterpret_cast<volatile uint32_t*>(
+        block + kDlsForceBufA1MaskOff);
+    volatile uint32_t* a2 = reinterpret_cast<volatile uint32_t*>(
+        block + kDlsForceBufA2MaskOff);
+    for (int32_t i = 0; i < kDlsMaxLights; ++i) {
+        if (!(plan.driveMask & (1u << uint32_t(i)))) continue;
+        a1[i] = 0xFFFFFFFFu;
+        t1[i] = plan.stamp[i];
+        a2[i] = 0xFFFFFFFFu;
+        t2[i] = plan.stamp[i];
+    }
+    __asm__ volatile("" ::: "memory");
+    if (!g_dlsForce.engaged) {
+        StrBuf line;
+        line.Add("force on buf=");
+        line.Hex64(block);
+        line.Add(" setting=");
+        line.Num(id);
+        line.Add(" stage=");
+        line.Num(stage);
+        DlsRtLogPush(line.buf);
+        g_dlsForce.engaged = true;
+        g_dlsForce.block = block;
+        g_dlsForce.diagKind = 0;
+    }
+}
+// ----- the on-foot hold -----------------------------------------------------------
+// Capture: the driving context was lost (the player stepped
+// out) with the Breathe-Off want active for the tracked
+// vehicle and a validated block cached for it. The hold takes
+// its identity from the forcer's own state, never from the
+// live instance (whose binding is already gone).
+void DlsForceHoldCapture(const DlsMode& mode, int32_t id,
+                         int32_t stage) {
+    DlsForceState& f = g_dlsForce;
+    f.holdActive = true;
+    f.holdGuid = f.guid;
+    f.holdVeh = Vehicle(f.guid);
+    f.holdBlock = f.cacheBlock;
+    f.holdId = id;
+    f.holdStage = stage;
+    (void)mode;
+    StrBuf line;
+    line.Add("force: hold buf=");
+    line.Hex64(f.holdBlock);
+    line.Add(" setting=");
+    line.Num(id);
+    line.Add(" stage=");
+    line.Num(stage);
+    DlsRtLogPush(line.buf);
+}
+void DlsForceHoldEnd(const char* reason) {
+    DlsForceState& f = g_dlsForce;
+    if (!f.holdActive) return;
+    StrBuf line;
+    line.Add("force: hold off (");
+    line.Add(reason);
+    line.Add(")");
+    DlsRtLogPush(line.buf);
+    f.holdActive = false;
+    f.holdGuid = 0;
+    f.holdVeh = 0;
+    f.holdBlock = 0;
+    f.holdId = 0;
+    f.holdStage = 0;
+    DlsForceEndEngagement();
+}
+// One on-foot frame of the hold. Trust is re-proven EVERY
+// frame, in the A2-F01 order: the held vehicle still exists
+// and resolves to the same instance; its m_sirenData still
+// names the held block (drift ends the hold — there is NO
+// re-locate onto a stranger); the block passes the full
+// revalidation; the sirens still run (the native read on the
+// held handle, plus the block's own beat sentinel). Only
+// then does the shared stamp frame run, with the held stage's
+// mode.
+bool DlsForceHoldFrame(const DlsInstance& in) {
+    DlsForceState& f = g_dlsForce;
+    if (!in.cfg || in.cfg != f.cfg || in.stage != f.holdStage ||
+        in.settingId != f.holdId) {
+        DlsForceHoldEnd("want ended");
+        return false;
+    }
+    const uint64_t veh = DlsPinResolveVeh(f.holdGuid);
+    if (!veh) {
+        DlsForceHoldEnd("gone");
+        return false;
+    }
+    if (veh != f.vehPtr) {
+        DlsForceHoldEnd("recycled");
+        return false;
+    }
+    if (!DlsForceValidateCachedBlock(f.holdBlock, veh)) {
+        DlsForceHoldEnd("block invalid");
+        return false;
+    }
+    if (g_p2n.sirenState &&
+        !VEHICLE::IS_VEHICLE_SIREN_ON(f.holdVeh)) {
+        DlsForceHoldEnd("sirens off");
+        return false;
+    }
+    const int32_t beat =
+        int32_t(DmReadU32(f.holdBlock + kDlsForceBufBeatOff));
+    if (beat < 0) {
+        DlsForceHoldEnd("sirens off");
+        return false;
+    }
+    DlsForceStampFrame(f.holdBlock, f.cfg->stages[f.holdStage],
+                       f.holdId, f.holdStage, beat);
+    return true;
+}
+// The tick's no-driving-context dispatch: an active hold
+// governs (or ends); a fresh loss of context with the want
+// active and a validated block cached captures one; anything
+// else is the full clear. The capture never fires while the
+// player drives anything.
+void DlsForceNoContext(const DlsInstance& in, bool driving) {
+    DlsForceState& f = g_dlsForce;
+    if (f.holdActive) {
+        if (driving) {
+            DlsForceHoldEnd("in vehicle");
+            DlsForceClearAll();
+            return;
+        }
+        if (!DlsForceHoldFrame(in)) DlsForceClearAll();
+        return;
+    }
+    const DlsMode* mode =
+        (in.cfg && in.stage >= 0 && in.stage <= 8)
+            ? &in.cfg->stages[in.stage]
+            : nullptr;
+    // The capture want is exactly DlsForceTick's in-vehicle
+    // want (mode && !breatheOn && !stockStage): a stage the
+    // forcer holds in the car is a stage the hold captures on
+    // foot — the two must never diverge.
+    const bool want =
+        mode && !mode->breatheOn &&
+        !(in.cfg->hasDecl && in.stage == in.cfg->stockStageNum);
+    if (!driving && want && f.guid != 0 && f.vehPtr != 0 &&
+        f.cacheBlock != 0 && f.cacheVeh == f.vehPtr &&
+        f.cacheId == in.settingId && in.veh == Vehicle(f.guid)) {
+        DlsForceHoldCapture(*mode, in.settingId, in.stage);
+        if (!DlsForceHoldFrame(in)) DlsForceClearAll();
+        return;
+    }
+    DlsForceClearAll();
+}
+// Per-frame forcer driver (called from DlsTick after the
+// siren runtime). vehWant — the player drives the instance
+// vehicle; want — vehWant plus the applied stage is Breathe
+// Off and not the config's stock stage (a stock stage applies
+// the snapshot restore: there is no authored pattern to
+// hold). The locate/cache maintenance runs on vehWant alone
+// (the pre-hunt: read-only, no stamp writes, no diagnostics
+// while Breathe is On), so a validated block is usually
+// already cached when a Breathe-Off stage becomes applied —
+// engagement is then immediate, no hunt window at the flip.
+void DlsForceTick(const DlsInstance& in, bool driving) {
+    DlsForceState& f = g_dlsForce;
+    const bool vehWant = driving && in.veh && in.cfg;
+    if (!vehWant) {
+        DlsForceNoContext(in, driving);
+        return;
+    }
+    if (f.holdActive) DlsForceHoldEnd("in vehicle");
+    const DlsMode* mode =
+        (in.stage >= 0 && in.stage <= 8) ? &in.cfg->stages[in.stage]
+                                         : nullptr;
+    const bool stockStage =
+        in.cfg->hasDecl && in.stage == in.cfg->stockStageNum;
+    const bool want = mode && !mode->breatheOn && !stockStage;
+    if (!want) DlsForceStandDown();
+    const int32_t nowMs = MISC::GET_GAME_TIMER();
+    const uint32_t guid = uint32_t(in.veh);
+    if (guid != f.guid || in.cfg != f.cfg) {
+        DlsForceEndEngagement();
+        f.vehPtr = 0;
+        f.guid = guid;
+        f.cfg = in.cfg;
+        f.diagKind = 0;
+        f.cacheVeh = 0;
+        f.cacheId = 0;
+        f.cacheBlock = 0;
+        f.huntStartMs = nowMs;
+        f.huntLastMs = nowMs;
+    }
+    f.stage = in.stage;
+    if (want && !f.engaged && !f.huntOpen) {
+        f.huntOpen = true;
+        f.huntStartMs = nowMs;
+        f.huntLastMs = nowMs;
+    }
+    if (!f.vehPtr || !DlsPinVehAlive(f.vehPtr, guid)) {
+        f.vehPtr = DlsPinResolveVeh(guid);
+        if (!f.vehPtr) {
+            if (want) {
+                DlsForceEndEngagement();
+                const int32_t prevKind = f.diagKind;
+                DlsForceDiag(kDlsForceDiagNoEntity, 0, 0, 0, 0, 0);
+                if (f.diagKind != prevKind) f.huntLastMs = nowMs;
+                DlsForceHuntFail(kDlsForceDiagNoEntity, 0, nowMs);
+            }
+            return;
+        }
+    }
+    uint64_t block = 0;
+    if (DlsForceCacheHit(f.cacheBlock, f.cacheVeh, f.cacheId,
+                         f.vehPtr, in.settingId)) {
+        // A2-F01: a cache hit authorizes nothing by itself —
+        // the cached block passes the full revalidation
+        // (incl. the pointer-drift half) before it is
+        // trusted; any failure drops the entry and falls
+        // through to the fresh locate.
+        if (DlsForceValidateCachedBlock(f.cacheBlock, f.vehPtr))
+            block = f.cacheBlock;
+        else
+            f.cacheBlock = 0;
+    }
+    if (!block) {
+        uint64_t payload = 0;
+        uint32_t h00 = 0, h04 = 0, h0C = 0;
+        int32_t kind = kDlsForceDiagSirenPtr;
+        if (!DlsForceReadSirenSlot(f.vehPtr, payload) || !payload) {
+            kind = kDlsForceDiagSirenPtr;
+        } else {
+            kind = DlsForceValidateBlock(payload, block, h00, h04,
+                                         h0C);
+        }
+        if (kind != kDlsForceDiagNone) {
+            f.cacheBlock = 0;
+            if (want) {
+                DlsForceEndEngagement();
+                const int32_t prevKind = f.diagKind;
+                DlsForceDiag(kind, 0, payload, h00, h04, h0C);
+                if (f.diagKind != prevKind) f.huntLastMs = nowMs;
+                DlsForceHuntFail(kind, h04, nowMs);
+            }
+            return;
+        }
+        f.cacheVeh = f.vehPtr;
+        f.cacheId = in.settingId;
+        f.cacheBlock = block;
+    }
+    f.huntOpen = false;
+    if (!want) return; // pre-hunt only: cache warm, no writes
+    if (f.engaged && block != f.block) DlsForceEndEngagement();
+    const int32_t beat =
+        int32_t(DmReadU32(block + kDlsForceBufBeatOff));
+    if (beat < 0) {
+        DlsForceEndEngagement();
+        DlsForceDiag(kDlsForceDiagSirenOff, block, 0, 0, 0, 0);
+        return;
+    }
+    DlsForceStampFrame(block, *mode, in.settingId, in.stage, beat);
+}
+
+// Entering DLS Off (the DlsTick edge: the menu flip itself,
+// or the first bound tick of a boot that finds the setting
+// off). The table side needs no code here: DlsMemSync called
+// with active=false performs the full snapshot restore
+// exactly once and then holds nothing — the Stage 3 path's
+// own machinery, shared. What the sync does NOT own is the
+// siren runtime's latch and the per-frame indicator drive:
+//   - if a siren="off" stage latched this car, release it
+//     exactly as a stage exit does (DlsSirenStep's Auto row:
+//     the manual toggle's CURRENT latent back onto the
+//     vehicle, and an ACT_AS_IF write left outstanding by a
+//     legacy pin restored to the live engagement — a declared
+//     hold wrote nothing, so it owes no restore) —
+//     with DlsSirenTick stood down, nothing else would ever
+//     release it, and the car must not stay muted or
+//     mod-off into the stock regime;
+//   - a stage-driven indicator pair left mid-pattern is
+//     stood down the way DlsShutdownInstance stands it down.
+// After this runs once, the Off branch of DlsTick writes
+// nothing further to the car: no sync, no siren tick, no pin
+// tick, no indicator stepping — the only surviving siren
+// touch is the D-pad Left hold (the stock siren off).
+void DlsOffEnterInstance(DlsInstance& in) {
+    DlsSirenRt& rt = g_dlsSirenRt;
+    if ((rt.mutePinned || rt.yieldPinned || rt.actAsIfOwed) &&
+        rt.veh == in.veh) {
+        const bool sirenOn = g_p2n.sirenState &&
+                             VEHICLE::IS_VEHICLE_SIREN_ON(in.veh);
+        const bool declared = in.cfg && in.cfg->hasDecl;
+        const DlsSirenPlan plan =
+            DlsSirenStep(-1, -1, rt.mutePinned, rt.yieldPinned,
+                         g_dlsMutedLatent, sirenOn,
+                         g_p2n.muteSirens, g_p2n.actAsIfSiren,
+                         declared, rt.actAsIfOwed);
+        if (plan.setMuted && g_p2n.muteSirens)
+            VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(
+                in.veh, plan.mutedValue);
+        if (plan.setActAsIf && g_p2n.actAsIfSiren) {
+            VEHICLE::SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON(
+                in.veh, plan.actAsIfValue);
+            rt.actAsIf = plan.actAsIfValue;
+        }
+        rt.actAsIfOwed = plan.actAsIfOwed;
+        StrBuf line;
+        line.Add("siren rt: pins released (DLS off)");
+        DlsRtLogPush(line.buf);
+    }
+    // The pin records die with the regime either way (pins
+    // bound to some other car are dropped exactly as
+    // DlsSirenTick drops them on a vehicle change).
+    rt.mutePinned = false;
+    rt.yieldPinned = false;
+    rt.yieldOff = false;
+    rt.actAsIfOwed = false;
+    rt.stage = -1;
+    rt.stateStage = -1;
+    rt.stateLines = 0;
+    rt.logSig = 0xFFFFFFFFu;  // a later On episode re-logs fresh
+    DlsPinStandDown();
+    DlsForceStandDownAll();
+    if (in.indState != 0xFF && g_p2n.setInd) {
+        VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS(in.veh, true,
+                                              false);
+        VEHICLE::SET_VEHICLE_INDICATOR_LIGHTS(in.veh, false,
+                                              false);
+        in.indState = 0xFF;
+    }
 }
 
 // Either placement session active (StopPlace's g_place.active,
@@ -2535,6 +4347,172 @@ void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
 // live far below this section, so the predicate is defined
 // under the TM globals, where both are visible.
 bool PlacementActive();
+
+// ----- D-pad Down game-action block (2026-11-09) -------------------
+// StarkillerVv's order: "When in an emergency vehicle, holding
+// dpad down should block any game action (switch character and
+// record)." D-pad Down is plugin-owned in this context — its
+// HOLD is the mute toggle and its TAP steps the ELS tone
+// (the classifier below) — but until now the same physical
+// press also reached the game, which reads a Down hold as the
+// character-switch wheel and surfaces the recording controls.
+// The block is the menu capture's shape applied to the driving
+// context (HeadlightTick's id-74 ownership is the sibling):
+// every frame the player is DRIVING an emergency vehicle
+// (the fleet-table test at the call site in DlsTick),
+// the physical press's ids are disabled in groups 0+2, and
+// the plugin's own classifier keeps seeing the press through
+// CtrlDown, whose group-2 read ORs IS_DISABLED_CONTROL_PRESSED
+// (menu.cpp) — the disable cannot starve it, exactly as the
+// menu's navigation survives MenuCaptureInput. Disabling is
+// per-frame: the first frame he is no longer driving an
+// emergency vehicle (on foot, a passenger, a civilian car),
+// nothing calls this and D-pad Down is exactly stock — no
+// residue.
+// The id set, each entry evidenced, no blanket extras:
+// - kCtrlDown (187, INPUT_FRONTEND_DOWN): the frontend surface
+//   of the press and the id the Down classifier itself reads
+//   (dev_ng commands_pad.sch count, core.h anchors).
+// - kCtrlCharacterWheel (19, INPUT_CHARACTER_WHEEL): the
+//   character switch. It is a DIFFERENT control from the
+//   classifier's 187 — the same physical press surfaces in
+//   group 0 under this action id (core.h's alias resolution:
+//   "(D-pad Down, hold)"; the menu capture carries it as the
+//   Down alias for the same reason). Disabling 187 alone
+//   would leave the wheel live.
+// - kCtrlMultiplayerInfo (20, INPUT_MULTIPLAYER_INFO): the
+//   remaining group-0 alias of the same physical press (menu
+//   capture set membership, same floor logic: an alias left
+//   enabled still reaches the game).
+// - The recording family rides via CaptureReplayControls
+//   (170 / 288 / 289 / the 296-328 block / 349, groups 0+2) —
+//   the tree's own capture, called by the menu, both
+//   placements and the welcome gate for exactly this leak:
+//   on this pad the secondary start/stop (289) reads held
+//   while D-pad Down is held (his photo, 2026-10-19; core.h's
+//   recording-family note), and the original build's capture
+//   disabled 288 / 289 / 302 against the same surface. Every
+//   remaining family id is an editor-only control and
+//   disabling an unbound id is a no-op (core.h).
+// The phone-context aliases (173 cellphone-down, 181 scroll
+// back) are NOT in the set: they surface only inside the
+// phone UI, which is not this context (and the phone is
+// deactivated on duty besides) — the menu capture carries
+// them because menus navigate alongside the phone state.
+// The block is NOT gated on the DLS master setting, the
+// siren state, or — since 2026-11-10 — the DLS instance
+// binding. The first build called it below the instance
+// gate (`if (!in.veh || !in.cfg) return;` + `cur == in.veh`),
+// but the instance binds ONLY for models with a config —
+// an embedded default or an SD dls-<model>.xml (DlsResolve)
+// — so in the config-less emergency models the block could
+// never run at all: ambulance and firetruk carry no config
+// BY DESIGN (Phase 4 prep), and neither do pbus, riot2,
+// police5, policeb2, polmav or the pol* models in the fleet
+// name table; a stale instance bound to a previous car
+// closed it in any other car too. His 2026-11-10 photo —
+// driver's seat of an emergency vehicle, recording prompts
+// live over the minimap — is that gap. The call site now
+// computes its own context from the current vehicle (driver
+// + VehicleModelKey names the model — the table is the
+// tree's emergency-fleet definition) BEFORE the instance
+// gate, so the block covers every emergency vehicle the
+// mod recognises, config or not. It is also not gated on
+// the menu/placement/comp terms the classifier carries:
+// where those are up, their own captures already disable a
+// superset of this set, so the calls below are the same
+// per-frame latches landing twice — harmless — while the
+// gate here stays exactly the ordered context: driving an
+// emergency vehicle, nothing wider, nothing longer.
+void DlsDownBlockInput() {
+    static constexpr int32_t kIds[] = {
+        kCtrlDown,           // 187 INPUT_FRONTEND_DOWN
+        kCtrlCharacterWheel, //  19 INPUT_CHARACTER_WHEEL
+        kCtrlMultiplayerInfo, //  20 INPUT_MULTIPLAYER_INFO
+    };
+    for (int32_t id : kIds) {
+        PAD::DISABLE_CONTROL_ACTION(0, id, true);
+        PAD::DISABLE_CONTROL_ACTION(2, id, true);
+    }
+    CaptureReplayControls();
+}
+
+// The recording feed pair's suppression — the game's own
+// switch (2026-11-10). The pair ("Start Recording" /
+// "Turn On Action Replay") is posted by the SP selector
+// script, whose display gate reads INPUT_CHARACTER_WHEEL's
+// DISABLED state by design — the input block above can
+// never suppress it (DPAD-DOWN-BLOCK-2-REPORT's correction
+// section convicts the mechanism). What the game itself
+// offers instead is the script PROC
+// DISABLE_REPLAY_RECORDING_UI_THIS_FRAME(), which sets the
+// script global g_sSelectorUI.bReplayFeedDisabledThisFrame
+// for exactly one frame; the selector checks the flag
+// first and clears it itself on any frame it is not set.
+// The field's script-global index in the shipped selector
+// bytecode is 23412 (SELECTOR-GLOBAL-INDEX-2026-11-10.md:
+// base 23192 + field 220, proven at four bytecode sites;
+// NO other index is this flag — the memo's from-source
+// calibration figure is a debug-tree artefact of a
+// different layout and is never used here). The write
+// rides the block's own context (the call site in DlsTick):
+// every frame he drives an emergency vehicle, the flag is
+// held at 1; the first frame the context ends, nothing
+// writes it and the selector's own clear leaves no
+// residue. Safety: the host pointer is re-fetched and
+// null-checked EVERY frame before any write, and the
+// first-call outcome (plus the value seen before our first
+// write) is stations-logged once per session — a null
+// return retires suppression for the session, logged once,
+// while the input block above carries on exactly as
+// before.
+constexpr int32_t kSelectorReplayFeedGlobal = 23412;
+bool g_replaySuppressLogged = false;
+bool g_replaySuppressDead = false;
+void DlsReplayPromptSuppress() {
+    if (g_replaySuppressDead) return;
+    uint64_t* p = getGlobalPtr(kSelectorReplayFeedGlobal);
+    if (!p) {
+        StrBuf line;
+        line.Add("replay prompts: getGlobalPtr(23412) null"
+                 " - suppression off for the session");
+        DlsRtLogPush(line.buf);
+        g_replaySuppressDead = true;
+        return;
+    }
+    if (!g_replaySuppressLogged) {
+        g_replaySuppressLogged = true;
+        StrBuf line;
+        line.Add("replay prompts: suppress global live,"
+                 " pre-write value=");
+        line.Num(int32_t(*p));
+        DlsRtLogPush(line.buf);
+    }
+    *p = 1;
+}
+
+// Whether another UI owns the pad this frame, for the
+// classifier suspension in DlsTick (2026-11-10, his order:
+// no menu — LSPDNX's or MG's — may move the car systems).
+// LSPDNX's own menu and the computer shell carry real open
+// state in-tree and name themselves. The MG (ragemenu)
+// menu has no such state readable here; its standing tell
+// is the pad-disable side effect — while it is open it
+// disables D-pad Up (188) in groups 0 and 2 every frame,
+// and IS_CONTROL_ENABLED reports that. The precedent is
+// the CompuTeLink opener's mgOwnsPad gate
+// (records_computelink.cpp, the 2026-10-19 mgprobe
+// verdict): LSPDNX's own disables of 188 come only from
+// MenuCaptureInput, which runs in own-UI states (own menu,
+// selector scene, placements, the computer shell) — every
+// one of them a pad-owning state in which the classifiers
+// should stand down anyway, so the union below is exact
+// for this use.
+bool DlsMenuOwnsPad() {
+    if (g_menu.open || CompShellOpen()) return true;
+    return !PAD::IS_CONTROL_ENABLED(0, kCtrlUp) ||
+           !PAD::IS_CONTROL_ENABLED(2, kCtrlUp);
+}
 
 void DlsTick() {
     ProbePhase2Natives();
@@ -2550,24 +4528,54 @@ void DlsTick() {
                       VEHICLE::GET_PED_IN_VEHICLE_SEAT(cur, -1, false) == ped;
         }
     }
+    // D-pad Down game-action block (2026-11-09; context
+    // widened 2026-11-10 — see DlsDownBlockInput above):
+    // while he is DRIVING an emergency vehicle, the game
+    // never sees D-pad Down — no character wheel, no
+    // recording prompts — while the plugin's own Down reads
+    // keep working through the disabled-aware path. The
+    // context is computed HERE, from the current vehicle
+    // alone, before the instance gate below: the instance
+    // binds only for config models, so an instance-gated
+    // block can never run in the config-less emergency
+    // models (ambulance / firetruk by design, and the rest
+    // of the fleet name table without embedded defaults).
+    // VehicleModelKey is the tree's own emergency-fleet
+    // test (it names the emergency fleet only; nullptr =
+    // not an emergency vehicle). Per-frame like every
+    // capture: the first frame he is not the driver of an
+    // emergency vehicle, nothing calls it — no residue.
+    if (driving && cur &&
+        VehicleModelKey(uint32_t(ENTITY::GET_ENTITY_MODEL(cur)))) {
+        DlsDownBlockInput();
+        DlsReplayPromptSuppress();
+    }
     if (in.veh && !ENTITY::DOES_ENTITY_EXIST(in.veh)) {
         DlsPinStandDown();
-        g_dlsSirenRt.latch = false;  // its car is gone
+        g_dlsSirenRt.mutePinned = false;  // its car is gone
+        g_dlsSirenRt.yieldPinned = false;
+        g_dlsSirenRt.yieldOff = false;
+        DlsToneForget();  // its car is gone (no writes: the
+                          // tone state is simply forgotten)
+        DlsForceClearAll();
         DlsMemReleaseAll(); // the written block outlives the car
+        const int32_t resetStage = DlsInitialStage(in.cfg);
         in.veh = 0;
         in.cfg = nullptr;
         in.model = 0;
         in.source = 0;
         in.sel = 0;
-        in.stage = kDlsStageDefault; // reset to the attach state
+        in.stage = resetStage; // reset to the attach state
         in.settingId = 0;
         in.indState = 0xFF;
-        // A D-pad Left press in progress dies with its vehicle —
+        // A D-pad press in progress dies with its vehicle —
         // the one press the tap/hold contract drops (nothing left
         // to act on); clearing here also keeps a stale press from
         // classifying against the next instance.
         g_dleftDown = false;
         g_dleftConsumed = false;
+        g_ddownDown = false;
+        g_ddownConsumed = false;
     }
     if (cur && cur != in.veh) {
         const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(cur));
@@ -2582,38 +4590,87 @@ void DlsTick() {
         // and re-entering it resumes control.
     }
     if (!in.veh || !in.cfg) return;
+    // (The D-pad Down game-action block runs earlier in this
+    // tick, above this instance gate — see the call after
+    // the driving computation. It still precedes the Down
+    // classifier below, the HeadlightTick order: disable
+    // first, then sample through the disable.)
+    // The DLS master switch (2026-11-01): one predicate read
+    // per tick steers the whole runtime below. The falling
+    // edge runs the one-time entry teardown (latch release +
+    // pin/indicator stand-down in DlsOffEnterInstance; the
+    // table restore itself is the sync's, called inactive
+    // below). While off, the classifier further down still
+    // runs — its hold half switches the stock siren off
+    // (DlsOffModeSirenOff) — but its tap (the stage cycle) is
+    // gated inside DlsDleftCycleTap, and every write path
+    // under the sync stands down.
+    const bool dlsOn = DlsEnabled();
+    if (dlsOn != g_dlsEnabledPrev) {
+        g_dlsEnabledPrev = dlsOn;
+        if (!dlsOn) DlsOffEnterInstance(in);
+    }
+    // Duty start lands a declared-config car OFF (Phase 4: a
+    // car starts OFF at boot, on vehicle entry, and at duty
+    // start): the off->on duty edge drops the instance to the
+    // OFF state; the sync below restores the snapshot once.
+    // Legacy-config cars keep their standing stage.
+    if (g_core.onDuty != g_dlsDutyPrev) {
+        const bool wasDuty = g_dlsDutyPrev;
+        g_dlsDutyPrev = g_core.onDuty;
+        if (!wasDuty && g_core.onDuty && in.cfg && in.cfg->hasDecl) {
+            in.stage = kDlsStageOff;
+        }
+    }
     const int32_t now = MISC::GET_GAME_TIMER();
-    // D-pad Left carries two controls (driver only, menu closed):
-    // a TAP cycles the stage (the fixed 0-1-2-3 cycle,
-    // wrapping; DLS.ini's CYCLE_STAGES binding, as before)
-    // and a HOLD is StarkillerVv's mute/unmute
-    // toggle for the siren. Classification is by measured press
-    // duration (rising-edge sample to release sample): shorter
-    // than kDleftHoldMs = tap (the cycle fires on release — a tap
-    // is only known to be a tap once it has ended); at/past it =
-    // hold (the toggle fires at the threshold crossing while
-    // still held, or at the release if the crossing fell between
-    // the last down-sample and the release — the same press can
-    // never classify two ways). The toggle flips the state read
-    // at the PRESS edge, deliberately: this port's own hold-left
-    // behavior mutes the siren sound while the button is held,
-    // so a read taken when the hold fires could already be the
-    // game's transient and would invert the toggle. The toggle
-    // fires with the siren on OR off — off, it writes the latent
-    // muted flag (tracked in g_dlsMutedLatent). Only the muted
-    // flag is ever written — the siren's on/off state is
-    // untouched. Context lost mid-press (the gate below drops:
+    // The D-pad classifiers (driver only, menu closed).
+    // Phase 4 scheme (2026-11-07, his order): D-pad Left TAP =
+    // siren ON + advance the stage (from OFF it enters Stage 1;
+    // at the last declared stage it wraps to Stage 1); D-pad
+    // Left HOLD = siren OFF (the per-car OFF state).
+    // D-pad Down HOLD = the mute/unmute toggle (it moved off
+    // Left); D-pad Down TAP = the ELS-way tone step
+    // (2026-11-09: Wail -> Yelp -> Priority -> Wail, driven
+    // through the game's own siren machine by DlsToneTick —
+    // a tap in a context where the tone feature cannot act
+    // is inert there, never an error). While the DLS master
+    // setting is Off, the Left classifier instead: tap inert,
+    // HOLD = the stock siren switches off (2026-11-08,
+    // DlsOffModeSirenOff; before that, the 2026-11-01 legacy
+    // mute toggle) — and the Down classifier stands down
+    // entirely, so Off mode carries no mute toggle.
+    // Classification is by measured press duration (rising-edge
+    // sample to release sample), the standing contract: shorter
+    // than kDleftHoldMs = tap (fires on release — a tap is only
+    // known to be a tap once it has ended); at/past it = hold
+    // (fires at the threshold crossing while still held, or at
+    // the release if the crossing fell between samples — the
+    // same press can never classify two ways). EVERY press
+    // produces exactly one action, exactly once. The mute
+    // toggle flips the STORED latent (g_dlsMutedLatent) at the
+    // moment the hold fires — no state is captured at the
+    // press edge and nothing is read live (2026-11-08
+    // reliability fix): the flip is a pure function of the
+    // player's own switch, because any live audio read can
+    // land inside the game's random siren-audio engagement
+    // delay and invert the outcome. Context lost mid-press
+    // (the gate below drops:
     // menu opens, the player leaves or the instance rebinds) is
     // NOT a silent discard: the press is classified at the drop
-    // by its duration-so-far and fires its one action against the
-    // bound instance. The single exception is the vehicle ceasing
-    // to exist mid-press (the detach above clears the state) —
-    // there is nothing left to act on.
+    // by its duration-so-far and fires its one action against
+    // the bound instance. The single exception is the vehicle
+    // ceasing to exist mid-press (the detach above clears the
+    // state) — there is nothing left to act on. A second
+    // exception class landed 2026-11-10 (his menu orders): a
+    // drop — or a whole press — under a menu's pad ownership
+    // or an LB hold is swallowed, never classified, and a
+    // press spanning the suspension's end stays dead until
+    // its release (the branches below).
     // Placement terms (AUDIT-I F2, 2026-10-20): both placement
     // sessions (StopPlace's g_place.active, TM's g_tm.placing)
-    // are reachable seated — the normal case — and their editors
-    // claim the pad, so the classifier stands down for the whole
-    // session: no stage cycle, no mute hold. The terms live in
+    // are reachable seated — the normal case — and their
+    // editors claim the pad, so the classifiers stand down for
+    // the whole session. The terms live in
     // the gate (and in the drop guard below, the welcome gate's
     // own shape) because the sampling is disabled-aware
     // (CtrlDown ORs IS_DISABLED_CONTROL_PRESSED): suppressing
@@ -2633,56 +4690,139 @@ void DlsTick() {
         // placement session opening carries the same silent
         // class (its guard terms below): the editor owns the
         // press, so it is cleared, never classified.
-        if (!g_welcomeGate && !PlacementActive() &&
-            g_dleftDown && !g_dleftConsumed) {
-            if (now - g_dleftPressAt >= kDleftHoldMs)
-                DlsDleftFireHold(in.veh);
-            else
-                DlsDleftCycleTap(in);
+        if (!g_welcomeGate && !PlacementActive()) {
+            // Menu/LB drop (2026-11-10): a drop whose cause
+            // is a menu taking the pad — LSPDNX's own opening
+            // mid-press, the computer shell, the MG menu's
+            // disable landing — or LB coming down mid-press
+            // does NOT classify: the press is swallowed whole
+            // (his order: menus and the LB chords never move
+            // the car systems), and any direction still
+            // physically down is latched dead until its
+            // release, so the press cannot re-register when
+            // the gate reopens. Every other drop keeps the
+            // standing classify-at-the-drop contract below.
+            const bool menuDrop =
+                DlsMenuOwnsPad() || CtrlDown(kCtrlLb);
+            if (menuDrop) {
+                if (CtrlDown(kCtrlLeft)) g_dleftSwallow = true;
+                if (CtrlDown(kCtrlDown)) g_ddownSwallow = true;
+            }
+            if (!menuDrop && g_dleftDown && !g_dleftConsumed) {
+                if (now - g_dleftPressAt >= kDleftHoldMs) {
+                    if (dlsOn)
+                        DlsDleftHoldOff(in);
+                    else
+                        DlsOffModeSirenOff(in.veh);
+                } else {
+                    DlsDleftCycleTap(in);
+                }
+            }
+            if (!menuDrop && g_ddownDown && !g_ddownConsumed &&
+                dlsOn) {
+                if (now - g_ddownPressAt >= kDleftHoldMs)
+                    DlsDleftFireHold(in.veh);
+                else
+                    DlsToneTap(now); // classified at the drop
+                                     // as a tap: the tone step
+            }
         }
         g_dleftDown = false;
         g_dleftConsumed = false;
+        g_ddownDown = false;
+        g_ddownConsumed = false;
+    } else if (DlsMenuOwnsPad() || CtrlDown(kCtrlLb)) {
+        // Suspended (2026-11-10, his orders): a menu owns
+        // the pad — LSPDNX's own states reach here only via
+        // the MG-disable tell (the gate above already stands
+        // this branch down for g_menu.open / the shell; the
+        // tell covers the MG menu and any own capture state)
+        // — or LB is held, the bumper half of the opener
+        // chords (LB + Left the Pullover menu's, LB + Down
+        // the MG menu's). Both classifiers stand down: an
+        // in-flight press is swallowed whole — cleared
+        // here, never classified — and any direction still
+        // physically down is latched dead until its
+        // release, so a press spanning the suspension (held
+        // through a menu's close, or through LB coming up)
+        // cannot fire on the far side. Burst timers, the
+        // surface driver, the Down input block and the
+        // prompt suppression are not input; they keep
+        // running below exactly as before.
+        if (CtrlDown(kCtrlLeft)) g_dleftSwallow = true;
+        if (CtrlDown(kCtrlDown)) g_ddownSwallow = true;
+        g_dleftDown = false;
+        g_dleftConsumed = false;
+        g_ddownDown = false;
+        g_ddownConsumed = false;
     } else {
-        // LB held masks the press: LB + D-pad Left is the
-        // Pullover menu's opener chord (section 28; it was
-        // the Traffic Stop menu's for a day under the section
-        // 25.4 swap), so a bumper-held Left is never a stage
-        // tap or a mute hold — the same LB term StopPadJust
-        // carries for the LB + Right backup chord and
-        // HeadlightTick for its own press.
-        const bool down = CtrlDown(kCtrlLeft) && !CtrlDown(kCtrlLb);
+        // A direction still held from a suspension stays
+        // dead until it is seen up (the swallow latch) —
+        // the spanning press never registers as a fresh
+        // rising edge. (The pre-2026-11-10 LB mask on Left
+        // is subsumed by the suspension above, which also
+        // covers LB arriving mid-press, where the mask used
+        // to collapse the sample into a firing release.)
+        bool down = CtrlDown(kCtrlLeft);
+        if (!down)
+            g_dleftSwallow = false;
+        else if (g_dleftSwallow)
+            down = false;
         if (down && !g_dleftDown) {
             g_dleftDown = true;
             g_dleftConsumed = false;
             g_dleftPressAt = now;
-            const bool sirenOnNative = g_p2n.sirenState &&
-                                 VEHICLE::IS_VEHICLE_SIREN_ON(cur);
-            // The manual latent re-syncs from the EFFECTIVE
-            // state: under a siren="off" stage latch the audio
-            // reads off because the STAGE muted it — adopting
-            // that as the toggle's latent would corrupt the
-            // value the latch exit must restore, so a latched
-            // press keeps the tracked latent instead.
-            if (DlsSirenEffectiveOn(cur, sirenOnNative) &&
-                g_p2n.sirenAudio) {
-                g_dleftBaseMuted =
-                    !DlsSirenEffectiveAudioOn(
-                        cur, VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON(cur));
-                g_dlsMutedLatent = g_dleftBaseMuted;
-            } else {
-                g_dleftBaseMuted = g_dlsMutedLatent;
-            }
         } else if (down && !g_dleftConsumed &&
                    now - g_dleftPressAt >= kDleftHoldMs) {
             g_dleftConsumed = true; // the hold fires once, here
-            DlsDleftFireHold(cur);
+            if (dlsOn)
+                DlsDleftHoldOff(in);
+            else
+                DlsOffModeSirenOff(cur);
         } else if (!down && g_dleftDown) {
             g_dleftDown = false;
             if (!g_dleftConsumed) {
-                if (now - g_dleftPressAt >= kDleftHoldMs)
-                    DlsDleftFireHold(cur); // crossed between samples
-                else
+                if (now - g_dleftPressAt >= kDleftHoldMs) {
+                    // crossed between samples
+                    if (dlsOn)
+                        DlsDleftHoldOff(in);
+                    else
+                        DlsOffModeSirenOff(cur);
+                } else {
                     DlsDleftCycleTap(in);
+                }
+            }
+        }
+        // D-pad Down: the mute toggle's home is the HOLD
+        // (DLS On only); the TAP steps the ELS-way tone
+        // selection (2026-11-09). LB + Down is the MG
+        // menu's opener chord — the suspension above owns
+        // every LB-held press, so no mask is needed here.
+        bool ddown = CtrlDown(kCtrlDown);
+        if (!ddown)
+            g_ddownSwallow = false;
+        else if (g_ddownSwallow)
+            ddown = false;
+        if (ddown && !g_ddownDown) {
+            g_ddownDown = true;
+            g_ddownConsumed = false;
+            g_ddownPressAt = now;
+        } else if (ddown && !g_ddownConsumed &&
+                   now - g_ddownPressAt >= kDleftHoldMs) {
+            g_ddownConsumed = true; // the hold fires once, here
+            if (dlsOn) DlsDleftFireHold(cur);
+        } else if (!ddown && g_ddownDown) {
+            g_ddownDown = false;
+            if (!g_ddownConsumed) {
+                if (now - g_ddownPressAt >= kDleftHoldMs) {
+                    if (dlsOn)
+                        DlsDleftFireHold(cur); // crossed between
+                                               // samples
+                } else if (dlsOn) {
+                    DlsToneTap(now); // the tap fires the tone
+                                     // step (inert where the
+                                     // tone feature cannot act)
+                }
             }
         }
     }
@@ -2691,9 +4831,13 @@ void DlsTick() {
     // is where a stage change becomes table writes, and where
     // the no-stage sentinel / detach becomes a restore), then step
     // the special
-    // lights that have no table slots.
+    // lights that have no table slots. DLS Off passes the
+    // desire as inactive: the sync restores any written block
+    // exactly once (the Stage 3 path) and then holds nothing —
+    // no compose, BPM or head/tail writes from this runtime
+    // while the setting is off.
     if (!g_sceneSirenOwnsSync)
-        DlsMemSync(true, in.cfg, in.stage, in.settingId);
+        DlsMemSync(dlsOn, in.cfg, in.stage, in.settingId);
     // The v23 runtimes (after the sync, so both key off the
     // stage the backend just applied): the siren runtime
     // (§2, corrected — an Off stage mutes + sets has_siren_on
@@ -2703,15 +4847,29 @@ void DlsTick() {
     // pin slot, with its normal BeatNumber gate on every
     // stage — the siren stays engaged under the Off latch).
     // While the scene audition owns the sync, both stand
-    // down with it.
-    if (!g_sceneSirenOwnsSync) {
+    // down with it. DLS Off stands them down the same way:
+    // no siren-owner writes, no pin writes, and no indicator
+    // stepping (DlsRunInstance) reach the car while off.
+    if (!g_sceneSirenOwnsSync && dlsOn) {
         DlsSirenTick(in, driving && cur == in.veh, now,
                      g_dlsMutedLatent);
+        // The ELS-way tone driver rides the same block (after
+        // the siren runtime, so the frame's mute write is
+        // already placed): it holds the game's own siren
+        // machine on the selected tone while the siren sounds.
+        DlsToneTick(in, driving && cur == in.veh, now);
         DlsPinTick(in, driving && cur == in.veh);
+        // The breathe forcer runs on the bound instance even
+        // on foot — its on-foot hold is the point (the pin, by
+        // contrast, is a driving-only driver). It stands down
+        // with everything else in the else branch.
+        DlsForceTick(in, driving && cur == in.veh);
     } else {
         DlsPinStandDown();
+        DlsToneStandDown();
+        DlsForceStandDownAll();
     }
-    DlsRunInstance(in, now);
+    if (dlsOn) DlsRunInstance(in, now);
 }
 
 // ----- headlight control (D-pad Right) -----------------------------------------
@@ -3107,72 +5265,13 @@ void HeadlightTick() {
 // ----- DLS menu page (Duty menu, page 1) -----------------------------------------
 constexpr int32_t kDlsMenuRows = 4;
 int32_t DlsMenuRowCount() { return kDlsMenuRows; }
-// Display name of a config selection (the Config row's value and
-// the cycle's feed lines).
+// Display name of a config source (the footer's config name).
+// Phase 4: the tiers are gone — a config is the car's embedded
+// default or its per-car SD override file.
 void DlsSelName(int32_t sel, StrBuf& out) {
     if (sel == 1) out.Add("Embedded");
     else if (sel == 2) out.Add("SD file");
-    else if (sel >= 3 && sel <= 12) {
-        out.Add("Extra ");
-        out.Num(sel - 2);
-    } else if (sel >= 13 && sel <= 22) {
-        out.Add("Livelights ");
-        out.Num(sel - 12);
-    } else out.Add("none");
-}
-// Config row cycling (StarkillerVv, 2026-10-18): step the bound
-// model's selection in the fixed order Embedded -> SD slot 1 ->
-// Extra 1..10 -> Livelights 1..10 -> back to Embedded, over the
-// slots that EXIST for
-// this model (DlsProbeSlots, probed once per model). A slot whose
-// file exists but does not parse is stepped over and named in the
-// feed. The new pick is persisted per model and applied live: the
-// instance's config object changes, so DlsMemSync restores the
-// current table application on its next tick and the stage lands
-// at 0. Landing on the selection already in effect (wrapping the
-// full circle, or making a default-resolved source explicit)
-// changes nothing but the stored pick.
-void DlsCycleConfig(DlsInstance& in, int32_t dir) {
-    const char* name = VehicleModelKey(in.model);
-    if (!name) return;
-    const DlsSlotMap& map = DlsProbeSlots(in.model, name);
-    int32_t next = in.sel;
-    int32_t skippedSel = 0;
-    for (int32_t step = 0; step < 22; ++step) {
-        next += dir;
-        if (next > 22) next = 1;
-        if (next < 1) next = 22;
-        if (next == in.sel) break; // full circle: nowhere to go
-        const uint32_t bit = 1u << (next - 1);
-        if (map.avail & bit) break;
-        if ((map.broken & bit) && !skippedSel) skippedSel = next;
-    }
-    if (skippedSel) {
-        StrBuf m;
-        m.Add("DLS: ");
-        DlsSelName(skippedSel, m);
-        m.Add(" config invalid - skipped");
-        Notify(m.buf);
-    }
-    if (next == in.sel) return;
-    if (g_dlsPickStore) g_dlsPickStore->Set(in.model, next);
-    int32_t src = 0, sel = 0;
-    const DlsCfg* cfg = DlsResolve(in.model, src, sel);
-    if (!cfg) return; // unreachable: a config is in effect now
-    in.source = src;
-    in.sel = sel;
-    if (cfg != in.cfg) {
-        in.cfg = cfg;
-        // A config change re-presents the car at its default
-        // stage — the launch rule extended in-session (flagged
-        // for StarkillerVv's veto, 2026-10-24). DlsMemSync
-        // applies it live.
-        in.stage = kDlsStageDefault;
-    }
-    StrBuf m;
-    m.Add("DLS config: ");
-    DlsSelName(sel, m);
-    Notify(m.buf);
+    else out.Add("none");
 }
 void DlsMenuRow(int32_t row, const char*& label, StrBuf& value) {
     DlsInstance& in = g_dls;
@@ -3185,20 +5284,22 @@ void DlsMenuRow(int32_t row, const char*& label, StrBuf& value) {
             else if (in.stage == kDlsStageOff) value.Add("Off");
             else value.Num(in.stage);
             break;
-        case 1:
-            label = "Config";
-            if (!in.cfg) value.Add("none");
-            else DlsSelName(in.sel, value);
-            break;
-        case 2: {
+        case 1: {
             label = "Vehicle";
             const char* n = in.cfg ? VehicleModelName(in.model) : nullptr;
             value.Add(n ? n : "none");
             break;
         }
-        case 3:
+        case 2:
             label = "Fleet Test";
             FleetTestRowValue(value);
+            break;
+        case 3:
+            // The master switch (2026-11-01): reads the
+            // persisted setting itself, not the instance — it
+            // answers even with no DLS vehicle bound.
+            label = "DLS";
+            value.Add(DlsEnabled() ? "On" : "Off");
             break;
         default:
             break;
@@ -3206,12 +5307,30 @@ void DlsMenuRow(int32_t row, const char*& label, StrBuf& value) {
 }
 void DlsMenuAdjustRow(int32_t row, int32_t dir) {
     if (FleetTestActive()) return; // the fleet test owns the page
+    if (row == 3) {
+        // The master switch (2026-11-01): a persisted
+        // tools-store toggle, flipped in place and saved on
+        // the press. Not a vehicle-context row — it flips from
+        // anywhere the page reaches (no instance need be
+        // bound) and takes effect on the next DlsTick: off
+        // restores the car to stock exactly once and the
+        // runtime stands down; on resumes the stage machinery
+        // exactly as it stands. (dir) is unused: any press
+        // flips, like the Tools page's On/Off rows.
+        ToolsStore* st = g_toolsStore;
+        if (!st) return;
+        st->dlsOff = st->dlsOff ? 0 : 1;
+        st->Save();
+        return;
+    }
     DlsInstance& in = g_dls;
     if (!in.veh || !in.cfg) return; // no DLS vehicle context: inert
+    // DLS Off: the lighting rows are inert with the runtime —
+    // no stage steps reach the car (or the instance) until
+    // the switch is back on.
+    if (!DlsEnabled()) return;
     if (row == 0) {
         in.stage = DlsStageStep(in.cfg, in.stage, dir);
-    } else if (row == 1) {
-        DlsCycleConfig(in, dir);
     }
 }
 void DlsMenuFooter(StrBuf& out) {
@@ -3264,7 +5383,7 @@ void DlsMenuFooter(StrBuf& out) {
 // End state (complete or aborted): stage 0 restored, the test car
 // deleted, and a fresh police Stanier spawned at a clear spot with
 // the player in it (the state his save starts in). The full record
-// lands in settings/lspdnx-fleettest.txt, overwritten as the test
+// lands in settings/lspdnx-fleettest.txt, rewritten as the test
 // progresses.
 //
 // riot2 (the RCV) rides along as a spawn-only census at walk index
@@ -3363,7 +5482,7 @@ void FleetNoteFailed(const char* name) {
     t.failedList.Add(name);
 }
 // One fielded result line, appended to the report (which is then
-// overwritten to settings/): the shape StarkillerVv reads back.
+// rewritten to settings/): the shape StarkillerVv reads back.
 void FleetAppendLine(const char* name, int32_t id, const char* spawn,
                      const char* cfg, int32_t rate, const char* s1,
                      const char* s2, const char* s3, const char* restore,
@@ -3899,12 +6018,27 @@ void FleetTestTick() {
                 FleetEnterStage(1);
             } else if (now > t.deadline) {
                 // The machinery never attached (no config resolves
-                // for the model): no walk is possible.
+                // for the model): no walk is possible. Phase 4:
+                // for a model with NO embedded default by design
+                // (ambulance / firetruk — plain stock, his pick)
+                // and no SD override, that is the expected state,
+                // scored NOCFG/PASS; any other model failing to
+                // resolve is a genuine FAIL.
                 const char* name = kFleetTestOrder[t.idx];
-                FleetAppendLine(name, DlsSettingIdForModel(name), "OK",
-                                "none", -1, "SKIP", "SKIP", "SKIP", "-",
-                                "FAIL");
-                FleetNoteFailed(name);
+                size_t embLen = 0;
+                const bool noCfgByDesign =
+                    DlsEmbeddedTextFor(name, embLen) == nullptr;
+                if (noCfgByDesign) {
+                    ++t.passCount;
+                    FleetAppendLine(name, DlsSettingIdForModel(name),
+                                    "OK", "none", -1, "NOCFG",
+                                    "NOCFG", "NOCFG", "-", "PASS");
+                } else {
+                    FleetAppendLine(name, DlsSettingIdForModel(name),
+                                    "OK", "none", -1, "SKIP", "SKIP",
+                                    "SKIP", "-", "FAIL");
+                    FleetNoteFailed(name);
+                }
                 FleetRetireCurrent();
                 FleetNext();
             }

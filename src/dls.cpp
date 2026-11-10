@@ -4,6 +4,7 @@
 // code motion from main.cpp (Phase 2 DLS data/parser section).
 #include "core.h"
 #include "dls.h"
+#include "dls_defaults.h"
 
 // ---------- Phase 2: DLS lighting + LSPDFR station garages --------------------
 // DLS (Dynamic Lighting System, by Cyan) is the plugin's ONLY lighting
@@ -23,12 +24,14 @@
 // Storage: a DLS config for model <name> is the flat settings file
 // "dls-<name>.xml" (on SD: switch/gtav-scripthook/settings/
 // lspdnx-dls-<name>.xml). An SD file wins; otherwise the embedded
-// defaults below cover the stock emergency fleet — light tables built
-// from the port's own carcols (see the fleet table), stage items from
-// the DLS template for `police` and a color-group choreography over
-// each other model's real colors. Models with no config get no
-// lighting control. Malformed files degrade to the embedded default
-// (or to nothing), never to a crash.
+// default for the model applies — since the Phase 4 migration
+// (2026-11-07) the embedded defaults are the fourteen authored
+// configs in dls_defaults.h, embedded verbatim (the synthesized
+// template/color-group choreography they replaced is gone).
+// ambulance and firetruk have NO embedded config (his pick):
+// plain stock, no DLS stages. Models with no config get no
+// lighting control. Malformed files degrade to the embedded
+// default (or to nothing), never to a crash.
 //
 // Garages: each station's GaragePosition (data_tables.h) is a 12 m 3D
 // zone; inside it, on duty, the vehicle selection SCENE opens
@@ -73,10 +76,10 @@
 // dev_ng for build 2699 (the port resolves labels only inside
 // its text renderer), so the chain probes for it and, on the
 // expected miss, uses the display-name string itself — which is
-// exactly what the original LSPDNX did on this port: its
+// exactly what the the original LSPDNX did on this port: its
 // computer vehicle record and radar HUD drew this native's
-// result as the literal model name (the original, lines 298 and
-// 1226). A result is accepted only when non-null,
+// result as the literal model name (upstream computer.sc:298,
+// traffic.sc:1226). A result is accepted only when non-null,
 // non-empty and not a missing-label sentinel ("NULL" /
 // "CARNOTFOUND"); anything else falls through silently.
 const VehModelName kVehicleNames[] = {
@@ -240,11 +243,6 @@ const char* VehicleModelName(uint32_t hash) {
 // parsed and counted as dormant: v1 does not drive them.
 
 
-// Sequence words (bit k = step k). The alternating pair is the DLS
-// template's stage rhythm; the double-blink pair is its wig-wag rhythm.
-constexpr uint32_t kDlsSeqAltB = 0xAAAAAAAAu; // 0101...
-constexpr uint32_t kDlsSeqWigA = 0x33333333u; // 11001100...
-constexpr uint32_t kDlsSeqWigB = 0xCCCCCCCCu; // 00110011...
 // Stage state (LIVELIGHTS-STAGE-PREP §1): a stage value is a
 // stage NUMBER (0..3) indexing DlsCfg.stages 1:1, or this
 // sentinel for "no stage" — the internal value for detached /
@@ -386,41 +384,6 @@ static const DlsFleetModel kDlsFleet[] = {
         0x000AFFu, 0xFF0300u, 0x000AFFu, 0x000AFFu, 0xFF0300u
     }, false },
 };
-// ----- embedded choreography ----------------------------------------------------
-// `police` ships the DLS template's exact item sets (TEMPLATE/default.xml
-// is written for the Stanier): Stage 1 = rear deck ids 11-14, Stage 2
-// adds the lightbar ids 2/5/9/10, Stage 3 hands over to the native
-// siren. The template's Stage 3 head/tail wig-wag items are NOT
-// shipped: the headlight independence rule (2026-10-18) forbids any
-// config from driving the headlights. Every other model gets a
-// color-group choreography over its REAL carcols colors: red lights
-// and blue lights alternate against each other on the template's
-// rhythms. Stage 1 lights only the second half of the layout
-// (rear-biased, like the template's deck lights); if a model carries
-// no colored lights there (policet: its real lights are ids 1-8),
-// stage 1 uses the full set. Stage 2 lights every colored light on the
-// double-blink pair; white/amber lights ride the red phase. A model
-// with no blue lights (ambulance) splits its reds by parity so the
-// alternation survives. Stage 3 mirrors the template everywhere:
-// a native-siren handover carrying no items at all.
-bool DlsIsRed(uint32_t rgb) {
-    const int32_t r = int32_t((rgb >> 16) & 0xFF), b = int32_t(rgb & 0xFF);
-    return r >= 0x80 && r > b + 0x40;
-}
-bool DlsIsBlue(uint32_t rgb) {
-    const int32_t r = int32_t((rgb >> 16) & 0xFF), b = int32_t(rgb & 0xFF);
-    return b >= 0x80 && b > r + 0x40;
-}
-// 0 = skip, 1 = phase A, 2 = phase B.
-int32_t DlsPhase(uint32_t rgb, int32_t idx, bool anyBlue, bool firstLook) {
-    if (DlsIsBlue(rgb)) return 2;
-    if (DlsIsRed(rgb)) {
-        if (anyBlue) return 1;
-        return (idx % 2 == 0) ? 1 : 2; // mono-color: parity split
-    }
-    // others: the second authored look only, riding the red phase
-    return firstLook ? 0 : 1;
-}
 // The canonical stock mode (§1 final model, generalized
 // 2026-10-24): present, apply-default, zero items, extension
 // fields Auto (the DlsMode default). It is the value of the
@@ -435,94 +398,32 @@ void DlsSetStockMode(DlsMode& mode) {
     mode.present = true;
     mode.applyDefaultSiren = true;
 }
+// The embedded default for a model (Phase 4, 2026-11-07): the
+// model's staged config text from dls_defaults.h, parsed by the
+// same parser every file goes through. A model with no staged
+// text (ambulance, firetruk — his pick) or a text that fails to
+// parse yields an invalid config: no DLS for that car.
+const char* DlsEmbeddedTextFor(const char* name, size_t& lenOut) {
+    lenOut = 0;
+    if (!name) return nullptr;
+    for (int32_t i = 0; i < kDlsDefaultCount; ++i)
+        if (XmlStrEq(kDlsDefaults[i].name, name)) {
+            lenOut = kDlsDefaults[i].len;
+            return kDlsDefaults[i].text;
+        }
+    return nullptr;
+}
 void BuildEmbeddedDls(const DlsFleetModel& fm, DlsCfg& out) {
     out = DlsCfg{};
-    out.lightCount = kDlsMaxLights;
-    for (int32_t i = 0; i < kDlsMaxLights; ++i) out.lightRgb[i] = fm.rgb[i];
-    // The cycle is the fixed 0-1-2-3 for every config (his
-    // ruling, 2026-10-24), and the default config's authored
-    // stages sit at 0-2 (his follow-on ruling the same day:
-    // "rename default config stages to 0-2 instead 1-3") — the
-    // looks below were authored as Stages 1/2 and shift down
-    // one slot; Stage 2 is authored stock (set after the
-    // branch); slot 3 stays the reserved stock slot. Config
-    // FILES are untouched by the rename: they define their own
-    // stages per their authors.
-    out.cycleStage[0] = 0;
-    out.cycleStage[1] = 1;
-    out.cycleStage[2] = 2;
-    out.cycleStage[3] = 3;
-    out.cycleLen = 4;
-    if (fm.templatePolice) {
-        // Stanier Stage 0 in the default config — the declared
-        // look (STAGE1-STANIER-SPEC, LIVELIGHTS-STAGE-PREP §6;
-        // the spec names the look, the default config numbers
-        // it 0 since the rename): every lamp steady (all-ones
-        // sequences x20), bpm 3520, tails off. The siren="off"
-        // attribute rides as DATA ONLY (the §2 hold): nothing at
-        // runtime acts on it yet, so the stage is not silent in this
-        // build — the silent-burn verdict decides that function.
-        DlsMode& s0 = out.stages[0];
-        for (int32_t id = 1; id <= kDlsMaxLights; ++id)
-            s0.AddItem(kDlsSiren, id, kDlsSeqAllOn);
-        s0.siren = 1;
-        s0.bpm = 3520;
-        s0.tails = 1;
-        DlsMode& s1 = out.stages[1];
-        s1.AddItem(kDlsSiren, 2, kDlsSeqAltA);
-        s1.AddItem(kDlsSiren, 5, kDlsSeqAltB);
-        s1.AddItem(kDlsSiren, 9, kDlsSeqAltB);
-        s1.AddItem(kDlsSiren, 10, kDlsSeqAltA);
-        s1.AddItem(kDlsSiren, 11, kDlsSeqAltA);
-        s1.AddItem(kDlsSiren, 12, kDlsSeqAltB);
-        s1.AddItem(kDlsSiren, 13, kDlsSeqAltB);
-        s1.AddItem(kDlsSiren, 14, kDlsSeqAltA);
-        // Stage 3 = the RESERVED stock stage (§1 final model):
-        // the canonical stock mode, exactly what the parser
-        // canonicalizes file configs to. The applyDefaultSiren
-        // flag is formally redundant now (DlsMemSync routes stage
-        // 3 to the restore path by number) but stays set so the
-        // embedded cfg carries the same slot value as a parsed
-        // one — behaviour identical, one representation.
-        DlsSetStockMode(out.stages[3]);
-    } else {
-        bool anyBlue = false;
-        for (int32_t i = 0; i < kDlsMaxLights; ++i)
-            if (DlsIsBlue(fm.rgb[i])) anyBlue = true;
-        bool s0Any = false;
-        for (int32_t i = kDlsMaxLights / 2; i < kDlsMaxLights; ++i)
-            if (DlsPhase(fm.rgb[i], i, anyBlue, true) != 0) s0Any = true;
-        DlsMode& s0 = out.stages[0];
-        const int32_t s0From = s0Any ? kDlsMaxLights / 2 : 0;
-        for (int32_t i = s0From; i < kDlsMaxLights; ++i) {
-            const int32_t p = DlsPhase(fm.rgb[i], i, anyBlue, true);
-            if (p)
-                s0.AddItem(kDlsSiren, i + 1,
-                           p == 1 ? kDlsSeqAltA : kDlsSeqAltB);
-        }
-        DlsMode& s1 = out.stages[1];
-        for (int32_t i = 0; i < kDlsMaxLights; ++i) {
-            const int32_t p = DlsPhase(fm.rgb[i], i, anyBlue, false);
-            if (p)
-                s1.AddItem(kDlsSiren, i + 1,
-                           p == 1 ? kDlsSeqWigA : kDlsSeqWigB);
-        }
-        // Stage 3: the canonical stock mode (see the template
-        // branch above — reserved, restore-applied).
-        DlsSetStockMode(out.stages[3]);
-    }
-    // Stage 2 of the default config is authored STOCK (the old
-    // Stage 3 handover, shifted down with the rest of the
-    // rename): the canonical stock mode, written explicitly
-    // rather than left undefined — the builder does not pass
-    // through the parser's canonicalization, so a slot left
-    // default-constructed here would NOT behave as stock on
-    // apply (no apply-default flag, no restore, no DEFAULT fleet
-    // eval). Written out, the slot is field-for-field the value
-    // a parsed config's canonical stage 2 carries: one
-    // representation of "defined stock" across producers.
-    DlsSetStockMode(out.stages[2]);
-    out.valid = true;
+    size_t len = 0;
+    const char* text = DlsEmbeddedTextFor(fm.name, len);
+    if (!text) return;
+    DlsCfg parsed;
+    if (!ParseDlsText(text, len, fm.name, parsed)) return;
+    parsed.lightCount = kDlsMaxLights;
+    for (int32_t i = 0; i < kDlsMaxLights; ++i)
+        parsed.lightRgb[i] = fm.rgb[i];
+    out = parsed;
 }
 
 // ----- small hand-rolled XML reader (DLS subset) ------------------------------
@@ -790,6 +691,115 @@ bool DlsParseDecimalFloat(const char* s, float& out) {
     out = float(whole + frac / scale);
     return true;
 }
+// ----- Phase 4: the SirenEditor format's value parsers --------------------------
+// Mirrored from the editor (its dls.cpp) so both readers agree on
+// every file, spelling for spelling.
+// A tri-state leg value: "1" / "true" -> 1, "0" -> 0, anything
+// else (incl. absent, handled by the caller) -> -1 (no opinion).
+int8_t DlsParseLegStr(const char* s) {
+    if (XmlStrEq(s, "1") || XmlStrEq(s, "true")) return 1;
+    if (XmlStrEq(s, "0")) return 0;
+    return -1;
+}
+int8_t DlsParseLegAttr(const char* tb, const char* te, const char* name) {
+    char v[16];
+    if (!XmlAttr(tb, te, name, v, sizeof v)) return -1;
+    return DlsParseLegStr(v);
+}
+// color="RRGGBB": exactly six hex digits -> 0xRRGGBB, else -1.
+int32_t DlsParseHexColor(const char* s) {
+    int32_t v = 0;
+    for (int32_t i = 0; i < 6; ++i) {
+        const char c = s[i];
+        int32_t d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        if (d < 0) return -1;
+        v = (v << 4) | d;
+    }
+    return s[6] == '\0' ? v : -1;
+}
+// brightness="N" (hundredths, Phase 4 range 0..1000): the
+// editor's saturating accumulator — a long digit string stays
+// out of range instead of wrapping back into it; 0 is an
+// authored value, distinct from absent (-1).
+int32_t DlsParseBrightnessValue(const char* s) {
+    int32_t v = 0;
+    bool any = false;
+    for (const char* p = s; *p >= '0' && *p <= '9'; ++p) {
+        if (v <= 1000) v = v * 10 + (*p - '0');
+        any = true;
+    }
+    return (any && v <= 1000) ? v : -1;
+}
+// The <Stages> declaration (format spec §6.1/§6.4) — the format
+// switch, mirrored from the editor's DlsParseStagesDecl: the
+// count IS the number of <Stage> children (no count attribute);
+// each child names index=, at most one stock="1", at most one
+// default="1". Return: 1 = a declaration was read (out's decl
+// fields are set); 0 = absent — no element, or one outside the
+// grammar (a malformed declaration reads as absent, whole, and
+// the file falls back to legacy semantics); -1 = the file is
+// REJECTED (two default="1" children — the one hard defect).
+// The pre-removal form {0..n-1} is accepted with Stage 0 dropped
+// whole (its stock/default naming drops with it); a declaration
+// of Stage 0 alone reads absent.
+int32_t DlsParseStagesDecl(const char* b, const char* e, DlsCfg& out) {
+    const char *tb, *te, *cb, *ce;
+    if (!XmlElement(b, e, "Stages", tb, te, cb, ce)) return 0;
+    bool seen[9] = {};
+    int32_t count = 0, stock = -1, dflt = -1;
+    const char* scan = cb;
+    while (scan < ce) {
+        const char* sb = XmlFindTag(scan, ce, "Stage");
+        if (!sb) break;
+        const char* se = XmlTagEnd(sb, ce);
+        if (!se) break;
+        char v[16];
+        if (!XmlAttr(sb, se, "index", v, sizeof v)) return 0;
+        const int32_t idx = XmlAtoi(v);
+        if (idx < 0 || idx > 8 || seen[idx]) return 0;
+        seen[idx] = true;
+        ++count;
+        if (DlsParseLegAttr(sb, se, "stock") == 1) {
+            if (stock >= 0) return 0; // a second stock: not a decl
+            stock = idx;
+        }
+        if (DlsParseLegAttr(sb, se, "default") == 1) {
+            if (dflt >= 0) return -1; // two defaults: reject file
+            dflt = idx;
+        }
+        scan = se;
+    }
+    if (count <= 0) return 0;
+    // Form check: new form = exactly {1..count}; pre-removal
+    // form = exactly {0..count-1} (Stage 0 dropped). Mixed or
+    // gapped = not a declaration.
+    bool newForm = true, zeroForm = true;
+    for (int32_t i = 0; i < count; ++i) {
+        if (!seen[i + 1]) newForm = false;
+        if (!seen[i]) zeroForm = false;
+    }
+    if (newForm) {
+        out.declCount = count;
+        out.stockStageNum = stock;
+    } else if (zeroForm) {
+        if (count == 1) return 0; // Stage 0 alone: no declaration
+        out.declCount = count - 1;
+        out.stockStageNum = stock == 0 ? -1 : stock;
+        if (dflt == 0) dflt = -1;
+    } else {
+        return 0;
+    }
+    out.hasDecl = true;
+    for (int32_t n = 1; n <= out.declCount; ++n)
+        out.stageDeclared[n] = true;
+    out.entryStage = dflt >= 0 ? dflt
+                     : out.stockStageNum >= 0 ? out.stockStageNum
+                                              : 1;
+    return 1;
+}
 int32_t XmlStrLen(const char* s) {
     int32_t n = 0;
     while (s[n]) ++n;
@@ -814,10 +824,11 @@ bool DlsModelListed(const char* vehicles, const char* model) {
     return false;
 }
 void DlsAddItemIds(DlsMode& mode, const char* ids, uint32_t seq,
-                   int16_t phase = -1) {
+                   int16_t phase = -1, int32_t color = -1) {
     // One Item's id attribute: a single id or a comma list; every id
     // in the list shares the item's sequence (DLS semantics) — and
-    // its phase, when the Item carries one (the editor's rule).
+    // its phase / colour, when the Item carries them (the editor's
+    // rule).
     const char* p = ids;
     while (*p) {
         while (*p == ' ' || *p == '\t' || *p == ',') ++p;
@@ -833,10 +844,10 @@ void DlsAddItemIds(DlsMode& mode, const char* ids, uint32_t seq,
         if (tok[0] >= '0' && tok[0] <= '9') {
             const int32_t id = XmlAtoi(tok);
             if (id >= 1 && id <= kDlsMaxLights)
-                mode.AddItem(kDlsSiren, id, seq, phase);
+                mode.AddItem(kDlsSiren, id, seq, phase, color);
         } else {
             const int8_t kind = DlsKindForName(tok);
-            if (kind >= 0) mode.AddItem(kind, 0, seq, phase);
+            if (kind >= 0) mode.AddItem(kind, 0, seq, phase, color);
         }
         p = *q ? q + 1 : q;
     }
@@ -915,11 +926,13 @@ int32_t DlsStageCycleNames(const char* b, const char* e, char names[][48],
     }
     return have ? count : 0;
 }
-// A stage name is exactly "Stage " + a decimal number in 0..3 — the
-// numbered-stage model (LIVELIGHTS-STAGE-PREP §1): the number IS the
-// slot (DlsCfg.stages[n]) and the identity the runtime walks. Names
-// that are not numbered stages ("Stage 10", "Stage X", "TA Left")
-// are not stages at all.
+// A stage name is exactly "Stage " + a decimal number — the
+// numbered-stage model (LIVELIGHTS-STAGE-PREP §1): the number IS
+// the slot (DlsCfg.stages[n]) and the identity the runtime walks.
+// Names that are not numbered stages ("Stage 10", "Stage X",
+// "TA Left") are not stages at all. The range is the format's
+// 0..8; the LEGACY landing additionally caps at 3 (its slot
+// model), the declared landing checks membership instead.
 bool DlsStageNumberForName(const char* name, int32_t& num) {
     if (!name) return false;
     const char* p = name;
@@ -933,7 +946,7 @@ bool DlsStageNumberForName(const char* name, int32_t& num) {
         v = v * 10 + (*p - '0');
         ++p;
     }
-    if (*p != '\0' || v > 3) return false;
+    if (*p != '\0' || v > 8) return false;
     num = v;
     return true;
 }
@@ -947,38 +960,44 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
         mte = XmlTagEnd(mtb, e);
         if (!mte) return false;
         char veh[160];
-        // forceBind is the Extra configs' rule (StarkillerVv,
-        // 2026-10-18): an extra is universal, so its own <Model
-        // vehicles> list — empty or naming other models — is
-        // ignored and the file binds to the model it is applied
-        // to. Sequences are id-based, so they drive the current
-        // car's setting as-is.
+        // forceBind is the (retired) Extra configs' rule: a
+        // universal file's own <Model vehicles> list is ignored
+        // and the file binds to the model it is applied to. No
+        // caller passes it since the tiers died (Phase 4); the
+        // parameter stays for signature stability.
         if (!forceBind &&
             XmlAttr(mtb, mte, "vehicles", veh, sizeof veh) &&
             !DlsModelListed(veh, model))
             return false; // the file is for other models
     }
     out.hasAudio = XmlFindTag(b, e, "Audio") != nullptr;
-    // Which MODES land comes from the file's own Stages control
-    // group when it declares one (a defined mode it does not list
-    // is dormant — unchanged); without one, any mode named as a
-    // numbered stage lands. Either way a numbered stage lives in
-    // the slot of its NUMBER (stages[n], §1) — a 4-stage file's
-    // Stage 3 can no longer fall off a 3-name cap and demote while
-    // Stages 0-2 shift under it. The stage CYCLE, by contrast, is
-    // no longer the group's business at all: it is the fixed
-    // 0-1-2-3 for every config (his ruling, 2026-10-24).
-    // Stage 3 is RESERVED (§1 final model, 2026-10-24): it names
-    // the vehicle's STOCK siren setting. A Stage 3 MODE's content
-    // is ignored outright (older/third-party files still carry
-    // them; the ignore is why they parse instead of failing) —
-    // and the slot is canonicalized to the stock mode after the
-    // loop.
+    // Phase 4: the <Stages> declaration is parsed BEFORE the
+    // modes — its presence is the format switch (§6.1). A
+    // rejected declaration (two defaults) rejects the file.
+    const int32_t declForm = DlsParseStagesDecl(b, e, out);
+    if (declForm < 0) return false;
+    const bool declared = declForm > 0;
+    // Which MODES land:
+    //  - LEGACY (no declaration): the file's own Stages control
+    //    group when it declares one (a defined mode it does not
+    //    list is dormant); without one, any mode named as a
+    //    numbered stage 0..3 lands. Stage 3 is RESERVED (§1
+    //    final model): a Stage 3 mode's content is ignored
+    //    outright and the slot is canonicalized after the loop.
+    //  - DECLARED: a numbered mode lands iff its number is
+    //    declared (1..8). A "Stage 0" mode never lands (dropped
+    //    whole, counted dormant). The declared STOCK stage's
+    //    mode contributes its BEHAVIOUR attributes only — its
+    //    light content is dormant (§6.2) — and the slot is
+    //    canonicalized after the loop with those fields kept.
     char cycleNames[4][48];
-    const int32_t cycleCount = DlsStageCycleNames(b, e, cycleNames, 4);
-    bool definedStage[4] = {}; // a <Mode> claimed this stage number
-    bool stage3ModeSeen = false; // a Stage 3 mode declared stage 3
-                                 // (content ignored — see below)
+    const int32_t cycleCount =
+        declared ? 0 : DlsStageCycleNames(b, e, cycleNames, 4);
+    bool definedStage[9] = {}; // a <Mode> claimed this stage number
+    bool stage3ModeSeen = false; // legacy: a Stage 3 mode declared
+                                 // stage 3 (content ignored)
+    bool stockModeSeen = false;  // declared: the stock stage's
+                                 // mode element was seen
     const char *tb, *te, *cb, *ce;
     if (!XmlElement(b, e, "Modes", tb, te, cb, ce)) return false;
     const char* scan = cb;
@@ -997,25 +1016,30 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
         const char *etb, *ete, *ecb, *ece;
         if (!XmlElement(mb, ce, "Mode", etb, ete, ecb, ece)) break;
         int32_t stageIdx = -1;
-        if (cycleCount > 0) {
+        int32_t num = -1;
+        const bool numbered = DlsStageNumberForName(name, num);
+        if (declared) {
+            if (numbered && num >= 1 && num <= 8 &&
+                out.stageDeclared[num])
+                stageIdx = num;
+        } else if (cycleCount > 0) {
             // The declared group is authoritative for which MODES
             // land: a defined mode it does not list is dormant,
-            // even one named like a stage. (The stage CYCLE is
-            // fixed 0-1-2-3 regardless — see the tail of this
-            // function.) The slot is the stage's NUMBER.
+            // even one named like a stage. The slot is the
+            // stage's NUMBER (legacy range 0..3).
             for (int32_t i = 0; i < cycleCount; ++i)
                 if (XmlStrEq(name, cycleNames[i])) {
-                    int32_t n = 0;
-                    if (DlsStageNumberForName(name, n)) stageIdx = n;
+                    if (numbered && num <= 3) stageIdx = num;
                     break;
                 }
         } else {
-            int32_t n = 0;
-            if (DlsStageNumberForName(name, n)) stageIdx = n;
+            if (numbered && num <= 3) stageIdx = num;
         }
         if (stageIdx < 0) {
-            ++out.dormantModes; // TA / alley / yelp / brakes / ... (v1)
-        } else if (stageIdx == 3) {
+            ++out.dormantModes; // TA / alley / yelp / brakes / ...,
+                                // an undeclared numbered mode, or a
+                                // dropped "Stage 0" mode (Phase 4)
+        } else if (!declared && stageIdx == 3) {
             // RESERVED (§1 final model): a Stage 3 mode's content
             // — items and attributes alike — is IGNORED, counted
             // with the dormant modes so the drop stays visible in
@@ -1027,6 +1051,9 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
             ++out.dormantModes;
         } else {
             definedStage[stageIdx] = true;
+            const bool stockMode =
+                declared && stageIdx == out.stockStageNum;
+            if (stockMode) stockModeSeen = true;
             DlsMode& mode = out.stages[stageIdx];
             bool ads = false;
             if (XmlAttrBool(mb, me, "apply_default_siren_settings", ads))
@@ -1037,123 +1064,180 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
             char ext[24];
             if (XmlAttr(mb, me, "siren", ext, sizeof ext))
                 mode.siren = XmlStrEq(ext, "off") ? 1 : 0;
-            if (XmlAttr(mb, me, "bpm", ext, sizeof ext)) {
-                int32_t v = 0;
-                bool any = false;
-                for (const char* p = ext; *p >= '0' && *p <= '9'; ++p) {
-                    v = v * 10 + (*p - '0');
-                    any = true;
-                }
-                if (any && v > 0) mode.bpm = v;
-            }
-            if (XmlAttr(mb, me, "tails", ext, sizeof ext)) {
-                if (XmlStrEq(ext, "off")) mode.tails = 1;
-                else if (XmlStrEq(ext, "on")) mode.tails = 2;
-            }
-            // The Livelights v22 attributes: steady= / steadyon=
-            // / steadyf= / brightness= / boost= — the stage's
-            // steady pair + recipe float, its RGB brightness
-            // (hundredths, the editor's 25..200 range) and its
-            // BPM boost slot. Absence = defaults. The parse rules
-            // mirror the editor's exactly (incl. its master
-            // fallback: a set with no steadyon= implies the
-            // master), so both readers agree on every file.
-            {
-                char sext[64];
-                if (XmlAttr(mb, me, "steady", sext, sizeof sext)) {
-                    mode.steadyNamed = true;
-                    DlsParseSteadyList(sext, mode.steadySet);
-                }
-                if (XmlAttr(mb, me, "steadyon", sext, sizeof sext)) {
-                    mode.steadyNamed = true;
-                    mode.steadyOn =
-                        XmlStrEq(sext, "1") || XmlStrEq(sext, "true");
-                } else if (mode.steadySet != 0) {
-                    mode.steadyOn = true;  // a set implies its
-                    // master when the file does not say otherwise
-                }
-                if (XmlAttr(mb, me, "steadyf", sext, sizeof sext)) {
-                    float fv = 0.0f;
-                    if (DlsParseDecimalFloat(sext, fv)) {
-                        mode.steadyF18 = fv;
-                        mode.steadyNamed = true;
-                    }
-                }
-                if (XmlAttr(mb, me, "brightness", sext,
-                            sizeof sext)) {
+            // Phase 4 legs (§3): mute= / yield= / pullover= are
+            // tri-state with exact-match discipline; breathe=
+            // turns off only on the exact spelling "0". Parsed
+            // in both formats (the editor parses them
+            // unconditionally; legacy files carry none).
+            mode.muteLeg = DlsParseLegAttr(mb, me, "mute");
+            mode.yieldLeg = DlsParseLegAttr(mb, me, "yield");
+            mode.pullover = DlsParseLegAttr(mb, me, "pullover");
+            if (XmlAttr(mb, me, "breathe", ext, sizeof ext))
+                mode.breatheOn = !XmlStrEq(ext, "0");
+            if (!stockMode) {
+                if (XmlAttr(mb, me, "bpm", ext, sizeof ext)) {
                     int32_t v = 0;
                     bool any = false;
-                    for (const char* p = sext;
-                         *p >= '0' && *p <= '9'; ++p) {
+                    for (const char* p = ext; *p >= '0' && *p <= '9'; ++p) {
                         v = v * 10 + (*p - '0');
                         any = true;
                     }
-                    if (any && v >= 25 && v <= 200)
-                        mode.brightness = v;
+                    if (any && v > 0) mode.bpm = v;
                 }
-                if (XmlAttr(mb, me, "boost", sext, sizeof sext) &&
-                    XmlStrEq(sext, "3520"))
-                    mode.boost = true;
-                // v23: pin= / pintimes= — the stage's buffer
-                // pin + its times mode. Exact spellings only;
-                // anything else reads as absent (pin Off /
-                // times Clock), the editor's rule verbatim.
-                if (XmlAttr(mb, me, "pin", sext, sizeof sext)) {
-                    if (XmlStrEq(sext, "on")) {
-                        mode.pin = true;
-                        mode.pinNamed = true;
-                    } else if (XmlStrEq(sext, "off")) {
-                        mode.pin = false;
-                        mode.pinNamed = true;
+                if (XmlAttr(mb, me, "tails", ext, sizeof ext)) {
+                    if (XmlStrEq(ext, "off")) mode.tails = 1;
+                    else if (XmlStrEq(ext, "on")) mode.tails = 2;
+                }
+                // The Livelights v22 attributes: steady= /
+                // steadyon= / steadyf= / brightness= / boost= —
+                // the stage's steady pair + recipe float, its RGB
+                // brightness (hundredths; Phase 4 range 0..1000,
+                // the editor's saturating parse) and its BPM
+                // boost slot. Absence = defaults. The parse rules
+                // mirror the editor's exactly (incl. its master
+                // fallback: a set with no steadyon= implies the
+                // master), so both readers agree on every file.
+                {
+                    char sext[64];
+                    if (XmlAttr(mb, me, "steady", sext, sizeof sext)) {
+                        mode.steadyNamed = true;
+                        DlsParseSteadyList(sext, mode.steadySet);
+                    }
+                    if (XmlAttr(mb, me, "steadyon", sext, sizeof sext)) {
+                        mode.steadyNamed = true;
+                        mode.steadyOn =
+                            XmlStrEq(sext, "1") || XmlStrEq(sext, "true");
+                    } else if (mode.steadySet != 0) {
+                        mode.steadyOn = true;  // a set implies its
+                        // master when the file does not say otherwise
+                    }
+                    if (XmlAttr(mb, me, "steadyf", sext, sizeof sext)) {
+                        float fv = 0.0f;
+                        if (DlsParseDecimalFloat(sext, fv)) {
+                            mode.steadyF18 = fv;
+                            mode.steadyNamed = true;
+                        }
+                    }
+                    if (XmlAttr(mb, me, "brightness", sext,
+                                sizeof sext))
+                        mode.brightness =
+                            DlsParseBrightnessValue(sext);
+                    if (XmlAttr(mb, me, "boost", sext, sizeof sext) &&
+                        XmlStrEq(sext, "3520"))
+                        mode.boost = true;
+                    // v23: pin= / pintimes= — the stage's buffer
+                    // pin + its times mode. Exact spellings only;
+                    // anything else reads as absent (pin Off /
+                    // times Clock), the editor's rule verbatim.
+                    if (XmlAttr(mb, me, "pin", sext, sizeof sext)) {
+                        if (XmlStrEq(sext, "on")) {
+                            mode.pin = true;
+                            mode.pinNamed = true;
+                        } else if (XmlStrEq(sext, "off")) {
+                            mode.pin = false;
+                            mode.pinNamed = true;
+                        }
+                    }
+                    if (XmlAttr(mb, me, "pintimes", sext,
+                                sizeof sext)) {
+                        if (XmlStrEq(sext, "fresh")) {
+                            mode.pinClock = false;
+                            mode.pinNamed = true;
+                        } else if (XmlStrEq(sext, "clock")) {
+                            mode.pinClock = true;
+                            mode.pinNamed = true;
+                        }
                     }
                 }
-                if (XmlAttr(mb, me, "pintimes", sext,
-                            sizeof sext)) {
-                    if (XmlStrEq(sext, "fresh")) {
-                        mode.pinClock = false;
-                        mode.pinNamed = true;
-                    } else if (XmlStrEq(sext, "clock")) {
-                        mode.pinClock = true;
-                        mode.pinNamed = true;
+                const char *stb, *ste, *scb, *sce;
+                if (XmlElement(ecb, ece, "Sequences", stb, ste, scb, sce)) {
+                    const char* iscan = scb;
+                    while (iscan < sce) {
+                        const char* ib = XmlFindTag(iscan, sce, "Item");
+                        if (!ib) break;
+                        const char* ie = XmlTagEnd(ib, sce);
+                        if (!ie) break;
+                        char ids[96], seq[40];
+                        if (XmlAttr(ib, ie, "id", ids, sizeof ids) &&
+                            XmlAttr(ib, ie, "sequence", seq, sizeof seq)) {
+                            // The light's phase / colour attributes
+                            // ride its Item (absent = Stock);
+                            // comma-list ids share them, like the
+                            // sequence.
+                            char phb[16];
+                            int16_t ph = -1;
+                            if (XmlAttr(ib, ie, "phase", phb, sizeof phb))
+                                ph = DlsPhaseHundredthsForText(phb);
+                            char cb2[16];
+                            int32_t col = -1;
+                            if (XmlAttr(ib, ie, "color", cb2, sizeof cb2))
+                                col = DlsParseHexColor(cb2);
+                            DlsAddItemIds(mode, ids,
+                                          DlsParseSequence(seq), ph,
+                                          col);
+                        }
+                        iscan = ie;
                     }
                 }
             }
-            const char *stb, *ste, *scb, *sce;
-            if (XmlElement(ecb, ece, "Sequences", stb, ste, scb, sce)) {
-                const char* iscan = scb;
-                while (iscan < sce) {
-                    const char* ib = XmlFindTag(iscan, sce, "Item");
-                    if (!ib) break;
-                    const char* ie = XmlTagEnd(ib, sce);
-                    if (!ie) break;
-                    char ids[96], seq[40];
-                    if (XmlAttr(ib, ie, "id", ids, sizeof ids) &&
-                        XmlAttr(ib, ie, "sequence", seq, sizeof seq)) {
-                        // The light's phase attribute rides its
-                        // Item (absent = Stock); comma-list ids
-                        // share it, like the sequence.
-                        char phb[16];
-                        int16_t ph = -1;
-                        if (XmlAttr(ib, ie, "phase", phb, sizeof phb))
-                            ph = DlsPhaseHundredthsForText(phb);
-                        DlsAddItemIds(mode, ids,
-                                      DlsParseSequence(seq), ph);
-                    }
-                    iscan = ie;
-                }
+            // Presence: legacy keeps its rule verbatim (incl.
+            // the boost / pin terms); declared files use the
+            // unified §5.4.1 rule (items, apply-default, any
+            // steady attribute, brightness, or any leg).
+            if (declared) {
+                if (mode.itemCount > 0 || mode.applyDefaultSiren ||
+                    mode.steadyNamed || mode.brightness >= 0 ||
+                    mode.muteLeg >= 0 || mode.yieldLeg >= 0 ||
+                    mode.pullover >= 0)
+                    mode.present = true;
+            } else {
+                if (mode.itemCount > 0 || mode.applyDefaultSiren ||
+                    mode.steadyNamed || mode.brightness >= 0 || mode.boost ||
+                    mode.pinNamed)
+                    mode.present = true;
             }
-            if (mode.itemCount > 0 || mode.applyDefaultSiren ||
-                mode.steadyNamed || mode.brightness >= 0 || mode.boost ||
-                mode.pinNamed)
-                mode.present = true;
         }
         scan = ece;
     }
+    if (declared) {
+        // The declared walk: the declared stages in number
+        // order (§6.1) — tap at the last wraps to Stage 1.
+        out.cycleLen = out.declCount;
+        for (int32_t i = 0; i < out.declCount; ++i)
+            out.cycleStage[i] = i + 1;
+        // Validity (captured before canonicalization): any
+        // stage carrying content, the stock stage's mode seen,
+        // or a stock stage declared at all (§6.2 — the declared
+        // stock stage is itself a real, applicable stage).
+        bool anyPresent = false;
+        for (int32_t n = 1; n <= 8; ++n)
+            if (out.stages[n].present) anyPresent = true;
+        out.valid = anyPresent || stockModeSeen ||
+                    out.stockStageNum >= 0;
+        // The stock stage canonicalizes like the legacy
+        // reserved slot — full snapshot restore on apply — but
+        // its parsed BEHAVIOUR fields survive (§6.2 amendment:
+        // pullover=, the legs and breathe= on the stock stage
+        // are live, not dormant; only its light content is).
+        if (out.stockStageNum >= 0) {
+            DlsMode& sm = out.stages[out.stockStageNum];
+            const int8_t siren = sm.siren, mute = sm.muteLeg,
+                         yield = sm.yieldLeg, pull = sm.pullover;
+            const bool breathe = sm.breatheOn;
+            DlsSetStockMode(sm);
+            sm.siren = siren;
+            sm.muteLeg = mute;
+            sm.yieldLeg = yield;
+            sm.pullover = pull;
+            sm.breatheOn = breathe;
+        }
+        return out.valid;
+    }
     // The cycle (§1, amended 2026-10-24): ALWAYS the fixed
-    // {0, 1, 2, 3} in number order, for every config — the
-    // declared Stages group no longer governs membership or walk
-    // order (it was still parsed above: it gates which modes
-    // land in the slots). DlsStageStep walks this fixed cycle.
+    // {0, 1, 2, 3} in number order, for every legacy config —
+    // the declared Stages group no longer governs membership or
+    // walk order (it was still parsed above: it gates which
+    // modes land in the slots). DlsStageStep walks this cycle.
     out.cycleStage[0] = 0;
     out.cycleStage[1] = 1;
     out.cycleStage[2] = 2;
@@ -1190,30 +1274,24 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
 }
 
 // ----- DLS resolution -------------------------------------------------------------
-// Default resolution (a model that was never cycled on the DLS
-// page): the model's own SD config (source 1) wins over the
-// embedded default (source 2); a model with neither has no DLS
-// config and gets no lighting control. The XML carries light IDS,
-// never colors (on PC the colors live in carcols) — so an SD config
-// inherits the fleet table's colors for its model, or the
-// alternating fallback below for an unknown model.
-//
-// Config cycling (StarkillerVv, 2026-10-18) layers a persisted
-// per-model pick (DlsPickStore) on top: a pick names the source
-// directly — Embedded (sel 1), SD slot 1 (sel 2), or one of the
-// universal Extra files (sel 3..12 = Extra 1..10, source 3) or one
-// of the model's own Livelights files (sel 13..22 = Livelights
-// 1..10, source 4) — and
-// DlsResolve is the one place that consults it, so the attach
-// path, the DLS page and the fleet test all resolve the same
-// config for a model. A pick whose file has vanished or no longer
-// parses falls back to the default resolution below (the pick
-// stays stored and takes over again if the file returns).
+// Phase 4 (2026-11-07): the tiers are gone. Resolution is
+// exactly two sources: a per-car SD file "dls-<model>.xml" in
+// the settings folder (source 1, sel 2 = SD file) wins; else the
+// model's embedded default (source 2, sel 1 = Embedded) — the
+// fourteen staged configs in dls_defaults.h. A model with
+// neither (ambulance / firetruk carry no embedded default) has
+// no DLS config and gets no lighting control. The XML carries
+// light IDS, never colors (on PC the colors live in carcols) —
+// so an SD config inherits the fleet table's colors for its
+// model, or the alternating fallback below for an unknown model.
+// Resolutions are cached per model for the session (the card's
+// contents cannot change while the game runs). The persisted
+// per-model pick store (DlsPickStore, core.h) is no longer
+// consulted — it stays in the save format, unread by DLS.
 struct DlsCacheEntry {
     uint32_t model = 0;
     bool done = false;
     int32_t source = 0;
-    int32_t pick = 0; // the persisted pick this entry reflects
     int32_t sel = 0;  // the effective selection that produced cfg
     DlsCfg cfg;
 };
@@ -1223,51 +1301,19 @@ void DlsDefaultColors(DlsCfg& cfg) {
     for (int32_t i = 0; i < kDlsMaxLights; ++i)
         cfg.lightRgb[i] = (i % 2 == 0) ? 0xFF0300u : 0x000AFFu;
 }
-// Settings-relative file name of Extra slot n (1..10): the files on
-// the card are lspdnx-dls-extra.xml / lspdnx-dls-extra-2.xml / ...
-// (the settings API adds the plugin's lspdnx- prefix).
-void DlsExtraFileName(int32_t n, StrBuf& fn) {
-    fn.Add("dls-extra");
-    if (n > 1) {
-        fn.Add("-");
-        fn.Num(n);
-    }
-    fn.Add(".xml");
-}
-// Settings-relative file name of Livelights slot n (1..10) for a
-// model (StarkillerVv, 2026-10-22): the stem is the Livelights
-// editor's own export name for the model, "Livelights-<model>",
-// numbered exactly like the Extras — slot 1 unnumbered, slot n
-// appends "-<n>". The settings API adds THIS plugin's lspdnx-
-// prefix (the host prefixes the calling plugin's id verbatim),
-// so the files on the card are lspdnx-Livelights-<model>.xml /
-// lspdnx-Livelights-<model>-2.xml / ... — copies of the editor's
-// Livelights-<model>*.xml exports renamed with the prefix: the
-// editor writes under its own "Livelights" plugin id, so its
-// files are not the files this plugin can read until renamed.
-void DlsLivelightsFileName(int32_t n, const char* name, StrBuf& fn) {
-    fn.Add("Livelights-");
-    fn.Add(name);
-    if (n > 1) {
-        fn.Add("-");
-        fn.Num(n);
-    }
-    fn.Add(".xml");
-}
 // Read + parse one config file. On success out holds the config
 // with the model's fleet colors (or the alternating fallback for
 // an unknown model) — the exact treatment the SD path has always
-// had. forceBind is the Extra/Livelights rule: the file's own
-// <Model> binding is ignored and it binds to this model.
+// had.
 bool DlsTryFile(const char* fileName, const char* name,
-                const DlsFleetModel* fm, bool forceBind, DlsCfg& out) {
+                const DlsFleetModel* fm, DlsCfg& out) {
     size_t bytes = 0;
     if (!scriptReadFile(fileName, g_xmlWork, sizeof(g_xmlWork) - 1,
                         &bytes) ||
         bytes == 0)
         return false;
     DlsCfg parsed;
-    if (!ParseDlsText(g_xmlWork, bytes, name, parsed, forceBind))
+    if (!ParseDlsText(g_xmlWork, bytes, name, parsed))
         return false;
     if (fm) {
         parsed.lightCount = kDlsMaxLights;
@@ -1281,9 +1327,8 @@ bool DlsTryFile(const char* fileName, const char* name,
 }
 const DlsCfg* DlsResolve(uint32_t model, int32_t& sourceOut,
                          int32_t& selOut) {
-    const int32_t pick = g_dlsPickStore ? g_dlsPickStore->Get(model) : 0;
     for (auto& c : g_dlsCache)
-        if (c.done && c.model == model && c.pick == pick) {
+        if (c.done && c.model == model) {
             sourceOut = c.source;
             selOut = c.sel;
             return c.source ? &c.cfg : nullptr;
@@ -1301,50 +1346,18 @@ const DlsCfg* DlsResolve(uint32_t model, int32_t& sourceOut,
     slot->model = model;
     slot->done = true;
     slot->source = 0;
-    slot->pick = pick;
     slot->sel = 0;
     const DlsFleetModel* fm = DlsFleetFor(name);
-    if (pick == 1 && fm) {
+    StrBuf fn;
+    fn.Add("dls-");
+    fn.Add(name);
+    fn.Add(".xml");
+    if (DlsTryFile(fn.buf, name, fm, slot->cfg)) {
+        slot->source = 1;
+        slot->sel = 2;
+    } else if (fm) {
         BuildEmbeddedDls(*fm, slot->cfg);
-        slot->source = 2;
-        slot->sel = 1;
-    } else if (pick == 2) {
-        StrBuf fn;
-        fn.Add("dls-");
-        fn.Add(name);
-        fn.Add(".xml");
-        if (DlsTryFile(fn.buf, name, fm, false, slot->cfg)) {
-            slot->source = 1;
-            slot->sel = 2;
-        }
-    } else if (pick >= 3 && pick <= 12) {
-        StrBuf fn;
-        DlsExtraFileName(pick - 2, fn);
-        if (DlsTryFile(fn.buf, name, fm, true, slot->cfg)) {
-            slot->source = 3;
-            slot->sel = pick;
-        }
-    } else if (pick >= 13 && pick <= 22) {
-        StrBuf fn;
-        DlsLivelightsFileName(pick - 12, name, fn);
-        if (DlsTryFile(fn.buf, name, fm, true, slot->cfg)) {
-            slot->source = 4;
-            slot->sel = pick;
-        }
-    }
-    if (!slot->source) {
-        // The default resolution — and the fallback when a picked
-        // file is gone or broken. Unchanged from before cycling
-        // existed: SD slot 1 (strict binding) wins, else Embedded.
-        StrBuf fn;
-        fn.Add("dls-");
-        fn.Add(name);
-        fn.Add(".xml");
-        if (DlsTryFile(fn.buf, name, fm, false, slot->cfg)) {
-            slot->source = 1;
-            slot->sel = 2;
-        } else if (fm) {
-            BuildEmbeddedDls(*fm, slot->cfg);
+        if (slot->cfg.valid) {
             slot->source = 2;
             slot->sel = 1;
         }
@@ -1353,72 +1366,43 @@ const DlsCfg* DlsResolve(uint32_t model, int32_t& sourceOut,
     selOut = slot->sel;
     return slot->source ? &slot->cfg : nullptr;
 }
-// Slot availability for the Config cycle, probed lazily per model
-// and cached for the session (the probe reads + parses up to
-// twenty-two files, so it runs on a cycle press, never per frame;
-// the card's contents cannot change while the game runs anyway).
-// Bit (sel - 1): sel 1 = Embedded, 2 = SD slot 1, 3..12 = Extra
-// 1..10, 13..22 = Livelights 1..10. broken marks a file that
-// exists but does not parse — the cycle skips those slots and
-// names them in the feed.
-DlsSlotMap g_dlsSlotMaps[8];
-const DlsSlotMap& DlsProbeSlots(uint32_t model, const char* name) {
-    for (auto& m : g_dlsSlotMaps)
-        if (m.probed && m.model == model) return m;
-    DlsSlotMap* slot = nullptr;
-    for (auto& m : g_dlsSlotMaps)
-        if (!m.probed) { slot = &m; break; }
-    if (!slot) slot = &g_dlsSlotMaps[0];
-    slot->model = model;
-    slot->probed = true;
-    slot->avail = 0;
-    slot->broken = 0;
-    if (DlsFleetFor(name)) slot->avail |= 1u << 0; // Embedded
-    {
-        StrBuf fn;
-        fn.Add("dls-");
-        fn.Add(name);
-        fn.Add(".xml");
-        size_t bytes = 0;
-        if (scriptReadFile(fn.buf, g_xmlWork, sizeof(g_xmlWork) - 1,
-                           &bytes) &&
-            bytes > 0) {
-            DlsCfg scratch;
-            if (ParseDlsText(g_xmlWork, bytes, name, scratch))
-                slot->avail |= 1u << 1;
-            else
-                slot->broken |= 1u << 1;
-        }
+
+// ----- Phase 4 model helpers ------------------------------------------------------
+// The siren legs' demand resolution (format spec §3, mirrored
+// from the editor's DlsSirenDemand, with his stock-stage mute
+// ruling applied): an explicit leg wins its own leg; the siren=
+// bundle is the default source for both (Off -> mute 1, yield
+// 0); a stock stage's mute demand is Auto regardless (his
+// settled precedence, 2026-11-07 — the manual mute applies on
+// the stock stage; its yield leg stays as resolved).
+void DlsSirenDemand(const DlsMode* mode, bool stockStage,
+                    int32_t& mutePin, int32_t& yieldPin) {
+    if (!mode) {
+        mutePin = -1;
+        yieldPin = -1;
+        return;
     }
-    for (int32_t n = 1; n <= 10; ++n) {
-        StrBuf fn;
-        DlsExtraFileName(n, fn);
-        size_t bytes = 0;
-        if (scriptReadFile(fn.buf, g_xmlWork, sizeof(g_xmlWork) - 1,
-                           &bytes) &&
-            bytes > 0) {
-            DlsCfg scratch;
-            if (ParseDlsText(g_xmlWork, bytes, name, scratch, true))
-                slot->avail |= 1u << (n + 1);
-            else
-                slot->broken |= 1u << (n + 1);
-        }
-    }
-    for (int32_t n = 1; n <= 10; ++n) {
-        StrBuf fn;
-        DlsLivelightsFileName(n, name, fn);
-        size_t bytes = 0;
-        if (scriptReadFile(fn.buf, g_xmlWork, sizeof(g_xmlWork) - 1,
-                           &bytes) &&
-            bytes > 0) {
-            DlsCfg scratch;
-            if (ParseDlsText(g_xmlWork, bytes, name, scratch, true))
-                slot->avail |= 1u << (n + 11);
-            else
-                slot->broken |= 1u << (n + 11);
-        }
-    }
-    return *slot;
+    mutePin = mode->muteLeg >= 0 ? mode->muteLeg
+              : mode->siren ? 1 : -1;
+    yieldPin = mode->yieldLeg >= 0 ? mode->yieldLeg
+               : mode->siren ? 0 : -1;
+    if (stockStage) mutePin = -1;
+}
+// Whether a traffic stop may START on this stage (§6.3): the
+// OFF sentinel never; an explicit pullover= decides for its
+// stage; absent reads eligible ONLY on the config's stock
+// stage (legacy: stage 3 — the pre-Phase-4 gate exactly).
+bool DlsStagePulloverAllowed(const DlsCfg* cfg, int32_t stage) {
+    if (!cfg || stage < 0 || stage > 8) return false;
+    const DlsMode& mode = cfg->stages[stage];
+    if (mode.pullover >= 0) return mode.pullover == 1;
+    return cfg->stockStageNum >= 0 && stage == cfg->stockStageNum;
+}
+// The stage a fresh instance starts at: OFF for a declared
+// config (Phase 4 — a car starts OFF at boot, on vehicle entry
+// and at duty start), the legacy default stage otherwise.
+int32_t DlsInitialStage(const DlsCfg* cfg) {
+    return (cfg && cfg->hasDecl) ? kDlsStageOff : kDlsStageDefault;
 }
 
 // ----- DLS memory backend (the real DLS mechanism) ----------------------------

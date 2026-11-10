@@ -5,6 +5,69 @@ All notable changes to LSPDNX, per release.
 <!-- Convention (StarkillerVv, 2026-10-29): welcome-screen version
 badge changes are never listed as changelog entries. -->
 
+## v0.9.4 — 2026-11-10
+
+The accumulated line since v0.9.3: the Phase 4 lighting migration,
+the Megaphone, the siren sound work and the control fixes. Each
+piece carries its own report in `docs/`. This release also bundles
+**SirenEditor** as a second asset (below). Status: source-reviewed;
+cumulative hardware acceptance still HOLD — gameplay fixes are
+being worked through, and this is a pre-release.
+
+- **Phase 4 — SirenEditor config format.** LSPDNX lighting now
+  reads the SirenEditor format: stages are declared per config and
+  truly 1-based, cars boot with the siren OFF, tap D-pad Left turns
+  the siren on and cycles stages (always entering at Stage 1,
+  wrapping at the last), hold D-pad Left turns it off, hold D-pad
+  Down toggles mute. Per-stage `pullover=`, `mute=` (tri-state:
+  forced on / forced off / auto), `brightness=` 0–1000 with the
+  corona compose, and the Breathe forcer (lights hold while on
+  foot) are all honoured. Fourteen embedded defaults cover the
+  fleet; `yield=` governs only LSPDNX's internal siren state.
+  Reports: `docs/reports/PHASE4-MIGRATION-REPORT.md`,
+  `docs/reports/PHASE4-YIELD-CORRECTION-REPORT.md`,
+  `docs/reports/PHASE4-SIREN-ENGAGE-REPORT.md`,
+  `docs/reports/PHASE4-BREATHE-HOLD-FIX-REPORT.md`.
+- **Boot hang bisected and fixed.** The Phase 4 line initially hung
+  at the online transition; the bisect series and the boot fix are
+  in `docs/reports/PHASE4-HANG-*.md` and
+  `docs/reports/PHASE4-BOOT-FIX-REPORT.md`.
+- **Megaphone page.** A new menu page, last in the page cycle:
+  eight spoken lines (pull over, warnings, clear the area, arrival
+  announce) played through the game's own speech with megaphone
+  treatment, on duty. Report:
+  `docs/reports/MEGAPHONE-PAGE-REPORT.md`.
+- **Button glyphs.** Drawn menu surfaces now show real controller
+  glyphs (PNG assets loaded at runtime) instead of text tokens.
+  Reports: `docs/reports/BUTTON-ICONS-REPORT.md`,
+  `docs/reports/BUTTON-ICONS-ASPECT-REPORT.md`.
+- **Siren sound — final model.** An LSPDNX tone engine (full
+  takeover with a Wail/Yelp/Priority ladder) was built and then
+  removed again by decision: the shipped model is the game's own
+  tones, with LSPDNX controlling engagement, stage and mute only.
+  While muted, tapping D-pad Down now brings the sound back at
+  Wail. Reports: `docs/reports/TAKEOVER-TONE-CYCLE-REPORT.md`,
+  `docs/reports/TONE-LAYER-STRIP-REPORT.md`,
+  `docs/reports/CYCLE-TONE-REPORT.md`,
+  `docs/reports/MUTE-TOGGLE-RELIABILITY-REPORT.md`.
+- **Menu gates + prompt suppression.** While any menu is open
+  (LSPDNX's or the MG menu), D-pad Left/Down no longer reach the
+  car's systems — no stage cycle, no tone or mute change, including
+  presses already in flight when the menu opened and the LB combos.
+  The character-selector prompt pair that leaked while holding
+  D-pad Down in the driver's seat is suppressed through the game's
+  own script flag. Reports: `docs/reports/MENU-GATE-AND-PROMPTS-REPORT.md`,
+  `docs/reports/DPAD-DOWN-BLOCK-REPORT.md`,
+  `docs/reports/DPAD-DOWN-BLOCK-2-REPORT.md`.
+
+**Bundled asset — SirenEditor v1.0** (`sireneditor.nro`,
+SHA-256 `7045a5bc…`, 307,200 B): the companion editor for the
+siren behaviour file — three-page menu (Config / Stage / Lights),
+live preview, per-stage Breathe, per-light colour and brightness
+0–1000, editing the same config format LSPDNX now reads. Its
+source-review programme is closed; its hardware acceptance
+(SE-F03) is still open.
+
 ## v0.9.3 — 2026-10-30
 
 The accumulated line since v0.9.2, under the new version designation.

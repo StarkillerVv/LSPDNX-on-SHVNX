@@ -7,7 +7,7 @@ Source (read-only):
       Gen-DoorCatalog.ps1 (in the same upstream tree, tools/) generated
       it from dev_ng's model_enums.sch, filtered to door / gate /
       garage / shutter / barrier models with LOD and trim names
-      excluded. The .sch carries model NAMES as script MODEL_NAMES
+      excluded. The .sch carries model NAMES as original MODEL_NAMES
       enums in paged CASE tables; this generator extracts every CASE
       name, hashes it with GTA joaat (what a MODEL_NAMES value is),
       dedupes, sorts, and emits the hash table the plugin binary-

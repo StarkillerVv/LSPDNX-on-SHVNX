@@ -11,6 +11,7 @@
 #include "custody.h"
 #include "duty.h"
 #include "doorlock.h"
+#include "megaphone.h"
 #include "dls_mem.h"
 #include "data_tables.h"
 // loadout_tables.h carries statics this TU does not use (kAgencyShort);
@@ -41,7 +42,7 @@
 //
 // The report's boot results are captured into g_testReport when the
 // test finishes; WriteSelfTestFile() composes selftest.txt from them
-// plus the DLS memory backend's LIVE rows, and Run() overwrites the
+// plus the DLS memory backend's LIVE rows, and Run() rewrites the
 // file whenever the backend flags a diagnostics change — the boot
 // scan finishes long after the boot test, and stage applications /
 // restores are the events worth seeing in the sent-back file. The
@@ -304,6 +305,12 @@ void SelfTest::Step() {
                 // 25..28 = retired (the EUP locker pages,
                 // parked 2026-10-21), pinned out of every
                 // menu by the terms at the check's tail).
+                // 29 = Megaphone (2026-11-09), the main menu's
+                // last page: pinned by its family + row-count
+                // terms only, NOT by MenuPageInMenu(29) — that
+                // answer is family-gated on the open page (the
+                // duty flow, family 4, at boot), false by
+                // design here, the page-14 reasoning above.
                 // Page 14's wiring is asserted by its family
                 // term below, NOT by MenuPageInMenu(14): that
                 // function's answer is CustodyPageAvailable()
@@ -320,7 +327,7 @@ void SelfTest::Step() {
                 // build's hardware self-test shows PHASE1 menu
                 // rows=4 FAIL). The on-duty frame's 2 rows are
                 // exercised on hardware (Status / Go Off Duty).
-                const bool menuOk = kMenuPageCount == 25 &&
+                const bool menuOk = kMenuPageCount == 30 &&
                                     kMenuRows == 4 && g_menu.row >= 0 &&
                                     g_menu.row < kMenuRows &&
                                     MenuFamilyOf(0) == 4 &&
@@ -349,6 +356,8 @@ void SelfTest::Step() {
                                     PedMenuRowCount() == 7 &&
                                     MenuFamilyOf(24) == 2 &&
                                     PedInfoRowCount() == 7 &&
+                                    MenuFamilyOf(29) == 0 &&
+                                    MegaphoneRowCount() == 8 &&
                                     !MenuPageInMenu(25) &&
                                     !MenuPageInMenu(26) &&
                                     !MenuPageInMenu(27) &&
@@ -394,1104 +403,40 @@ void SelfTest::Step() {
                 Check1(faceTokenOk);
                 const bool snapOk = modelOk && compOk && weaponOk &&
                                     healthOk && faceTokenOk;
-                // Phase 2: DLS is the only lighting system. The embedded
-                // police config carries the Stanier's real carcols
-                // table (20 lights, siren setting 13) and the DLS
-                // template's exact stage items; the DLS XML parser
-                // handles a PC-style config (comma id lists, special
-                // ids, a dormant TA mode, an Audio section); the
-                // embedded default resolves for sheriff; and the garage
-                // table is sane (9 of 11 stations carry a garage or a
-                // spawn position; beaverRanger/prison carry neither).
+                // Phase 2: DLS is the only lighting system. Boot
+                // presence only (slimmed 2026-11-08, StarkillerVv's
+                // call: the deterministic DLS batteries — the
+                // 14-config corpus, the parser fixtures and edge
+                // forms, the compose/Stanier blocks, the forcer
+                // and siren-step decision batteries — no longer
+                // run at boot; they froze the game when the boot
+                // load ran in the world (bisects C/D/E), and they
+                // now run host-side as part of the build, in
+                // tools/host-suite, with their results in the
+                // build report. What stays here: the embedded
+                // default exists, one parser smoke over the
+                // embedded police text, and the sheriff resolve —
+                // plus the garage table's sanity, which stands
+                // below (9 of 11 stations carry a garage or a spawn
+                // position; beaverRanger/prison carry neither).
                 DlsCfg embPolice;
                 const DlsFleetModel* policeFm = DlsFleetFor("police");
                 if (policeFm) BuildEmbeddedDls(*policeFm, embPolice);
                 Check2(embPolice.valid && embPolice.lightCount == 20);
-                Check2(embPolice.stages[1].itemCount == 8 &&
-                       embPolice.stages[1].items[0].id == 2 &&
-                       embPolice.stages[1].items[0].seq == kDlsSeqAltA);
-                // Headlight independence: embedded Stage 3 is a pure
-                // apply-default handover carrying ZERO items (the
-                // template's four head/tail wig-wag items were removed
-                // 2026-10-18; before this check read itemCount == 4).
-                Check2(embPolice.stages[3].applyDefaultSiren &&
-                       embPolice.stages[3].itemCount == 0);
-                static const char kDlsTestXml[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Audio><AudioModes /></Audio>"
-                    "<Modes>"
-                    "<Mode name=\"Stage 1\"><Sequences>"
-                    "<Item id=\"11,12\" "
-                    "sequence=\"10101010101010101010101010101010\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 3\" "
-                    "apply_default_siren_settings=\"true\"><Sequences>"
-                    "<Item id=\"leftHeadLight\" "
-                    "sequence=\"11001100110011001100110011001100\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"TA Left\"><Sequences>"
-                    "<Item id=\"11\" "
-                    "sequence=\"10001000100010001000100010001000\" />"
-                    "</Sequences></Mode>"
-                    "</Modes></Model></DLS>";
                 DlsCfg parsedDls;
+                size_t embTextLen = 0;
+                const char* embText =
+                    DlsEmbeddedTextFor("police", embTextLen);
                 const bool dlsParseOk =
-                    ParseDlsText(kDlsTestXml, sizeof(kDlsTestXml) - 1,
-                                 "police", parsedDls);
-                Check2(dlsParseOk && parsedDls.stages[1].itemCount == 2);
-                // Stage 3 is RESERVED = stock (§1 final model,
-                // 2026-10-24): this fixture's Stage 3 mode carries
-                // a leftHeadLight item, and NONE of it lands — the
-                // slot is the canonical stock mode (apply-default,
-                // zero items). Before this rule the check read
-                // itemCount == 1 with items[0].kind == kDlsHeadL.
-                Check2(parsedDls.stages[3].applyDefaultSiren &&
-                       parsedDls.stages[3].itemCount == 0 &&
-                       parsedDls.stages[3].present);
-                // Dormant = TA Left + the ignored Stage 3 content
-                // (counted so the drop stays visible; was 1 when
-                // Stage 3 content still parsed).
-                Check2(parsedDls.dormantModes == 2 && parsedDls.hasAudio);
-                // Cycle derivation + handover placement: this sample's
-                // Stages group walks Stage 2 FIRST, and its Stage 1 is
-                // a sequences-free default-siren mode (the minimal
-                // real-world config shape). Slots follow the parsed
-                // stage NUMBER (stages[stage], LIVELIGHTS-STAGE-PREP
-                // §1 — before this build the slots followed the
-                // declared group's position); the declared group is
-                // authoritative for which modes land, while the
-                // walk order is the fixed 0-1-2-3 for every config
-                // (his ruling, 2026-10-24), pinned separately below.
-                static const char kDlsTestXml2[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 2\"><Sequences>"
-                    "<Item id=\"7\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 1\" "
-                    "apply_default_siren_settings=\"true\" />"
-                    "</Modes>"
-                    "<ControlGroups>"
-                    "<ControlGroup name=\"Stages\" cycle=\"CYCLE_STAGES\">"
-                    "<Modes><Mode>Stage 2</Mode><Mode>Stage 1</Mode>"
-                    "</Modes></ControlGroup></ControlGroups>"
-                    "</Model></DLS>";
-                DlsCfg parsedDls2;
-                const bool dlsParse2Ok =
-                    ParseDlsText(kDlsTestXml2, sizeof(kDlsTestXml2) - 1,
-                                 "police", parsedDls2);
-                Check2(dlsParse2Ok && parsedDls2.stages[2].itemCount == 1 &&
-                       parsedDls2.stages[2].items[0].id == 7);
-                Check2(parsedDls2.stages[1].applyDefaultSiren &&
-                       parsedDls2.stages[1].present &&
-                       parsedDls2.stages[1].itemCount == 0);
-                Check2(parsedDls2.dormantModes == 0);
-                // Four-stage model + extension attributes
-                // (LIVELIGHTS-STAGE-PREP §§1/2/4/5/8): this fixture
-                // mirrors the FORMAT of his dls-stage0 set — a
-                // Stage 0 mode and a 4-entry Stages group listing
-                // Stage 0 first — with Stage 1 carrying the new
-                // siren/bpm/tails attributes. (The dls-stage0 files
-                // themselves are drafts; the FORMAT is the fixture,
-                // not their final content.) siren= is parsed data
-                // only this build — the Siren=Off runtime function
-                // is held pending the Livelights v9 silent-burn
-                // verdict; the verdict landing releases the build.
-                static const char kDlsTestXml3[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 0\"><Sequences>"
-                    "<Item id=\"5\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 1\" siren=\"off\" "
-                    "bpm=\"3520\" tails=\"off\"><Sequences>"
-                    "<Item id=\"6\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 2\"><Sequences>"
-                    "<Item id=\"7\" "
-                    "sequence=\"10101010101010101010101010101010\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 3\" "
-                    "apply_default_siren_settings=\"true\" />"
-                    "</Modes>"
-                    "<ControlGroups>"
-                    "<ControlGroup name=\"Stages\" cycle=\"CYCLE_STAGES\">"
-                    "<Modes><Mode>Stage 0</Mode><Mode>Stage 1</Mode>"
-                    "<Mode>Stage 2</Mode><Mode>Stage 3</Mode>"
-                    "</Modes></ControlGroup></ControlGroups>"
-                    "</Model></DLS>";
-                DlsCfg parsedDls3;
-                const bool dlsParse3Ok =
-                    ParseDlsText(kDlsTestXml3, sizeof(kDlsTestXml3) - 1,
-                                 "police", parsedDls3);
-                Check2(dlsParse3Ok && parsedDls3.stages[0].present &&
-                       parsedDls3.stages[1].present &&
-                       parsedDls3.stages[2].present &&
-                       parsedDls3.stages[3].present);
-                Check2(parsedDls3.stages[1].siren == 1 &&
-                       parsedDls3.stages[1].bpm == 3520 &&
-                       parsedDls3.stages[1].tails == 1);
-                Check2(parsedDls3.stages[2].siren == 0 &&
-                       parsedDls3.stages[2].bpm == 0 &&
-                       parsedDls3.stages[2].tails == 0);
-                Check2(parsedDls3.stages[3].applyDefaultSiren);
-                // Even an apply-default-only Stage 3 mode goes
-                // through the ignore: its (empty) content counts
-                // dormant, its registration comes from the group
-                // entry below — slot canonical either way.
-                Check2(parsedDls3.dormantModes == 1);
-                Check2(parsedDls3.cycleLen == 4 &&
-                       parsedDls3.cycleStage[0] == 0 &&
-                       parsedDls3.cycleStage[1] == 1 &&
-                       parsedDls3.cycleStage[2] == 2 &&
-                       parsedDls3.cycleStage[3] == 3);
-                // The cycle is the fixed 0-1-2-3 for every
-                // config (his ruling, 2026-10-24 — all four
-                // stages always staged, no Off in the cycle):
-                // the forward walk wraps 3 -> 0 back to the
-                // start, and the sentinel enters at 0 forward /
-                // 3 back — the only from-outside entry left.
-                Check2(DlsStageStep(&parsedDls3, kDlsStageOff, 1) == 0 &&
-                       DlsStageStep(&parsedDls3, 0, 1) == 1 &&
-                       DlsStageStep(&parsedDls3, 1, 1) == 2 &&
-                       DlsStageStep(&parsedDls3, 2, 1) == 3 &&
-                       DlsStageStep(&parsedDls3, 3, 1) == 0 &&
-                       DlsStageStep(&parsedDls3, kDlsStageOff, -1) == 3);
-                Check2(DlsStageStep(&parsedDls3, 0, -1) == 3 &&
-                       DlsStageStep(&parsedDls3, 3, -1) == 2 &&
-                       DlsStageStep(&parsedDls3, 2, -1) == 1 &&
-                       DlsStageStep(&parsedDls3, 1, -1) == 0);
-                // parsedDls2's group declares [Stage 2, Stage 1]
-                // — that order governed the walk before this
-                // build; now the cycle is the fixed {0,1,2,3}
-                // and the walk is numeric like every config's.
-                // (The group still decided which modes landed:
-                // stages 1-2 above.)
-                Check2(parsedDls2.cycleLen == 4 &&
-                       parsedDls2.cycleStage[0] == 0 &&
-                       parsedDls2.cycleStage[1] == 1 &&
-                       parsedDls2.cycleStage[2] == 2 &&
-                       parsedDls2.cycleStage[3] == 3 &&
-                       DlsStageStep(&parsedDls2, kDlsStageOff, 1) == 0 &&
-                       DlsStageStep(&parsedDls2, 2, 1) == 3 &&
-                       DlsStageStep(&parsedDls2, 1, 1) == 2);
-                // The full walk on a two-mode file, both
-                // directions: every stage number is in the
-                // cycle now — there is no outside stage left to
-                // enter from.
-                Check2(DlsStageStep(&parsedDls2, 0, 1) == 1 &&
-                       DlsStageStep(&parsedDls2, 3, 1) == 0 &&
-                       DlsStageStep(&parsedDls2, 0, -1) == 3 &&
-                       DlsStageStep(&parsedDls2, 3, -1) == 2 &&
-                       DlsStageStep(&parsedDls2, 2, -1) == 1 &&
-                       DlsStageStep(&parsedDls2, 1, -1) == 0);
-                Check2(parsedDls.cycleLen == 4 &&
-                       parsedDls.cycleStage[0] == 0 &&
-                       parsedDls.cycleStage[1] == 1 &&
-                       parsedDls.cycleStage[2] == 2 &&
-                       parsedDls.cycleStage[3] == 3);
-                // Undefined = stock (generalized §1
-                // canonicalization): parsedDls2 defines stages
-                // 1-2 only, so its stage 0 slot is the canonical
-                // stock mode, field for field equal to its
-                // Stage 3 slot; fixture 1's undefined stage 2
-                // reads the same.
-                Check2(parsedDls2.stages[0].present &&
-                       parsedDls2.stages[0].applyDefaultSiren &&
-                       parsedDls2.stages[0].itemCount == 0 &&
-                       parsedDls2.stages[0].bpm ==
-                           parsedDls2.stages[3].bpm &&
-                       parsedDls2.stages[0].tails ==
-                           parsedDls2.stages[3].tails &&
-                       parsedDls2.stages[0].siren ==
-                           parsedDls2.stages[3].siren &&
-                       parsedDls.stages[2].applyDefaultSiren &&
-                       parsedDls.stages[2].itemCount == 0);
-                // Stage 3 ignore rule, loaded fixture (§1 final
-                // model): a Stage 3 mode carrying EVERYTHING —
-                // siren/bpm/tails attributes, sequence items, a
-                // head item, no apply-default flag — loses all of
-                // it; stages 0-2 keep their counts; stage 3 still
-                // cycles via its group entry; and the parsed slot
-                // equals the embedded builder's slot field for
-                // field (one stock representation, both producers).
-                static const char kDlsTestXml4[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 0\"><Sequences>"
-                    "<Item id=\"5\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 1\"><Sequences>"
-                    "<Item id=\"6\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 2\"><Sequences>"
-                    "<Item id=\"7\" "
-                    "sequence=\"10101010101010101010101010101010\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 3\" siren=\"off\" "
-                    "bpm=\"9999\" tails=\"off\"><Sequences>"
-                    "<Item id=\"9\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "<Item id=\"leftHeadLight\" "
-                    "sequence=\"11001100110011001100110011001100\" />"
-                    "</Sequences></Mode>"
-                    "</Modes>"
-                    "<ControlGroups>"
-                    "<ControlGroup name=\"Stages\" cycle=\"CYCLE_STAGES\">"
-                    "<Modes><Mode>Stage 0</Mode><Mode>Stage 1</Mode>"
-                    "<Mode>Stage 2</Mode><Mode>Stage 3</Mode>"
-                    "</Modes></ControlGroup></ControlGroups>"
-                    "</Model></DLS>";
-                DlsCfg parsedDls4;
-                const bool dlsParse4Ok =
-                    ParseDlsText(kDlsTestXml4, sizeof(kDlsTestXml4) - 1,
-                                 "police", parsedDls4);
-                Check2(dlsParse4Ok && parsedDls4.stages[0].itemCount == 1 &&
-                       parsedDls4.stages[1].itemCount == 1 &&
-                       parsedDls4.stages[2].itemCount == 1);
-                Check2(parsedDls4.stages[3].present &&
-                       parsedDls4.stages[3].applyDefaultSiren &&
-                       parsedDls4.stages[3].itemCount == 0 &&
-                       parsedDls4.stages[3].bpm == 0 &&
-                       parsedDls4.stages[3].tails == 0 &&
-                       parsedDls4.stages[3].siren == 0);
-                Check2(parsedDls4.cycleLen == 4 &&
-                       parsedDls4.cycleStage[3] == 3 &&
-                       DlsStageStep(&parsedDls4, 2, 1) == 3);
-                Check2(parsedDls4.dormantModes == 1);
-                Check2(parsedDls4.stages[3].present ==
-                           embPolice.stages[3].present &&
-                       parsedDls4.stages[3].applyDefaultSiren ==
-                           embPolice.stages[3].applyDefaultSiren &&
-                       parsedDls4.stages[3].itemCount ==
-                           embPolice.stages[3].itemCount &&
-                       parsedDls4.stages[3].bpm ==
-                           embPolice.stages[3].bpm &&
-                       parsedDls4.stages[3].tails ==
-                           embPolice.stages[3].tails &&
-                       parsedDls4.stages[3].siren ==
-                           embPolice.stages[3].siren);
-                // A config defining ONLY Stage 1 (no Stages
-                // group): the fixed cycle still walks all four
-                // stages, and the undefined stages 0/2 stand as
-                // stock beside the reserved Stage 3 — the parser
-                // synthesizes no copies of Stage 1.
-                static const char kDlsTestXml5[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 1\"><Sequences>"
-                    "<Item id=\"6\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "</Modes></Model></DLS>";
-                DlsCfg parsedDls5;
-                const bool dlsParse5Ok =
-                    ParseDlsText(kDlsTestXml5, sizeof(kDlsTestXml5) - 1,
-                                 "police", parsedDls5);
-                Check2(dlsParse5Ok && parsedDls5.stages[1].present &&
-                       parsedDls5.stages[1].itemCount == 1);
-                Check2(parsedDls5.stages[0].present &&
-                       parsedDls5.stages[0].applyDefaultSiren &&
-                       parsedDls5.stages[0].itemCount == 0 &&
-                       parsedDls5.stages[2].present &&
-                       parsedDls5.stages[2].applyDefaultSiren &&
-                       parsedDls5.stages[2].itemCount == 0 &&
-                       parsedDls5.stages[3].applyDefaultSiren);
-                Check2(DlsStageStep(&parsedDls5, 0, 1) == 1 &&
-                       DlsStageStep(&parsedDls5, 1, 1) == 2 &&
-                       DlsStageStep(&parsedDls5, 2, 1) == 3 &&
-                       DlsStageStep(&parsedDls5, 3, 1) == 0 &&
-                       DlsStageStep(&parsedDls5, kDlsStageOff, 1) == 0 &&
-                       DlsStageStep(&parsedDls5, kDlsStageOff, -1) == 3);
-                // The Livelights v22 contract (2026-10-25): his
-                // FINAL Stanier/sheriff configs — the files in
-                // docs/final-configs/, exported by Livelights v22
-                // and declared final — embedded verbatim below as
-                // the fixture corpus. They exercise steadyon /
-                // steady / steadyf and siren="off" on Stages 0-1
-                // and seven authored phases (one in Stage 0, six
-                // in Stage 1); brightness / boost ride the
-                // synthetic fixtures further down (the finals
-                // carry neither — the contract accepts both). A
-                // legacy file (fixture 5, above) carries none of
-                // the new fields: every one reads unset.
-                Check2(parsedDls5.stages[1].steadySet == 0 &&
-                       !parsedDls5.stages[1].steadyOn &&
-                       !parsedDls5.stages[1].steadyNamed &&
-                       parsedDls5.stages[1].steadyF18 == 2.0f &&
-                       parsedDls5.stages[1].brightness == -1 &&
-                       !parsedDls5.stages[1].boost &&
-                       parsedDls5.stages[1].items[0].phase == -1 &&
-                       embPolice.stages[0].steadySet == 0 &&
-                       embPolice.stages[0].brightness == -1 &&
-                       !embPolice.stages[0].boost);
-                static const char kDlsFinalXml[] =
-                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                    "<!-- DLSv2 VEHICLE CONFIGURATION FILE - exported by livelights (Switch siren editor) from siren setting 13 \"police dual lightbar\"; the working copy's three config stage slots (Stage 0-2) are emitted as edited (identical unless a config was loaded and its stages diverged); Stage 3 is the vehicle's stock setting and is never emitted as a mode; each stage's own Steadylights set is emitted all-ones in that stage only; non-Auto head/tail channels are emitted as per-stage sequence items; a stage with Siren Off carries siren=\"off\" and a stage with an authored BPM carries bpm=\"N\" on its mode tag; a light with an authored phase carries phase=\"...\" on its Item; a stage's steady master and set carry steadyon=/steady=, its steady recipe float steadyf=, its brightness brightness=\"N\" (hundredths) and its BPM boost boost=\"3520\" on the same tag -->\n"
-                    "<Model vehicles=\"police\">\n"
-                    "\t<Modes>\n"
-                    "\t\t<Mode name=\"Stage 0\" siren=\"off\" steadyon=\"1\" steady=\"1,2,5,9,10,11,14\" steadyf=\"2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"11111111111111111111111111111111\" phase=\"3.11\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t\t<Mode name=\"Stage 1\" siren=\"off\" steadyon=\"1\" steady=\"1,9,10,11\" steadyf=\"2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"01010101010101010101010101010101\" phase=\"3.21\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"10101010101010101010101010101010\" phase=\"3.22\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"01010101010101010101010101010101\" phase=\"0.26\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"10101010101010101010101010101010\" phase=\"5.98\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"11111111111111111111111111111111\" phase=\"3.14\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"11111111111111111111111111111111\" phase=\"3.14\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"leftHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t\t<Mode name=\"Stage 2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t</Modes>\n"
-                    "\t<ControlGroups>\n"
-                    "\t\t<ControlGroup name=\"Stages\" cycle=\"CYCLE_STAGES\" rev_cycle=\"REVERSE_CYCLE_STAGES\" toggle=\"TOGGLE_STAGES\">\n"
-                    "\t\t\t<Modes>\n"
-                    "\t\t\t\t<Mode>Stage 0</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 1</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 2</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 3</Mode>\n"
-                    "\t\t\t</Modes>\n"
-                    "\t\t</ControlGroup>\n"
-                    "\t</ControlGroups>\n"
-                    "</Model>\n"
-                    "";
-                static const char kDlsFinalXmlSheriff[] =
-                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                    "<!-- DLSv2 VEHICLE CONFIGURATION FILE - exported by livelights (Switch siren editor) from siren setting 13 \"police dual lightbar\"; the working copy's three config stage slots (Stage 0-2) are emitted as edited (identical unless a config was loaded and its stages diverged); Stage 3 is the vehicle's stock setting and is never emitted as a mode; each stage's own Steadylights set is emitted all-ones in that stage only; non-Auto head/tail channels are emitted as per-stage sequence items; a stage with Siren Off carries siren=\"off\" and a stage with an authored BPM carries bpm=\"N\" on its mode tag; a light with an authored phase carries phase=\"...\" on its Item; a stage's steady master and set carry steadyon=/steady=, its steady recipe float steadyf=, its brightness brightness=\"N\" (hundredths) and its BPM boost boost=\"3520\" on the same tag -->\n"
-                    "<Model vehicles=\"sheriff\">\n"
-                    "\t<Modes>\n"
-                    "\t\t<Mode name=\"Stage 0\" siren=\"off\" steadyon=\"1\" steady=\"1,2,5,9,10,11,14\" steadyf=\"2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"11111111111111111111111111111111\" phase=\"3.11\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t\t<Mode name=\"Stage 1\" siren=\"off\" steadyon=\"1\" steady=\"1,9,10,11\" steadyf=\"2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"01010101010101010101010101010101\" phase=\"3.21\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"10101010101010101010101010101010\" phase=\"3.22\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"01010101010101010101010101010101\" phase=\"0.26\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"10101010101010101010101010101010\" phase=\"5.98\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"11111111111111111111111111111111\" phase=\"3.14\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"11111111111111111111111111111111\" phase=\"3.14\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"leftHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightHeadLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"leftTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t\t<Item id=\"rightTailLight\" sequence=\"00000000000000000000000000000000\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t\t<Mode name=\"Stage 2\">\n"
-                    "\t\t\t<Sequences>\n"
-                    "\t\t\t\t<Item id=\"1\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"2\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"3\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"4\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"5\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"6\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"7\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"8\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"9\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"10\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"11\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"12\" sequence=\"01010101010101010101010101010101\"/>\n"
-                    "\t\t\t\t<Item id=\"13\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"14\" sequence=\"10101010101010101010101010101010\"/>\n"
-                    "\t\t\t\t<Item id=\"15\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"16\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"17\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"18\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"19\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t\t<Item id=\"20\" sequence=\"11111111111111111111111111111111\"/>\n"
-                    "\t\t\t</Sequences>\n"
-                    "\t\t</Mode>\n"
-                    "\t</Modes>\n"
-                    "\t<ControlGroups>\n"
-                    "\t\t<ControlGroup name=\"Stages\" cycle=\"CYCLE_STAGES\" rev_cycle=\"REVERSE_CYCLE_STAGES\" toggle=\"TOGGLE_STAGES\">\n"
-                    "\t\t\t<Modes>\n"
-                    "\t\t\t\t<Mode>Stage 0</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 1</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 2</Mode>\n"
-                    "\t\t\t\t<Mode>Stage 3</Mode>\n"
-                    "\t\t\t</Modes>\n"
-                    "\t\t</ControlGroup>\n"
-                    "\t</ControlGroups>\n"
-                    "</Model>\n"
-                    "";
-                DlsCfg finPolice;
-                const bool finPoliceOk =
-                    ParseDlsText(kDlsFinalXml, sizeof(kDlsFinalXml) - 1,
-                                 "police", finPolice);
-                const uint32_t kFinSet0 =
-                    (1u << 0) | (1u << 1) | (1u << 4) | (1u << 8) |
-                    (1u << 9) | (1u << 10) | (1u << 13);
-                const uint32_t kFinSet1 =
-                    (1u << 0) | (1u << 8) | (1u << 9) | (1u << 10);
-                Check2(finPoliceOk && finPolice.stages[0].present &&
-                       finPolice.stages[0].siren == 1 &&
-                       finPolice.stages[0].steadyOn &&
-                       finPolice.stages[0].steadySet == kFinSet0 &&
-                       finPolice.stages[0].steadyF18 == 2.0f &&
-                       finPolice.stages[0].brightness == -1 &&
-                       !finPolice.stages[0].boost &&
-                       finPolice.stages[0].itemCount == 24);
-                Check2(finPolice.stages[1].present &&
-                       finPolice.stages[1].siren == 1 &&
-                       finPolice.stages[1].steadyOn &&
-                       finPolice.stages[1].steadySet == kFinSet1 &&
-                       finPolice.stages[1].steadyF18 == 2.0f &&
-                       finPolice.stages[1].itemCount == 24 &&
-                       finPolice.stages[2].present &&
-                       finPolice.stages[2].itemCount == 20 &&
-                       finPolice.stages[2].siren == 0 &&
-                       finPolice.stages[2].steadySet == 0 &&
-                       !finPolice.stages[2].steadyOn &&
-                       finPolice.stages[2].brightness == -1 &&
-                       !finPolice.stages[2].boost &&
-                       finPolice.stages[3].applyDefaultSiren &&
-                       finPolice.stages[3].steadySet == 0 &&
-                       finPolice.stages[3].brightness == -1);
-                // All seven authored phases, field for field:
-                // Stage 0 light 14 = 3.11; Stage 1 lights
-                // 2/3/7/8/11/14 = 3.21/3.22/0.26/5.98/3.14/3.14.
-                const bool finPhasesOk =
-                    DlsTestItemPhase(finPolice.stages[0], 14) == 311 &&
-                    DlsTestPhaseCount(finPolice.stages[0]) == 1 &&
-                    DlsTestItemPhase(finPolice.stages[1], 2) == 321 &&
-                    DlsTestItemPhase(finPolice.stages[1], 3) == 322 &&
-                    DlsTestItemPhase(finPolice.stages[1], 7) == 26 &&
-                    DlsTestItemPhase(finPolice.stages[1], 8) == 598 &&
-                    DlsTestItemPhase(finPolice.stages[1], 11) == 314 &&
-                    DlsTestItemPhase(finPolice.stages[1], 14) == 314 &&
-                    DlsTestPhaseCount(finPolice.stages[1]) == 6 &&
-                    DlsTestPhaseCount(finPolice.stages[2]) == 0;
-                Check2(finPhasesOk);
-                // The sheriff final is the same content under its
-                // own model line: it binds to sheriff and parses
-                // to the same stages, field for field.
-                DlsCfg finSheriff;
-                const bool finSheriffOk =
-                    ParseDlsText(kDlsFinalXmlSheriff,
-                                 sizeof(kDlsFinalXmlSheriff) - 1,
-                                 "sheriff", finSheriff);
-                bool finSame = finSheriffOk;
-                for (int32_t s = 0; s < 3 && finSame; ++s) {
-                    const DlsMode& a = finPolice.stages[s];
-                    const DlsMode& b = finSheriff.stages[s];
-                    if (a.itemCount != b.itemCount ||
-                        a.siren != b.siren ||
-                        a.steadySet != b.steadySet ||
-                        a.steadyOn != b.steadyOn ||
-                        a.steadyF18 != b.steadyF18 ||
-                        a.brightness != b.brightness ||
-                        a.boost != b.boost ||
-                        a.pin != b.pin || a.pinClock != b.pinClock)
-                        finSame = false;
-                    for (int32_t i = 0; i < a.itemCount && finSame;
-                         ++i)
-                        if (a.items[i].kind != b.items[i].kind ||
-                            a.items[i].id != b.items[i].id ||
-                            a.items[i].seq != b.items[i].seq ||
-                            a.items[i].phase != b.items[i].phase)
-                            finSame = false;
-                }
-                Check2(finSame);
-                const bool finParseOk = finPoliceOk && finPhasesOk &&
-                                        finSame;
-                const int32_t finPhaseTotal =
-                    DlsTestPhaseCount(finPolice.stages[0]) +
-                    DlsTestPhaseCount(finPolice.stages[1]);
-                int32_t finSteadyTotal = 0;
-                for (int32_t i = 0; i < kDlsMaxLights; ++i)
-                    if (finPolice.stages[0].steadySet &
-                        (1u << uint32_t(i)))
-                        ++finSteadyTotal;
-                // Compose against a stock table image: every word
-                // a stage writes, asserted exactly — the authored
-                // value where the stage carries one, the stock
-                // word out of the image everywhere else.
-                uint32_t snapImg[kDmSettingBlockSize / 4];
-                for (uint64_t w = 0; w < kDmSettingBlockSize / 4; ++w)
-                    snapImg[w] = 0xA5000000u + uint32_t(w);
-                snapImg[0x2C / 4] = 220;  // setting 13's stock BPM
-                snapImg[(0x48u + 2u * 0x48u) / 4u + kDmColorOff / 4] =
-                    0xFF804020u;  // light 3's stock colour (fixture 6)
-                // Stage 0: all-ones on ids {1,2,5,6,9,10,11,14}
-                // (light 6 is all-ones but NOT a steady member —
-                // its +0x18 keeps the stock word: the recipe
-                // lands on set members only), the phase on light
-                // 14, the recipe float on the seven members, stock
-                // words everywhere else, stock rate (no bpm /
-                // boost in the finals).
-                bool finCompose0 = true;
-                for (int32_t l = 0; l < kSigLights; ++l) {
-                    uint32_t f = 0, p = 0, h = 0, c = 0;
-                    DlsComposeLightWords(finPolice.stages[0], l,
-                                         snapImg, f, p, h, c);
-                    const uint32_t base =
-                        (0x48u + uint32_t(l) * 0x48u) / 4u;
-                    const bool allOn =
-                        l == 0 || l == 1 || l == 4 || l == 5 ||
-                        l == 8 || l == 9 || l == 10 || l == 13;
-                    if (f != (allOn ? 0xFFFFFFFFu : 0u))
-                        finCompose0 = false;
-                    const uint32_t wantP =
-                        l == 13 ? DlsPhaseWordForHundredths(311)
-                                : snapImg[base + kDmPhaseOff / 4];
-                    if (p != wantP) finCompose0 = false;
-                    const bool member =
-                        (kFinSet0 & (1u << uint32_t(l))) != 0;
-                    const uint32_t wantH =
-                        member ? FloatBits(2.0f)
-                               : snapImg[base + kDmF18Off / 4];
-                    if (h != wantH) finCompose0 = false;
-                    if (c != snapImg[base + kDmColorOff / 4])
-                        finCompose0 = false;
-                }
-                Check2(finCompose0 &&
-                       DlsStageRateWord(finPolice.stages[0],
-                                        snapImg[0x2C / 4]) == 220 &&
-                       FloatBits(2.0f) == 0x40000000u);
-                // Stage 1: the wig-wag flashes bit-reversed, six
-                // phases, the recipe float on members {1,9,10,11}.
-                static const uint32_t kFinFlash1[20] = {
-                    0xFFFFFFFFu, 0x55555555u, 0xAAAAAAAAu, 0xAAAAAAAAu,
-                    0x55555555u, 0xFFFFFFFFu, 0x55555555u, 0xAAAAAAAAu,
-                    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0x55555555u,
-                    0x55555555u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
-                    0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-                bool finCompose1 = true;
-                for (int32_t l = 0; l < kSigLights; ++l) {
-                    uint32_t f = 0, p = 0, h = 0, c = 0;
-                    DlsComposeLightWords(finPolice.stages[1], l,
-                                         snapImg, f, p, h, c);
-                    const uint32_t base =
-                        (0x48u + uint32_t(l) * 0x48u) / 4u;
-                    if (f != kFinFlash1[l]) finCompose1 = false;
-                    const int32_t ph =
-                        l == 1    ? 321
-                        : l == 2  ? 322
-                        : l == 6  ? 26
-                        : l == 7  ? 598
-                        : l == 10 ? 314
-                        : l == 13 ? 314
-                                  : -1;
-                    const uint32_t wantP =
-                        ph >= 0 ? DlsPhaseWordForHundredths(ph)
-                                : snapImg[base + kDmPhaseOff / 4];
-                    if (p != wantP) finCompose1 = false;
-                    const bool member =
-                        (kFinSet1 & (1u << uint32_t(l))) != 0;
-                    const uint32_t wantH =
-                        member ? FloatBits(2.0f)
-                               : snapImg[base + kDmF18Off / 4];
-                    if (h != wantH) finCompose1 = false;
-                    if (c != snapImg[base + kDmColorOff / 4])
-                        finCompose1 = false;
-                }
-                Check2(finCompose1 &&
-                       DlsStageRateWord(finPolice.stages[1],
-                                        snapImg[0x2C / 4]) == 220);
-                // Zero residue across stage switches: a stage
-                // composed over another stage's image equals the
-                // same stage composed over the stock image, word
-                // for word (the full restore on release is the
-                // snapshot writeback, DlsMemWriteSnapshotBack).
-                uint32_t imgA[kDmSettingBlockSize / 4];
-                uint32_t imgB[kDmSettingBlockSize / 4];
-                bool finResidue = true;
-                for (uint64_t w = 0; w < kDmSettingBlockSize / 4; ++w)
-                    imgA[w] = imgB[w] = snapImg[w];
-                DlsComposeStageImage(finPolice.stages[0], snapImg,
-                                     imgA);
-                DlsComposeStageImage(finPolice.stages[2], snapImg,
-                                     imgA);
-                DlsComposeStageImage(finPolice.stages[2], snapImg,
-                                     imgB);
-                for (uint64_t w = 0; w < kDmSettingBlockSize / 4; ++w)
-                    if (imgA[w] != imgB[w]) finResidue = false;
-                for (uint64_t w = 0; w < kDmSettingBlockSize / 4; ++w)
-                    imgA[w] = imgB[w] = snapImg[w];
-                DlsComposeStageImage(finPolice.stages[0], snapImg,
-                                     imgA);
-                DlsComposeStageImage(finPolice.stages[1], snapImg,
-                                     imgA);
-                DlsComposeStageImage(finPolice.stages[1], snapImg,
-                                     imgB);
-                for (uint64_t w = 0; w < kDmSettingBlockSize / 4; ++w)
-                    if (imgA[w] != imgB[w]) finResidue = false;
-                Check2(finResidue);
-                // Fixture 6: brightness + boost (the finals carry
-                // neither; any v22 file renders whole). The
-                // steady set implies its master with no steadyon=.
-                static const char kDlsTestXml6[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 1\" bpm=\"1800\" "
-                    "brightness=\"150\" boost=\"3520\" "
-                    "steady=\"3\"><Sequences>"
-                    "<Item id=\"3\" phase=\"1.57\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "</Modes></Model></DLS>";
-                DlsCfg parsedDls6;
-                const bool dlsParse6Ok =
-                    ParseDlsText(kDlsTestXml6, sizeof(kDlsTestXml6) - 1,
-                                 "police", parsedDls6);
-                Check2(dlsParse6Ok && parsedDls6.stages[1].boost &&
-                       parsedDls6.stages[1].brightness == 150 &&
-                       parsedDls6.stages[1].bpm == 1800 &&
-                       parsedDls6.stages[1].steadyOn &&
-                       parsedDls6.stages[1].steadySet == (1u << 2) &&
-                       DlsTestItemPhase(parsedDls6.stages[1], 3) == 157);
-                // Compose: boost wins over bpm= for the rate word;
-                // brightness scales the SNAPSHOT colour (light 3's
-                // stock 0xFF804020 at x1.50 = 0xFFC06030 — the
-                // editor's (v*h + 50) / 100 per channel, alpha
-                // kept); the member's +0x18 takes the default
-                // recipe float; the phase word is the authored one.
-                uint32_t f6 = 0, p6 = 0, h6 = 0, c6 = 0;
-                DlsComposeLightWords(parsedDls6.stages[1], 2, snapImg,
-                                     f6, p6, h6, c6);
-                Check2(DlsStageRateWord(parsedDls6.stages[1],
-                                        snapImg[0x2C / 4]) == 3520 &&
-                       c6 == 0xFFC06030u &&
-                       DlsScaleColorWord(0xFF804020u, 150) ==
-                           0xFFC06030u &&
-                       DlsScaleColorWord(0xFF804020u, 100) ==
-                           0xFF804020u &&
-                       h6 == FloatBits(2.0f) &&
-                       p6 == DlsPhaseWordForHundredths(157) &&
-                       f6 == 0xFFFFFFFFu);
-                // Rate precedence, isolated: bpm= alone wins over
-                // stock; boost + bpm= writes the boost (fixture 6,
-                // asserted in its compose above as well).
-                Check2(DlsStageRateWord(parsedDls3.stages[1], 220) ==
-                           3520 &&
-                       DlsStageRateWord(parsedDls3.stages[2], 220) ==
-                           220 &&
-                       DlsStageRateWord(parsedDls6.stages[1], 220) ==
-                           3520);
-                // Fixture 7: malformed values read as absent,
-                // never a crash and never a partial value: phases
-                // past 6.28 and at finer precision, a non-numeric
-                // steadyf, an out-of-range brightness, a boost
-                // that is not "3520", out-of-range steady ids —
-                // while the boundary phase 6.28 and the legacy
-                // 3.1416 spelling land, an explicit steadyon="0"
-                // holds the master off over a non-empty set, and
-                // an attributes-only mode still counts present
-                // (the editor's rule).
-                static const char kDlsTestXml7[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 1\" steadyf=\"abc\" "
-                    "brightness=\"500\" boost=\"3000\" "
-                    "steady=\"0,21,3\" steadyon=\"0\"><Sequences>"
-                    "<Item id=\"1\" phase=\"7.5\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "<Item id=\"2\" phase=\"1.234\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "<Item id=\"3\" phase=\"6.28\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "<Item id=\"4\" phase=\"6.29\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "<Item id=\"5\" phase=\"3.1416\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 2\" steadyon=\"1\" "
-                    "brightness=\"120\" />"
-                    "</Modes></Model></DLS>";
-                DlsCfg parsedDls7;
-                const bool dlsParse7Ok =
-                    ParseDlsText(kDlsTestXml7, sizeof(kDlsTestXml7) - 1,
-                                 "police", parsedDls7);
-                Check2(dlsParse7Ok &&
-                       DlsTestItemPhase(parsedDls7.stages[1], 1) ==
-                           -1 &&
-                       DlsTestItemPhase(parsedDls7.stages[1], 2) ==
-                           -1 &&
-                       DlsTestItemPhase(parsedDls7.stages[1], 3) ==
-                           628 &&
-                       DlsTestItemPhase(parsedDls7.stages[1], 4) ==
-                           -1 &&
-                       DlsTestItemPhase(parsedDls7.stages[1], 5) ==
-                           314 &&
-                       parsedDls7.stages[1].steadyF18 == 2.0f &&
-                       parsedDls7.stages[1].brightness == -1 &&
-                       !parsedDls7.stages[1].boost &&
-                       parsedDls7.stages[1].steadySet == (1u << 2) &&
-                       !parsedDls7.stages[1].steadyOn &&
-                       parsedDls7.stages[2].present &&
-                       parsedDls7.stages[2].itemCount == 0 &&
-                       parsedDls7.stages[2].brightness == 120 &&
-                       parsedDls7.stages[2].steadyOn);
-                // v23 fixture 8: pin= / pintimes= parse — the
-                // exact spellings land, absence reads Off /
-                // Clock, malformed reads absent, and a mode
-                // carrying ONLY pin attributes counts present
-                // (the present rule covers pinNamed).
-                static const char kDlsTestXml8[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 0\" pin=\"on\" "
-                    "pintimes=\"fresh\"><Sequences>"
-                    "<Item id=\"1\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 1\" pin=\"off\" "
-                    "pintimes=\"clock\" />"
-                    "<Mode name=\"Stage 2\" pin=\"banana\" "
-                    "pintimes=\"later\"><Sequences>"
-                    "<Item id=\"1\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "</Modes></Model></DLS>";
-                DlsCfg parsedDls8;
-                const bool dlsParse8Ok =
-                    ParseDlsText(kDlsTestXml8, sizeof(kDlsTestXml8) - 1,
-                                 "police", parsedDls8);
-                Check2(dlsParse8Ok && parsedDls8.stages[0].pin &&
-                       !parsedDls8.stages[0].pinClock &&
-                       parsedDls8.stages[0].pinNamed);
-                Check2(parsedDls8.stages[1].present &&
-                       parsedDls8.stages[1].itemCount == 0 &&
-                       !parsedDls8.stages[1].pin &&
-                       parsedDls8.stages[1].pinClock &&
-                       parsedDls8.stages[1].pinNamed);
-                Check2(!parsedDls8.stages[2].pin &&
-                       parsedDls8.stages[2].pinClock &&
-                       !parsedDls8.stages[2].pinNamed);
-                // Legacy files (no pin attributes anywhere —
-                // the v22 fixtures and the finals) read pin
-                // Off / Clock on every stage.
-                Check2(!parsedDls6.stages[1].pin &&
-                       parsedDls6.stages[1].pinClock &&
-                       !finPolice.stages[0].pin &&
-                       !finPolice.stages[1].pin &&
-                       !finPolice.stages[2].pin &&
-                       finPolice.stages[0].pinClock &&
-                       finPolice.stages[1].pinClock &&
-                       finPolice.stages[2].pinClock);
-                // v23: the finals' head/tail items APPLY —
-                // Stages 0/1 carry all four channels at
-                // all-zero (Off), so all four header words
-                // compose 0; Stage 2 carries none, so all four
-                // compose the snapshot words (Auto).
-                {
-                    uint32_t ht[4];
-                    DlsComposeHeadTailWords(finPolice.stages[0],
-                                            snapImg, ht);
-                    Check2(ht[0] == 0 && ht[1] == 0 && ht[2] == 0 &&
-                           ht[3] == 0);
-                    DlsComposeHeadTailWords(finPolice.stages[1],
-                                            snapImg, ht);
-                    Check2(ht[0] == 0 && ht[1] == 0 && ht[2] == 0 &&
-                           ht[3] == 0);
-                    DlsComposeHeadTailWords(finPolice.stages[2],
-                                            snapImg, ht);
-                    Check2(ht[0] == snapImg[0x30 / 4] &&
-                           ht[1] == snapImg[0x34 / 4] &&
-                           ht[2] == snapImg[0x38 / 4] &&
-                           ht[3] == snapImg[0x3C / 4]);
-                }
-                // v23 fixture 9: head/tail compose semantics —
-                // a Pattern item composes its authored word
-                // bit-reversed (the editor's convention), Off
-                // composes 0, On composes all-ones; an explicit
-                // tail item WINS over tails="off" (and tails=
-                // then does not reach the other tail channel
-                // either: it applies only when NO tail items
-                // are present); a tails=-only mode zeroes both
-                // tail words and leaves the heads at snapshot.
-                static const char kDlsTestXml9[] =
-                    "<DLS><Model vehicles=\"police\">"
-                    "<Modes>"
-                    "<Mode name=\"Stage 1\" tails=\"off\">"
-                    "<Sequences>"
-                    "<Item id=\"leftHeadLight\" "
-                    "sequence=\"10101010101010101010101010101010\" />"
-                    "<Item id=\"rightHeadLight\" "
-                    "sequence=\"00000000000000000000000000000000\" />"
-                    "<Item id=\"leftTailLight\" "
-                    "sequence=\"01010101010101010101010101010101\" />"
-                    "<Item id=\"rightTailLight\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "<Mode name=\"Stage 2\" tails=\"off\">"
-                    "<Sequences>"
-                    "<Item id=\"1\" "
-                    "sequence=\"11111111111111111111111111111111\" />"
-                    "</Sequences></Mode>"
-                    "</Modes></Model></DLS>";
-                DlsCfg parsedDls9;
-                const bool dlsParse9Ok =
-                    ParseDlsText(kDlsTestXml9, sizeof(kDlsTestXml9) - 1,
-                                 "police", parsedDls9);
-                {
-                    uint32_t ht[4];
-                    uint32_t lhSeq = 0, ltSeq = 0;
-                    for (int32_t i = 0;
-                         i < parsedDls9.stages[1].itemCount; ++i) {
-                        const DlsSeqItem& it =
-                            parsedDls9.stages[1].items[i];
-                        if (it.kind == kDlsHeadL) lhSeq = it.seq;
-                        if (it.kind == kDlsTailL) ltSeq = it.seq;
-                    }
-                    DlsComposeHeadTailWords(parsedDls9.stages[1],
-                                            snapImg, ht);
-                    Check2(dlsParse9Ok &&
-                           ht[0] == DlsBitReverse32(lhSeq) &&
-                           ht[0] != 0 && ht[0] != 0xFFFFFFFFu &&
-                           ht[0] != snapImg[0x30 / 4] &&
-                           ht[1] == 0 &&
-                           ht[2] == DlsBitReverse32(ltSeq) &&
-                           ht[2] != 0 && ht[3] == 0xFFFFFFFFu);
-                    DlsComposeHeadTailWords(parsedDls9.stages[2],
-                                            snapImg, ht);
-                    Check2(ht[0] == snapImg[0x30 / 4] &&
-                           ht[1] == snapImg[0x34 / 4] &&
-                           ht[2] == 0 && ht[3] == 0);
-                }
-                // v23: stage-switch residue INCLUDING the
-                // header words — the finals' Stage 0 (all-zero
-                // head/tail) composed over Stage 2's image and
-                // vice versa equals each composed over stock.
-                {
-                    uint32_t imgC[kDmSettingBlockSize / 4];
-                    uint32_t imgD[kDmSettingBlockSize / 4];
-                    bool htResidue = true;
-                    for (uint64_t w = 0;
-                         w < kDmSettingBlockSize / 4; ++w)
-                        imgC[w] = imgD[w] = snapImg[w];
-                    DlsComposeStageImage(finPolice.stages[2],
-                                         snapImg, imgC);
-                    DlsComposeStageImage(finPolice.stages[0],
-                                         snapImg, imgC);
-                    DlsComposeStageImage(finPolice.stages[0],
-                                         snapImg, imgD);
-                    for (uint64_t w = 0;
-                         w < kDmSettingBlockSize / 4; ++w)
-                        if (imgC[w] != imgD[w]) htResidue = false;
-                    Check2(htResidue && imgD[0x30 / 4] == 0 &&
-                           imgD[0x38 / 4] == 0);
-                }
-                // v23, CORRECTED 2026-10-25: the siren
-                // runtime's transition table (DlsSirenStep,
-                // pure). The plan has NO siren write at all —
-                // engagement is never the stage's business.
-                // Auto rows write nothing (no mute, no
-                // ACT_AS_IF); Off entry and Off steady are the
-                // same row — mute write true + ACT_AS_IF write
-                // false, re-asserted only; the exit restores
-                // muted to the manual toggle's CURRENT latent
-                // and ACT_AS_IF to the live engagement.
-                {
-                    DlsSirenPlan sp;
-                    sp = DlsSirenStep(false, false, false, false,
-                                      true);
-                    Check2(!sp.setMuted && !sp.setActAsIf &&
-                           !sp.latch);
-                    sp = DlsSirenStep(false, false, false, true,
-                                      true);
-                    Check2(!sp.setMuted && !sp.setActAsIf &&
-                           !sp.latch);
-                    sp = DlsSirenStep(true, false, false, false,
-                                      true);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           sp.latch);
-                    sp = DlsSirenStep(true, false, false, true,
-                                      false);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           sp.latch);
-                    sp = DlsSirenStep(true, true, true, true,
-                                      true);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           sp.latch);
-                    sp = DlsSirenStep(true, true, true, false,
-                                      false);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           sp.latch);
-                    sp = DlsSirenStep(false, true, true, true,
-                                      true);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && sp.actAsIfValue &&
-                           !sp.latch);
-                    sp = DlsSirenStep(false, true, true, false,
-                                      true);
-                    Check2(sp.setMuted && !sp.mutedValue &&
-                           sp.setActAsIf && sp.actAsIfValue &&
-                           !sp.latch);
-                    sp = DlsSirenStep(false, true, true, true,
-                                      false);
-                    Check2(sp.setMuted && sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           !sp.latch);
-                    sp = DlsSirenStep(false, true, true, false,
-                                      false);
-                    Check2(sp.setMuted && !sp.mutedValue &&
-                           sp.setActAsIf && !sp.actAsIfValue &&
-                           !sp.latch);
-                    // The effective state the mod's own
-                    // consumers read: native state masked by
-                    // the latch, nothing else.
-                    Check2(DlsSirenApplyLatch(true, false) &&
-                           !DlsSirenApplyLatch(true, true) &&
-                           !DlsSirenApplyLatch(false, false) &&
-                           !DlsSirenApplyLatch(false, true));
-                }
-                // v23, corrected: the siren state line's
-                // shape, pinned exactly — the Off line is the
-                // acceptance shape (system engaged, audio
-                // muted, act-as-if off, effective state off).
-                {
-                    StrBuf sl;
-                    DlsSirenStateLine(sl, 0, true, false, true,
-                                      false, false, false, true);
-                    const char* wantOff =
-                        "siren state: stage=0 sirenOn=1 audioOn=0 "
-                        "muted=1 actAsIf=0 hasSirenOn=0 toggle=0 "
-                        "owner=stage-off";
-                    bool shapeOk = sl.len ==
-                        int32_t(sizeof("siren state: stage=0 "
-                                       "sirenOn=1 audioOn=0 muted=1 "
-                                       "actAsIf=0 hasSirenOn=0 "
-                                       "toggle=0 owner=stage-off") -
-                                1);
-                    for (int32_t i = 0; shapeOk && wantOff[i]; ++i)
-                        if (sl.buf[i] != wantOff[i]) shapeOk = false;
-                    Check2(shapeOk);
-                    StrBuf sl2;
-                    DlsSirenStateLine(sl2, 3, true, false, true,
-                                      true, true, true, false);
-                    const char* wantAuto =
-                        "siren state: stage=3 sirenOn=1 audioOn=0 "
-                        "muted=1 actAsIf=1 hasSirenOn=1 toggle=1 "
-                        "owner=toggle";
-                    bool shapeOk2 = sl2.len ==
-                        int32_t(sizeof("siren state: stage=3 "
-                                       "sirenOn=1 audioOn=0 muted=1 "
-                                       "actAsIf=1 hasSirenOn=1 "
-                                       "toggle=1 owner=toggle") -
-                                1);
-                    for (int32_t i = 0; shapeOk2 && wantAuto[i];
-                         ++i)
-                        if (sl2.buf[i] != wantAuto[i])
-                            shapeOk2 = false;
-                    Check2(shapeOk2);
-                }
+                    embText &&
+                    ParseDlsText(embText, embTextLen, "police",
+                                 parsedDls);
+                Check2(dlsParseOk && parsedDls.valid);
+                int32_t dlsSrc = 0, dlsSel = 0;
+                const DlsCfg* sheriffCfg =
+                    DlsResolve(0x9BAA707Cu, dlsSrc, dlsSel);
+                Check2(sheriffCfg != nullptr &&
+                       (dlsSrc == 1 || dlsSrc == 2));
                 // Lag fix, 2026-10-25: the station-log save
                 // throttle predicate (pure). Dirty + a full
                 // interval elapsed = due; not dirty or early =
@@ -1577,23 +522,23 @@ void SelfTest::Step() {
                 {
                     DlsCfg otherCfg{};
                     Check2(
-                        DlsPinCacheHit(0x1000, 0x2000, &finPolice,
-                                       1, 13, 0x2000, &finPolice,
+                        DlsPinCacheHit(0x1000, 0x2000, &embPolice,
+                                       1, 13, 0x2000, &embPolice,
                                        1, 13) &&
-                        !DlsPinCacheHit(0, 0x2000, &finPolice, 1,
-                                        13, 0x2000, &finPolice, 1,
+                        !DlsPinCacheHit(0, 0x2000, &embPolice, 1,
+                                        13, 0x2000, &embPolice, 1,
                                         13) &&
-                        !DlsPinCacheHit(0x1000, 0x2000, &finPolice,
-                                        1, 13, 0x3000, &finPolice,
+                        !DlsPinCacheHit(0x1000, 0x2000, &embPolice,
+                                        1, 13, 0x3000, &embPolice,
                                         1, 13) &&
-                        !DlsPinCacheHit(0x1000, 0x2000, &finPolice,
+                        !DlsPinCacheHit(0x1000, 0x2000, &embPolice,
                                         1, 13, 0x2000, &otherCfg,
                                         1, 13) &&
-                        !DlsPinCacheHit(0x1000, 0x2000, &finPolice,
-                                        1, 13, 0x2000, &finPolice,
+                        !DlsPinCacheHit(0x1000, 0x2000, &embPolice,
+                                        1, 13, 0x2000, &embPolice,
                                         2, 13) &&
-                        !DlsPinCacheHit(0x1000, 0x2000, &finPolice,
-                                        1, 13, 0x2000, &finPolice,
+                        !DlsPinCacheHit(0x1000, 0x2000, &embPolice,
+                                        1, 13, 0x2000, &embPolice,
                                         1, 14));
                     Check2(
                         DlsPinHeaderPlausible(0x710001000ull,
@@ -1607,62 +552,6 @@ void SelfTest::Step() {
                                                0x180) &&
                         !DlsPinHeaderPlausible(0, 0, 0x190));
                 }
-                // Stage 3 is the default stage on a car (his
-                // rule, 2026-10-24 — the launch state): a fresh
-                // instance and a fresh memory backend sit at
-                // Stage 3 before any input, and DlsAttach lands
-                // the instance there too.
-                DlsInstance dlsProbe;
-                DlsMemState dlsMemProbe;
-                Check2(dlsProbe.stage == kDlsStageDefault &&
-                       dlsMemProbe.apStage == kDlsStageDefault);
-                DlsAttach(dlsProbe, 0, &parsedDls4, 1, 0, 1);
-                Check2(dlsProbe.stage == kDlsStageDefault);
-                // The Stanier consumer (STAGE1-STANIER-SPEC §6):
-                // embedded Stage 0 (the default config's number
-                // for the spec's look, since the 2026-10-24
-                // rename) = all-ones sequences x20 + siren/bpm/
-                // tails as authored (siren="off" is a runtime
-                // behaviour since 2026-10-25, DlsSirenTick).
-                bool stanierAllOn = embPolice.stages[0].itemCount == 20;
-                for (int32_t i = 0; i < embPolice.stages[0].itemCount;
-                     ++i)
-                    if (embPolice.stages[0].items[i].seq != kDlsSeqAllOn)
-                        stanierAllOn = false;
-                Check2(stanierAllOn);
-                Check2(embPolice.stages[0].siren == 1 &&
-                       embPolice.stages[0].bpm == 3520 &&
-                       embPolice.stages[0].tails == 1);
-                Check2(embPolice.cycleLen == 4 &&
-                       embPolice.cycleStage[0] == 0 &&
-                       embPolice.cycleStage[1] == 1 &&
-                       embPolice.cycleStage[2] == 2 &&
-                       embPolice.cycleStage[3] == 3);
-                // The default config's Stage 2 is authored
-                // stock: the canonical stock mode, field for
-                // field equal to its Stage 3 slot.
-                Check2(embPolice.stages[2].present &&
-                       embPolice.stages[2].applyDefaultSiren &&
-                       embPolice.stages[2].itemCount == 0 &&
-                       embPolice.stages[2].bpm ==
-                           embPolice.stages[3].bpm &&
-                       embPolice.stages[2].tails ==
-                           embPolice.stages[3].tails &&
-                       embPolice.stages[2].siren ==
-                           embPolice.stages[3].siren);
-                // The embedded walk is the full fixed cycle:
-                // from the default stage 3 the taps run
-                // 3 -> 0 -> 1 -> 2 -> 3.
-                Check2(DlsStageStep(&embPolice, 3, 1) == 0 &&
-                       DlsStageStep(&embPolice, 0, 1) == 1 &&
-                       DlsStageStep(&embPolice, 1, 1) == 2 &&
-                       DlsStageStep(&embPolice, 2, 1) == 3 &&
-                       DlsStageStep(&embPolice, 0, -1) == 3);
-                int32_t dlsSrc = 0, dlsSel = 0;
-                const DlsCfg* sheriffCfg =
-                    DlsResolve(0x9BAA707Cu, dlsSrc, dlsSel);
-                Check2(sheriffCfg != nullptr &&
-                       (dlsSrc == 1 || dlsSrc == 2 || dlsSrc == 3));
                 int32_t garageStations = 0;
                 for (int i = 0; i < 11; ++i) {
                     const StationDef& s = kStations[i];
@@ -1759,7 +648,7 @@ void SelfTest::Step() {
                 // LXP13 last-duty store loaded with its record
                 // inside the uniform range. The uniform
                 // selection is the ORIGINAL LSPDNX's
-                // (original), restored 2026-10-19 and
+                // (original-era), restored 2026-10-19 and
                 // checked below against its converted tables;
                 // the LSPDFR outfit catalog stays parked and
                 // the dormant LXP5 store still loads, its
@@ -2686,7 +1575,7 @@ void SelfTest::Step() {
                                     3500) == kExitGateStop);
                 // Report: capture the boot results for the file
                 // writer (the writer adds the DLS memory backend's
-                // live rows; Run() writes the file again when they
+                // live rows; Run() rewrites the file when they
                 // change).
                 g_testReport.passed = passed;
                 g_testReport.failed = failed;
@@ -2707,13 +1596,6 @@ void SelfTest::Step() {
                 g_testReport.parsedItems = parsedDls.stages[1].itemCount;
                 g_testReport.parsedDormant = parsedDls.dormantModes;
                 g_testReport.parseOk = dlsParseOk;
-                g_testReport.cycleSlot1 = parsedDls2.stages[2].itemCount;
-                g_testReport.finPhases = finPhaseTotal;
-                g_testReport.finSteady = finSteadyTotal;
-                g_testReport.finOk = finParseOk;
-                g_testReport.cycleHandover =
-                    parsedDls2.stages[1].applyDefaultSiren;
-                g_testReport.cycleOk = dlsParse2Ok;
                 g_testReport.sheriffSrc = dlsSrc;
                 g_testReport.sheriffOk = sheriffCfg != nullptr;
                 g_testReport.garageStations = garageStations;
@@ -2889,18 +1771,6 @@ void WriteSelfTestFile() {
     r.Num(t.parsedDormant);
     r.Add(" ");
     r.Add(t.parseOk ? "OK" : "FAIL");
-    r.Add("\nPHASE2 dls cycle slot1 items=");
-    r.Num(t.cycleSlot1);
-    r.Add(" slot2 handover=");
-    r.Num(t.cycleHandover ? 1 : 0);
-    r.Add(" ");
-    r.Add(t.cycleOk ? "OK" : "FAIL");
-    r.Add("\nPHASE2 dls final phases=");
-    r.Num(t.finPhases);
-    r.Add(" steady0=");
-    r.Num(t.finSteady);
-    r.Add(" ");
-    r.Add(t.finOk ? "OK" : "FAIL");
     r.Add("\nPHASE2 dls sheriff src=");
     r.Num(t.sheriffSrc);
     r.Add(" ");

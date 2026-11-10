@@ -11,7 +11,7 @@
 // REMOVED from the shipped build 2026-10-21 (StarkillerVv:
 // "We can park eup locker, only keep the original one we
 // have"): the original Police Locker (page 0 — the 9 restored
-// original uniforms + sliders + Last Duty Outfit + Inventory) is
+// standalone uniforms + sliders + Last Duty Outfit + Inventory) is
 // the only locker again. This file is NEVER included by the
 // build; everything below is verbatim from src/main.cpp at
 // build 5c103d32 (the last EUP build), kept as the restore

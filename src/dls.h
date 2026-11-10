@@ -13,7 +13,10 @@ struct DlsPickStore;
 constexpr int32_t kDlsMaxSeqItems = 24;
 constexpr int32_t kDlsMaxLights = 20;
 constexpr int32_t kDlsStepMs = 30; // 32 steps x 30 ms = 960 ms loop
-constexpr int32_t kDlsFleetTestRow = 3;
+constexpr int32_t kDlsFleetTestRow = 2; // DLS-section row of the
+                       // fleet test (Phase 4: Stage 0, Vehicle 1,
+                       // Fleet Test 2, DLS switch 3 — the Config row
+                       // died with the config tiers)
 
 struct DlsFleetModel {
     const char* name;
@@ -34,6 +37,10 @@ struct DlsSeqItem {
                         // -1 = absent (the record's stock +0x14 word
                         // stands at compose). Applied to siren items
                         // only: +0x14 is a per-light record word.
+    int32_t color = -1; // the Item's color="RRGGBB" (Phase 4, format
+                        // spec §6.5): 0xRRGGBB when authored (exactly
+                        // six hex digits), -1 = absent (the record's
+                        // stock colour word is the compose base).
 };
 
 struct DlsMode {
@@ -52,7 +59,12 @@ struct DlsMode {
                        // day after the first build's disengage killed
                        // the Stage 0/1 lights on hardware). Auto stages
                        // are governed SOLELY by the manual muted-siren
-                       // toggle.
+                       // toggle. (Basis corrected 2026-11-07: the
+                       // ACT_AS_IF write is the LEGACY bundle's only —
+                       // it never gated game AI, which yields to any
+                       // engaged siren; the declared format's yield=
+                       // leg writes nothing and governs the mod's
+                       // internal effective state alone.)
     int8_t tails = 0;  // tails=: 0 = Auto (absent; stock word stands),
                        // 1 = Off (tail sequencer words written 0),
                        // 2 = On (written all-ones). Tri-state
@@ -64,8 +76,10 @@ struct DlsMode {
     // mirrored field-for-field from its data model): the stage's
     // steady set + master (steady="3,6" / steadyon="1"), the steady
     // recipe float (steadyf=, default 2.0), the brightness
-    // (brightness="135" hundredths, the editor's 25..200 range;
-    // -1 = none) and the per-stage BPM boost (boost="3520").
+    // (brightness="135" hundredths; Phase 4 widened the accepted
+    // range to the editor's 0..1000 — 0 is an authored value,
+    // distinct from absent -1) and the per-stage BPM boost
+    // (boost="3520").
     // Absence = each field's default, like siren= above. All of
     // them are live at compose (DlsMemApplyMode); siren= drives
     // the DlsSirenTick runtime (2026-10-25).
@@ -83,15 +97,33 @@ struct DlsMode {
     bool pin = false;         // the stage's buffer-pin slot
     bool pinClock = true;     // true = Clock, false = Fresh
     bool pinNamed = false;    // any pin attribute was present
+    // Phase 4 (the SirenEditor format, spec §3/§6): the split
+    // siren legs and the pullover gate, tri-state each —
+    // -1 = absent (no stage opinion), 0 = Off, 1 = On. siren=
+    // above stays the legacy bundle: it is the DEFAULT SOURCE
+    // for both legs (siren="off" -> mute 1 / yield 0 defaults);
+    // an explicit leg overrides its own leg only (DlsSirenDemand
+    // resolves). pullover= absent reads eligible ONLY on the
+    // config's stock stage (DlsStagePulloverAllowed).
+    int8_t muteLeg = -1;
+    int8_t yieldLeg = -1;
+    int8_t pullover = -1;
+    // breathe= (spec §5.4): absent = On; only the exact
+    // spelling "0" turns it off. A Breathe-Off stage's pattern
+    // is held against the game's breathing modulation by the
+    // buffer forcer (DlsForceTick in dls_mem.cpp). Does NOT by
+    // itself make a mode present (§5.4.1).
+    bool breatheOn = true;
     DlsSeqItem items[kDlsMaxSeqItems];
     int32_t itemCount = 0;
     void AddItem(int8_t kind, int32_t id, uint32_t seq,
-                 int16_t phase = -1) {
+                 int16_t phase = -1, int32_t color = -1) {
         if (itemCount >= kDlsMaxSeqItems) return;
         items[itemCount].kind = kind;
         items[itemCount].id = int8_t(id);
         items[itemCount].seq = seq;
         items[itemCount].phase = phase;
+        items[itemCount].color = color;
         ++itemCount;
         present = true;
     }
@@ -101,28 +133,48 @@ struct DlsCfg {
     bool valid = false;
     int32_t lightCount = 0;
     uint32_t lightRgb[kDlsMaxLights] = {}; // 0xRRGGBB, carcols siren order
-    DlsMode stages[4]; // slot = stage NUMBER (Stage 0..3), 1:1 (§1).
-                       // Slot 3 is RESERVED (§1 final model): it
-                       // always holds the canonical stock mode —
-                       // producers (parser, embedded builder) emit
-                       // exactly that, and no config content ever
-                       // lands in it. The same holds for any slot
-                       // 0-2 a config does not define (his ruling,
-                       // 2026-10-24: stages 0-2 are config-defined,
-                       // undefined = stock): producers canonicalize
-                       // undefined slots to the same stock mode, so
-                       // an undefined stage applies as the full
-                       // snapshot restore, identical in kind to
-                       // Stage 3.
-    int32_t cycleStage[4] = {}; // the stage cycle: ALWAYS the fixed
-                                // {0, 1, 2, 3}, in number order (his
-                                // ruling, 2026-10-24 — every config
-                                // walks 0-1-2-3). The declared Stages
-                                // group no longer governs membership
-                                // or walk order; it is still parsed
-                                // (it gates which modes land in the
-                                // slots, as before).
-    int32_t cycleLen = 0;       // always 4 in a produced config
+    // Phase 4 (2026-11-07): the <Stages> declaration is the
+    // format switch (SirenEditor format spec §6.1). PRESENCE of
+    // a well-formed declaration = the new format: 1-based stages
+    // 1..8 exactly as declared, stock only where a stage
+    // declares stock="1", walk = the declared stages in number
+    // order, cars start OFF. ABSENCE (no declaration, or one
+    // outside the grammar — a malformed declaration reads as
+    // absent, whole) = LEGACY semantics in full, bit-for-bit as
+    // before the migration: slots 0..3, slot 3 reserved stock,
+    // undefined 0-2 canonicalized to stock, the fixed
+    // {0, 1, 2, 3} walk, attach at the default stage 3. The one
+    // hard declaration defect — two default="1" children —
+    // rejects the FILE (ParseDlsText returns false).
+    bool hasDecl = false;
+    int32_t declCount = 3;      // declared stage count (legacy: 3)
+    int32_t stockStageNum = 3;  // the stock stage's NUMBER
+                                // (legacy: 3; declared: the
+                                // stock="1" index, -1 = none)
+    int32_t entryStage = 3;     // declared default=, else the
+                                // stock stage, else Stage 1
+                                // (legacy: 3). Carried as data:
+                                // Phase 4 cars start OFF regardless;
+                                // the garage audition reads it as
+                                // its preview start.
+    bool stageDeclared[9] = {}; // per stage NUMBER (slot 0 dead),
+                                // declaration only
+    DlsMode stages[9]; // slot = stage NUMBER, 1:1. Legacy files
+                       // use slots 0..3 exactly as before (slot 3
+                       // reserved stock, undefined 0-2 canonical
+                       // stock); declared files use slots 1..8 —
+                       // the stock slot (when declared) holds the
+                       // canonical stock mode carrying the stock
+                       // stage's parsed BEHAVIOUR fields (its light
+                       // content is dormant), and a declared but
+                       // undefined authored stage is NOT
+                       // canonicalized (an ordinary authored stage
+                       // with no items).
+    int32_t cycleStage[8] = {}; // the stage cycle (stage NUMBERS):
+                                // legacy = the fixed {0, 1, 2, 3};
+                                // declared = the declared stages
+                                // in number order.
+    int32_t cycleLen = 0;       // 4 legacy; declCount declared
     int32_t dormantModes = 0;              // non-stage modes parsed
     bool hasAudio = false;                 // an <Audio> section was present
 };
@@ -136,14 +188,18 @@ struct DlsInstance {
     uint32_t model = 0;
     const DlsCfg* cfg = nullptr;
     int32_t source = 0;
-    int32_t sel = 0; // effective config selection (1 Embedded,
-                     // 2 SD slot 1, 3..12 Extra 1..10,
-                     // 13..22 Livelights 1..10)
+    int32_t sel = 0; // config source (1 Embedded, 2 SD file) —
+                     // Phase 4: the Extra / Livelights tiers and
+                     // the config cycle are gone; one embedded
+                     // default per car, replaced per-car by a
+                     // dls-<model>.xml in the settings folder
     int32_t stage = kDlsStageDefault; // stage NUMBER
                                   // (cfg.stages[stage]), or
                                   // kDlsStageOff when no stage
-                                  // applies (§1); a car starts
-                                  // at the default stage (above)
+                                  // applies (§1); a legacy-config
+                                  // car starts at the default stage
+                                  // (above), a declared-config car
+                                  // starts OFF (Phase 4)
     int32_t settingId = 0; // model's sirenSettings id (0 = none)
     uint8_t indState = 0xFF; // bit0 left, bit1 right; 0xFF untouched
 };
@@ -153,14 +209,18 @@ struct DlsSirenPlan {
     bool mutedValue = false;
     bool setActAsIf = false;
     bool actAsIfValue = false;
-    bool latch = false;
-};
-
-struct DlsSlotMap {
-    uint32_t model = 0;
-    bool probed = false;
-    uint32_t avail = 0;
-    uint32_t broken = 0;
+    // Phase 4: the plan's resulting PER-LEG pin state (the old
+    // single bundle latch is split — mute and yield pin, lift
+    // and fail-dark independently, format spec §3.4).
+    bool mutePinned = false;
+    bool yieldPinned = false;
+    // Amendment (2026-11-07): whether an ACT_AS_IF write this
+    // runtime issued (a LEGACY yield pin) is still outstanding
+    // — owed its one restore write. Declared-format yield legs
+    // never raise it (they hold no write); it exists so a
+    // legacy pin's write is restored exactly once even when
+    // the demand or the format changes underneath it.
+    bool actAsIfOwed = false;
 };
 
 struct VehModelName {
@@ -190,6 +250,10 @@ struct DlsStageLog {
     int32_t bpm = 0;      // the stage's bpm= (0 = none)
     int32_t siren = 0;    // the stage's siren= (runtime, §2)
     int32_t pin = 0;      // the stage's pin= slot (v23)
+    int32_t mute = -1;    // Phase 4: the resolved mute demand
+    int32_t yield = -1;   // Phase 4: the resolved yield demand
+    int32_t pull = -1;    // Phase 4: the stage's pullover= leg
+    int32_t breathe = 1;  // Phase 4: the stage's breathe= (1 = On)
 };
 
 extern DlsPickStore* g_dlsPickStore;
@@ -223,8 +287,181 @@ void DlsRtLogPush(const char* text);
 void DlsTick();
 void DlsShutdownInstance(DlsInstance& in);
 bool DlsSirenEffectiveOn(Vehicle veh, bool nativeOn);
+// The DLS master switch (2026-11-01, his spec): a persisted
+// tools-store setting, default On. Off, the player's car runs
+// the stock siren only — the DLS runtime restores the table
+// once and then writes nothing to the car, the stage cycle is
+// inert, and only the D-pad Left hold mute toggle still acts.
+bool DlsEnabled();
+// The siren state the traffic stop's initiation gate and its
+// blip baseline read on the officer's vehicle: DLS On, the
+// EFFECTIVE state (the long-standing read, unchanged); DLS
+// Off, the raw SOUNDING state — stock system on AND audio on,
+// so lights burning muted never initiate a stop (his rule:
+// off-mode stops initiate only while the siren sounds).
+bool DlsSirenGateState(Vehicle veh, bool nativeOn,
+                       bool nativeAudioOn);
 void BuildEmbeddedDls(const DlsFleetModel& fm, DlsCfg& out);
-DlsSirenPlan DlsSirenStep(bool stageOff, bool latch, bool savedMuted, bool manualMuted, bool sirenOn);
+// Phase 4 siren legs: resolve a stage's (mute, yield) demand
+// from its legs + the siren= bundle default source. stockStage
+// forces the mute demand to Auto (his settled precedence: a
+// Stock stage is Auto for mute; its yield/pullover legs stay
+// live per spec §6.2). Pins are -1 (Auto), 0 or 1.
+void DlsSirenDemand(const DlsMode* mode, bool stockStage,
+                    int32_t& mutePin, int32_t& yieldPin);
+// The per-leg step (pure): while a leg is pinned AND its
+// native is available, the plan writes the pin value; a leg
+// whose pin lifts gets its restore write exactly once (mute
+// -> the manual latent's current value; yield -> the live
+// engagement). A pinned leg with a missing native is inert
+// (fail-dark per leg, spec §3.4) and does not pin.
+// Amendment (2026-11-07): on a DECLARED-format config
+// (declaredFormat) the yield leg is mod-internal ONLY — it
+// pins the effective state (yieldPinned drives
+// DlsSirenEffectiveOn) and NEVER writes ACT_AS_IF, whatever
+// the native's availability; the game yields to any engaged
+// siren and no write can change that while the lights run.
+// actAsIfOwed carries a legacy pin's outstanding write into
+// the step: the plan restores it exactly once (value = the
+// live engagement) on the first frame it is seen, in either
+// format, then clears it.
+DlsSirenPlan DlsSirenStep(int32_t mutePin, int32_t yieldPin,
+                          bool mutePinned, bool yieldPinned,
+                          bool manualMuted, bool sirenOn,
+                          bool muteNativeOk, bool yieldNativeOk,
+                          bool declaredFormat, bool actAsIfOwed);
+// ELS-way tone selection (2026-11-09, probe verdict HOLD-OK +
+// his ear confirmation): LSPDNX plays NO sound and never mutes
+// the game's voice — it works the game's own siren state
+// machine through its real inputs (the audio entity's
+// player-horn bit + the vehicle's sequential-press counter),
+// and the game plays every tone from the car's own siren set
+// (the Sapphire pack's sets included). Three tones only —
+// the 5-step ladder stays dead. Wail is the rest state; Yelp
+// and Priority are bursts that auto-revert to Wail.
+constexpr int32_t kDlsToneWail = 0;
+constexpr int32_t kDlsToneYelp = 1;
+constexpr int32_t kDlsTonePriority = 2;
+// Burst durations (data, his logical-use model): Yelp ~8 s,
+// Priority ~4 s, both reverting to Wail on the game clock.
+constexpr int32_t kDlsToneYelpMs = 8000;
+constexpr int32_t kDlsTonePriorityMs = 4000;
+// The selection step's events. There is deliberately NO stage
+// event: the selection persists across DLS stage changes
+// because nothing about a stage change reaches this machine.
+constexpr int32_t kDlsToneEvTap = 0;     // D-pad Down tap
+constexpr int32_t kDlsToneEvExpired = 1; // burst deadline hit
+constexpr int32_t kDlsToneEvReset = 2;   // disengage / vehicle
+                                         // change / context loss
+struct DlsTonePlan {
+    int32_t tone = kDlsToneWail; // selection after the step
+    bool enterBurst = false;     // start a burst: write
+                                 // `counter` once, then hold
+                                 // the horn bit asserted
+    bool release = false;        // end the live burst: clear
+                                 // the horn bit once and write
+                                 // the counter back to 0
+    int32_t counter = 0;         // press-counter value for
+                                 // enterBurst (1 = the FAST /
+                                 // yelp child, 0 = the WARNING
+                                 // / priority child — the child
+                                 // is picked at FAST loop
+                                 // creation, so a burst entered
+                                 // over a playing FAST loop
+                                 // must release and re-enter)
+    int32_t burstMs = 0;         // deadline for enterBurst
+};
+// The selection step (pure): current tone + event -> the new
+// tone and the surface action the shell owes. Tap cycles
+// Wail -> Yelp -> Priority -> Wail; expiry and reset both
+// land on Wail (expiry from Wail is a no-op); any other event
+// value is no event at all — the selection persists.
+DlsTonePlan DlsToneStep(int32_t tone, int32_t ev);
+// The muted tap (pure; his request, 2026-11-10): while the
+// MANUAL mute is on, a D-pad Down tap is not a cycle step
+// at all — it unmutes, and the selection resets to Wail.
+// The plan is the whole decision (the shell performs the
+// unmute through the hold's own path and the release):
+// muted -> unmute + Wail, from any selection; unmuted ->
+// no opinion, the tap is DlsToneStep's cycle row exactly
+// as before.
+struct DlsMuteTapPlan {
+    bool unmute = false;        // flip the manual mute off
+    int32_t tone = kDlsToneWail; // selection after the tap
+};
+DlsMuteTapPlan DlsMuteTapStep(bool muted, int32_t tone);
+// The burst re-entry wait (pure; the 2026-11-09 re-entry
+// fix). The FAST loop's child is picked at loop CREATION
+// only, so a burst-to-burst step must let the playing loop
+// fall before re-entering — and the fall counts only when
+// the machine itself is OBSERVED back at SLOW (state 1):
+// the shipped wait on any non-FAST read re-entered on
+// transitions the audio update never acted on, and the old
+// child kept playing (hardware + stations_4_nkyg.txt: every
+// burst-enter counter perfect, the sound unchanged). The
+// wait is capped: after the timeout the entry proceeds
+// anyway (today's behaviour as the degrade, never a hang).
+constexpr int32_t kDlsToneReenterTimeoutMs = 1000;
+struct DlsToneReenter {
+    bool waiting = false;  // the SLOW-observation gate is on
+    int32_t counter = 0;   // press counter the entry writes
+    int32_t burstMs = 0;   // burst the entry starts (the
+                           // deadline runs from the entry,
+                           // never from the step)
+};
+// Arm (or re-arm) a pending entry with its counter and
+// burst. waitForSlow gates the entry on an observed SLOW;
+// an arm never clears a wait already in progress — a
+// retarget mid-wait swaps the counter/burst and the wait
+// simply continues to the newest tone.
+DlsToneReenter DlsToneReenterArm(DlsToneReenter w,
+                                 int32_t counter,
+                                 int32_t burstMs,
+                                 bool waitForSlow);
+// Cancel the wait (a step to Wail): the gate drops; the
+// entry it guarded is abandoned by the caller's release.
+DlsToneReenter DlsToneReenterCancel(DlsToneReenter w);
+struct DlsToneReenterPlan {
+    bool enter = false;    // proceed to the entry this tick
+    bool sawSlow = false;  // the wait ended on observed SLOW
+    bool timeout = false;  // the wait ended on the cap
+};
+// One tick of the wait: state is the machine's own
+// m_SirenState read, elapsedMs the game-clock age of the
+// wait. Observed SLOW wins over the timeout when both land
+// on the same tick. No opinion when no wait is in progress.
+DlsToneReenterPlan DlsToneReenterTick(DlsToneReenter w,
+                                      uint32_t state,
+                                      int32_t elapsedMs);
+// Whether a traffic stop may START on this stage of this
+// config (Phase 4): the OFF sentinel never; an explicit
+// pullover= decides; absent = only the config's stock stage.
+bool DlsStagePulloverAllowed(const DlsCfg* cfg, int32_t stage);
+// The stage a fresh instance starts at: OFF for a declared
+// config (Phase 4), the legacy default stage otherwise.
+int32_t DlsInitialStage(const DlsCfg* cfg);
+// The embedded default text for a model (dls_defaults.h), or
+// nullptr when the model has none (ambulance / firetruk).
+const char* DlsEmbeddedTextFor(const char* name, size_t& lenOut);
+// Phase 4 compose (declared configs; the legacy 4-word compose
+// above is untouched for legacy configs): the full record word
+// set — flash, phase, start (+0x18), speed (+0x1C), tail
+// (+0x24), corona (+0x28), colour (+0x38) — under the §4 steady
+// recipe and the §5.4 corona rule.
+void DlsComposeLightWordsV2(const DlsMode& mode, int32_t light, const uint32_t* snap, uint32_t& flash, uint32_t& phase, uint32_t& f18, uint32_t& speed, uint32_t& tail, uint32_t& corona, uint32_t& color);
+void DlsComposeStageImageV2(const DlsMode& mode, const uint32_t* snap, uint32_t* img);
+uint32_t DlsSteadyPeakWord(const DlsMode& mode, int32_t light, const uint32_t* snap);
+uint32_t DlsScaleCoronaWord(uint32_t stockWord, int32_t hundredths);
+bool DlsModeAuthorsColor(const DlsMode& mode, int32_t light);
+// Phase 4 breathe forcer pures (mirrored from the SirenEditor
+// forcer; definitions in dls_mem.cpp).
+struct DlsForcePlan {
+    uint32_t driveMask = 0;
+    uint32_t stamp[kDlsMaxLights] = {};
+};
+void DlsForceDecide(const uint32_t seq[kDlsMaxLights], uint32_t memberMask, bool breatheOff, int32_t beat, uint32_t fresh, DlsForcePlan& plan);
+int32_t DlsForceLocStep(int32_t kind, int32_t sinceOpenMs, int32_t sinceLastMs);
+bool DlsForceCacheHit(uint64_t cacheBlock, uint64_t cacheVeh, int32_t cacheId, uint64_t veh, int32_t id);
+bool DlsForceHeaderPlausible(uint64_t block, uint32_t h00, uint32_t h04);
 bool ParseDlsText(const char* xml, size_t len, const char* model, DlsCfg& out, bool forceBind = false);
 const DlsFleetModel* DlsFleetFor(const char* name);
-const DlsSlotMap& DlsProbeSlots(uint32_t model, const char* name);

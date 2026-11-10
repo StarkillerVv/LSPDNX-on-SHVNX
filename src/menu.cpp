@@ -8,6 +8,8 @@
 #include "pullover.h"
 #include "custody.h"
 #include "duty.h"
+#include "btnicons.h"
+#include "megaphone.h"
 
 // ---------- Menus --------------------------------------------------------------
 // Paged menus, opened/closed with LB held + D-pad Up just pressed
@@ -58,6 +60,7 @@ const char* MenuPageName(int32_t page) {
            : page == 20 ? "Services"
            : page == 21 ? "Units"
            : page == 9 ? "Character"
+           : page == 29 ? "Megaphone"
            : page == 10 ? "Scene"
                        : "Duty";
 }
@@ -129,6 +132,14 @@ void MenuActivateDuty() {
     // civilian; the model swap stages in the background).
     g_menu.open = false;
 }
+
+// ---------- Megaphone (page 29, the main menu's last page) -------------------
+// A thin caller only (StarkillerVv's future-proof addendum,
+// 2026-11-09): the orders, the speech contexts and every
+// speech call live in the dedicated megaphone subsystem
+// (megaphone.cpp, behind MegaphonePlayOrder) — this file
+// renders the page's rows from its accessors and forwards A
+// to its play entry point. No speech logic here.
 
 // The recording family, disabled in groups 0+2 — called by
 // every input capture in the tree (the menu capture, both
@@ -312,6 +323,7 @@ int32_t MenuCurRows() {
         return BackupMenuRowCount();
     if (g_menu.page == 0) return LockerMenuRowCount();
     if (g_menu.page == 10) return TmMenuRowCount();
+    if (g_menu.page == 29) return MegaphoneRowCount();
     return kMenuRows; // page 0: the duty flow's four rows
 }
 // Menus and their pages (section 21 — StarkillerVv, 2026-10-18:
@@ -327,7 +339,10 @@ int32_t MenuCurRows() {
 //                       Tools page joined with Radar + ALPR and
 //                       took the DLS rows in as its section —
 //                       page 1 keeps its number and row code but
-//                       left the cycle, RADAR-ALPR.md)
+//                       left the cycle, RADAR-ALPR.md);
+//                       15 Dispatch rides it too, and 29
+//                       Megaphone closes it — the last page
+//                       on the right (StarkillerVv, 2026-11-09)
 //   family 1 (stop mgmt): 3 Pullover
 //   family 2 (ped):     4 Ped, 8 Tests subpage, 14 Custody
 //                       subpage (CUSTODY.md), 24 Info subpage
@@ -378,9 +393,13 @@ bool MenuPageInMenu(int32_t page) {
         return false;
     if (page == 2) return false; // retired (the garage scene)
     if (page == 7) return false; // retired (the Driver subpage)
+    if (page == 29) return true; // Megaphone: the main menu's
+        // last page — a family-0 member with no context of its
+        // own, so it holds whenever the main menu is open; its
+        // rows are duty-gated at activation instead (the
+        // Dispatch pattern: membership is not the gate)
     if (page >= 25) return false; // retired (the EUP locker
-        // pages 25..28, parked 2026-10-21 — beyond the page
-        // count besides, so no cycle can reach them)
+        // pages 25..28, parked 2026-10-21)
     if (page == 1) return false; // DLS lives under Tools (page 13)
     if (page == 3) return StopActive();
     if (page == 11 || page == 12 || page == 23)
@@ -643,6 +662,11 @@ void MenuTick() {
         if (NavStep(kCtrlRight, g_menu.nextRight))
             BackupMenuAdjustRow(row, 1);
         if (CtrlJust(kCtrlAccept)) BackupMenuActivateRow(row);
+    } else if (g_menu.page == 29) {
+        // Megaphone: every row is a shout — A forwards the
+        // row to the megaphone subsystem's play entry point;
+        // Left/Right adjust nothing here.
+        if (CtrlJust(kCtrlAccept)) MegaphonePlayOrder(row);
     }
 }
 
@@ -885,24 +909,30 @@ uint32_t g_frameNo = 0;              // Run's frame counter (loop end)
 // only as the guard for a raw string ever being measured.
 // Any other ~...~ span is a control code and renders as
 // nothing.
-float CornerHintEm(const char* s) {
+float CornerHintEmLen(const char* s, int32_t len) {
+    if (len < 0) {
+        len = 0;
+        while (s[len]) ++len;
+    }
     float f = 0.0f;
-    for (; *s; ++s) {
-        if (*s == '~') {
-            const char* e = s + 1;
-            while (*e && *e != '~') ++e;
-            if (*e == '~') {
-                if (e - s >= 6 && s[1] == 'I' && s[2] == 'N' &&
-                    s[3] == 'P' && s[4] == 'U' && s[5] == 'T')
+    for (int32_t i = 0; i < len; ++i) {
+        if (s[i] == '~') {
+            int32_t e = i + 1;
+            while (e < len && s[e] != '~') ++e;
+            if (e < len && s[e] == '~') {
+                if (e - i - 1 >= 5 && s[i + 1] == 'I' &&
+                    s[i + 2] == 'N' && s[i + 3] == 'P' &&
+                    s[i + 4] == 'U' && s[i + 5] == 'T')
                     f += 1.1f;
-                s = e;
+                i = e;
                 continue;
             }
         }
-        f += MenuCharEm(*s);
+        f += MenuCharEm(s[i]);
     }
     return f;
 }
+float CornerHintEm(const char* s) { return CornerHintEmLen(s, -1); }
 void CornerHintPost(const char* text) {
     int32_t i = 0;
     for (; text[i] && i < int32_t(sizeof(g_hintText)) - 1; ++i)
@@ -969,8 +999,135 @@ void CornerHintExpand() {
     }
     g_hintDraw[o] = '\0';
 }
+// The icon form of the corner hint (btnicons; his order
+// 2026-11-08: button assets on the top-left helptexts). The
+// recorded line is segmented: every mapped ~INPUT_*~ token
+// becomes a glyph, everything else stays a verbatim text run
+// (colour spans included, exactly as CornerHintExpand copies
+// them, and a lone '~' stays a literal char in its run, as
+// the expansion treats it). The shapes the callers actually
+// post are one leading token + text — "~INPUT_FRONTEND_RIGHT~
+// Speak with driver" — plus the placement line's two-action
+// form ("~INPUT_FRONTEND_ACCEPT~ Place   ~INPUT_FRONTEND_
+// CANCEL~ Back   LB/RB Rotate"): both ride this one pass.
+// ANY unmapped INPUT token anywhere, or more than 3 glyphs,
+// declines the whole line back to the text expansion — never
+// a half-icon line. Returns false (nothing drawn) whenever
+// the icons are not ready or the line carries no token.
+bool CornerHintDrawIcons() {
+    if (!BtnIconsReady()) return false;
+    struct Seg {
+        bool glyph;
+        BtnIcon icon;
+        int32_t at;  // text runs: offset into g_hintText
+        int32_t len; // text runs: char count
+    };
+    Seg segs[10];
+    int32_t nSeg = 0, nGlyph = 0;
+    int32_t total = 0;
+    while (g_hintText[total]) ++total;
+    int32_t runAt = 0, i = 0;
+    while (i < total) {
+        if (g_hintText[i] != '~') {
+            ++i;
+            continue;
+        }
+        int32_t e = i + 1;
+        while (e < total && g_hintText[e] != '~') ++e;
+        if (e >= total) {
+            ++i; // lone '~': a literal char inside the run
+            continue;
+        }
+        const int32_t len = e - i - 1;
+        const char* span = g_hintText + i + 1;
+        const bool isInput = len >= 6 && span[0] == 'I' &&
+            span[1] == 'N' && span[2] == 'P' && span[3] == 'U' &&
+            span[4] == 'T' && span[5] == '_';
+        if (!isInput) {
+            i = e + 1; // the span stays inside the text run
+            continue;
+        }
+        BtnIcon icon;
+        if (!BtnIconForInputToken(span, len, icon)) return false;
+        if (nGlyph >= 3) return false;
+        if (i > runAt) {
+            if (nSeg >= 10) return false;
+            segs[nSeg].glyph = false;
+            segs[nSeg].icon = kBtnA;
+            segs[nSeg].at = runAt;
+            segs[nSeg].len = i - runAt;
+            ++nSeg;
+        }
+        if (nSeg >= 10) return false;
+        segs[nSeg].glyph = true;
+        segs[nSeg].icon = icon;
+        segs[nSeg].at = 0;
+        segs[nSeg].len = 0;
+        ++nSeg;
+        ++nGlyph;
+        i = e + 1;
+        runAt = i;
+    }
+    if (total > runAt) {
+        if (nSeg >= 10) return false;
+        segs[nSeg].glyph = false;
+        segs[nSeg].icon = kBtnA;
+        segs[nSeg].at = runAt;
+        segs[nSeg].len = total - runAt;
+        ++nSeg;
+    }
+    if (nGlyph == 0) return false;
+    // A text run right after a glyph gives up one leading
+    // space: the glyph's advance already carries the gap.
+    for (int32_t s = 1; s < nSeg; ++s) {
+        if (!segs[s].glyph && segs[s - 1].glyph &&
+            segs[s].len > 0 && g_hintText[segs[s].at] == ' ') {
+            ++segs[s].at;
+            --segs[s].len;
+        }
+    }
+    const float kGlyphSize = 0.028f;
+    // Advance = the glyph's compensated on-screen width (the
+    // aspect fix, 2026-11-08) + the gap after it.
+    const float kGlyphAdvance = BtnIconWidth(kGlyphSize) + 0.006f;
+    float w = kHintPadX * 2.0f;
+    for (int32_t s = 0; s < nSeg; ++s) {
+        if (segs[s].glyph) {
+            w += kGlyphAdvance;
+        } else if (segs[s].len > 0) {
+            w += kMenuK * kHintScale *
+                 CornerHintEmLen(g_hintText + segs[s].at,
+                                 segs[s].len);
+        }
+    }
+    GRAPHICS::DRAW_RECT(kHintBarX + w * 0.5f, kHintBarCY, w,
+                        kHintBarH, 0, 0, 0, kHintBgAlpha, false);
+    BtnIconsBeginSurface(24);
+    float cx = kHintBarX + kHintPadX;
+    char runBuf[sizeof(g_hintText)];
+    for (int32_t s = 0; s < nSeg; ++s) {
+        if (segs[s].glyph) {
+            BtnDrawIcon(segs[s].icon,
+                        cx + BtnIconWidth(kGlyphSize) * 0.5f,
+                        kHintBarCY, kGlyphSize, 1.0f);
+            cx += kGlyphAdvance;
+            continue;
+        }
+        if (segs[s].len <= 0) continue;
+        int32_t k = 0;
+        for (; k < segs[s].len; ++k)
+            runBuf[k] = g_hintText[segs[s].at + k];
+        runBuf[k] = '\0';
+        DrawText(runBuf, cx, kHintBarCY - 0.0117f, kHintScale,
+                 255, 255, 255);
+        cx += kMenuK * kHintScale *
+              CornerHintEmLen(runBuf, segs[s].len);
+    }
+    return true;
+}
 void CornerHintDraw() {
     if (g_hintFrame != g_frameNo || !g_hintText[0]) return;
+    if (CornerHintDrawIcons()) return;
     CornerHintExpand();
     const float w = kHintPadX * 2.0f +
                     kMenuK * kHintScale * CornerHintEm(g_hintDraw);
@@ -1018,8 +1175,9 @@ bool MenuRowIsSlider(int32_t page, int32_t row) {
             return !g_core.onDuty &&
                    (row == 0 || row == 1 || (row >= 2 && row <= 8));
         case 13: // Tools: radar + ALPR toggles, radar Mode /
-                 // Threshold / Units / Radius, DLS Stage + Config
-            return row <= 7;
+                 // Threshold / Units / Radius, DLS Stage (the
+                 // Config slider died with the tiers, Phase 4)
+            return row <= 6;
         case 15: // Dispatch: Available (toggle) + Frequency
                  // (cycle) adjust; the rest are readouts / A
             return row <= 1;
@@ -1198,6 +1356,13 @@ void DrawMenu() {
         for (int32_t i = 0; i < n && i < kMenuMaxDisplayRows; ++i)
             BackupMenuRow(i, labels[i], values[i]);
         BackupMenuFooter(line1);
+    } else if (g_menu.page == 29) {
+        title = "LSPDNX - MEGAPHONE";
+        const int32_t n = MegaphoneRowCount();
+        count = n;
+        for (int32_t i = 0; i < n && i < kMenuMaxDisplayRows; ++i)
+            MegaphoneRow(i, labels[i], values[i]);
+        MegaphoneFooter(line1);
     } else {
         // Defensive default: page 1 (DLS) is the only page that
         // can reach the draw without a family context of its own.
@@ -1320,8 +1485,22 @@ void DrawMenu() {
             DrawTextC("CHARACTER OPTIONS", cx, stripCY - 0.011f, 0.30f,
                       148, 166, 184);
         } else {
-            DrawMenuChip(x + chipSlot / 2.0f, stripCY, "LB");
-            DrawMenuChip(x + w - chipSlot / 2.0f, stripCY, "RB");
+            if (BtnIconsReady()) {
+                // The strip's end slots carry the real bumper
+                // art instead of the letter chips (his order,
+                // 2026-11-08: lb/rb at the top of the menu) —
+                // sized to the slot, so the strip's layout is
+                // untouched either way.
+                BtnIconsBeginSurface(32);
+                BtnDrawIcon(kBtnL, x + chipSlot / 2.0f, stripCY,
+                            0.026f, 1.0f);
+                BtnDrawIcon(kBtnR, x + w - chipSlot / 2.0f,
+                            stripCY, 0.026f, 1.0f);
+            } else {
+                DrawMenuChip(x + chipSlot / 2.0f, stripCY, "LB");
+                DrawMenuChip(x + w - chipSlot / 2.0f, stripCY,
+                             "RB");
+            }
             const float cellW = (w - 2.0f * chipSlot) / float(cycleCount);
             int32_t ci = 0;
             for (int32_t p = 0; p < kMenuPageCount; ++p) {

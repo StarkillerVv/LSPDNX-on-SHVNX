@@ -78,7 +78,8 @@ UNITS = [SHVNX + "/sdk/plugin_api.cpp", SHVNX + "/sdk/plugin_start.s",
          ROOT + "/src/callouts.cpp", ROOT + "/src/backup_pursuit.cpp",
          ROOT + "/src/dls.cpp", ROOT + "/src/dls_mem.cpp",
          ROOT + "/src/duty.cpp", ROOT + "/src/pullover.cpp",
-         ROOT + "/src/ped_menus.cpp", ROOT + "/src/menu.cpp"]
+         ROOT + "/src/ped_menus.cpp", ROOT + "/src/menu.cpp",
+         ROOT + "/src/btnicons.cpp", ROOT + "/src/megaphone.cpp"]
 
 LINK_ARGS = ["-nostdlib", "-nostartfiles", "-shared",
              "-Wl,-T," + LD, "-Wl,-Bsymbolic,-z,defs,--hash-style=both"]

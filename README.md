@@ -31,18 +31,19 @@ tick in one resident NRO.
 
 **Built.** The plugin is complete through every development phase
 below, including the hardening campaign. The source in this repository
-builds to the current build, **v0.9.3** — candidate `748260fb`
-(NRO 987,136 B): it compiles clean, passes the build's fingerprint
-and signature audits (5/5) and its boot self-test design (census 181,
-passed=8). On top of the deep gameplay audit (G-01 through G-14,
-closed at source level) and the v0.9.2 content it accumulates the
-DoorLock D-series fixes, the dispatch card returned to the game's
-original background, the traffic-stop flee/compliance replacement
-with its firearm persona model, the frisk illegal-carry discovery
-and the booking-confirmation headlight suppression. The post-v0.9
-audit programme — a scope-by-scope source review of everything
-accumulated since the frozen v0.9 candidate — is closed at
-source-review level.
+builds to the current build, **v0.9.4** — candidate `666acac1`
+(NRO 1,089,536 B, ModuleId `eaa9eab1`): it compiles clean and passes
+the build's fingerprint (5/5) and signature audits and post-build
+checks. On top of the v0.9.3 content it accumulates the Phase 4
+lighting migration — the SirenEditor config format with declared
+1-based stages, the tap/hold D-pad Left control scheme and 14
+embedded per-car defaults — the Megaphone menu page, real button
+glyphs on drawn surfaces, the siren engage/disengage and Breathe
+hold fixes, the final siren sound model (the game's own tones; the
+mod's tone layer was built, tested in source and removed again),
+and the menu-gate and prompt-suppression fixes. This release also
+bundles **SirenEditor** (see the release assets), the companion
+siren-behaviour editor plugin.
 
 **Hardware-tested.** Everything documented in
 [FEATURES.md](FEATURES.md) up to its pinned build, `71984a4b`
@@ -60,11 +61,12 @@ everything may work exactly as intended, including at the pin.
 **Not tested yet.** Everything accumulated since `71984a4b` — the
 self-test state fix, the persisted-data hardening, the G-series
 audit fixes and the custody-booking fix (frozen as candidate
-`9a992f69`), and all of the v0.9.2 and v0.9.3 content above — has
-**not** been run on hardware. The source reviews are complete
-(the post-v0.9 audit programme closed at source-review level);
-cumulative hardware acceptance is HOLD and awaits the consolidated
-Switch pass (the `9a992f69` checklist is in
+`9a992f69`), and all of the v0.9.2, v0.9.3 and v0.9.4 content
+above — has **not** completed its run on hardware. Individual
+pieces have been booted and reported on since (the Phase 4 line
+boots and plays; gameplay fixes are still being worked through),
+but cumulative hardware acceptance is HOLD and awaits the
+consolidated Switch pass (the `9a992f69` checklist is in
 `docs/testing/WEEKEND-ACCEPTANCE-SHEET.md`). Rare branches that cannot be
 deliberately staged are recorded as NOT FORCED — untested, never
 counted as passed.

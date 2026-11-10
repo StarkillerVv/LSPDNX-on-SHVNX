@@ -11,7 +11,11 @@
 
 constexpr float kMenuK = 0.034f;
 constexpr int32_t kMenuRows = 4; // the duty flow page's row count
-constexpr int32_t kMenuPageCount = 25; // pages 0..24 (2, 7 retired;
+constexpr int32_t kMenuPageCount = 30; // pages 0..29 (2, 7 retired;
+                                       // 25..28 the parked EUP
+                                       // locker pages; 29 =
+                                       // Megaphone, the main
+                                       // menu's last page)
 
 using ReportBuf = StrBufT<2048>;
 
@@ -37,7 +41,9 @@ struct MenuUi {
                       // vehicle scene replaced it — the number is
                       // retired, never reassigned. Page 7 was the
                       // Driver subpage; section 25 retired it the
-                      // same way.)
+                      // same way. Page 29 is the Megaphone page:
+                      // family 0 like Scene / Tools / Dispatch,
+                      // the main menu cycle's last page.)
     int32_t nextUp = 0, nextDown = 0, nextLeft = 0, nextRight = 0;
     // The Questions subpage's return target (section 26
     // amendment, 2026-10-19): page 23 opens from TWO menus —
@@ -115,6 +121,10 @@ extern SceneState g_scene;
 
 int32_t MenuFamilyOf(int32_t page);
 bool MenuPageInMenu(int32_t page);
+// The Megaphone page (29) hooks live in megaphone.h — page
+// 29 is a thin caller into the dedicated megaphone subsystem
+// (StarkillerVv's future-proof addendum, 2026-11-09), like
+// the other per-domain hooks in their domain headers above.
 void MenuCaptureInput();
 float MenuTextEm(const char* s);
 float MenuFitScale(const char* s, float base, float budget);

@@ -13,7 +13,7 @@
 // Everything AFTER the cuffs (Arrest Manager 2025 depth, adapted
 // in the prep): secured -> moved -> seated/transported ->
 // booked. The cuffing itself is LSPDFR's own architecture —
-// the original's shipped recipe (the original's STP_ARREST):
+// the original's shipped recipe (traffic.sc's STP_ARREST):
 // TASK_HANDS_UP + SET_ENABLE_HANDCUFFS + our own cuffed state
 // in the list below. The native arrest task stays banned (it
 // crashed the game on hardware, 2026-10-16); it is never

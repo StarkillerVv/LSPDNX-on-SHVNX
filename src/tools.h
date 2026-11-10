@@ -20,8 +20,8 @@ bool ToolsRadarSelfTest();
 const char* ToolsAlprFlagText(int32_t flag);
 Vehicle ToolsFlaggedVehicle();
 
-void ToolsPack(const int32_t v[6], uint32_t (&w)[8]);
-void ToolsUnpack(const uint32_t (&w)[8], int32_t v[6]);
+void ToolsPack(const int32_t v[7], uint32_t (&w)[8]);
+void ToolsUnpack(const uint32_t (&w)[8], int32_t v[7]);
 
 struct ToolsRead {
     char plate[16];

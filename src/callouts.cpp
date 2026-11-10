@@ -4896,7 +4896,7 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
                         ChoreoSlotReleased(s, r.slot))
                         continue;
                     // Shipped-script arguments (Prologue1.sc):
-                    // blends -1.0 / 1.0 in enum terms
+                    // blends -1.0 / 1.0 in original enum terms
                     // ride as 8.0 / -8.0 floats here per the
                     // tree's TASK_PLAY_ANIM calls; playback
                     // flags from the row (USE_PHYSICS |

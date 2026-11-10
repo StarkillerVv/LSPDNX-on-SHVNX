@@ -72,34 +72,42 @@ int32_t ToolsSanitizeRadius(int32_t v) {
     if (v > 100) v = 100;
     return (v + 2) / 5 * 5;
 }
-void ToolsPack(const int32_t v[6], uint32_t (&w)[8]) {
+void ToolsPack(const int32_t v[7], uint32_t (&w)[8]) {
     for (auto& x : w) x = 0;
-    for (int32_t i = 0; i < 6; ++i) w[i] = uint32_t(v[i]);
+    for (int32_t i = 0; i < 7; ++i) w[i] = uint32_t(v[i]);
 }
-void ToolsUnpack(const uint32_t (&w)[8], int32_t v[6]) {
-    for (int32_t i = 0; i < 6; ++i) v[i] = int32_t(w[i]);
+void ToolsUnpack(const uint32_t (&w)[8], int32_t v[7]) {
+    for (int32_t i = 0; i < 7; ++i) v[i] = int32_t(w[i]);
     v[0] = v[0] ? 1 : 0;
     v[1] = v[1] ? 1 : 0;
     if (v[2] < 0 || v[2] > 3) v[2] = 0;
     v[3] = ToolsSanitizeThresh(v[3]);
     v[4] = v[4] ? 1 : 0;
     v[5] = ToolsSanitizeRadius(v[5]);
+    // Word 6 = the DLS master switch's OFF marker (2026-11-01):
+    // zero — every record written before the field existed, and
+    // every fresh record — decodes as DLS On, the default.
+    v[6] = v[6] ? 1 : 0;
 }
 ToolsStore* g_toolsStore = nullptr;
 bool ToolsStoreSelfTest() {
-    const int32_t in[6] = {1, 0, 2, 115, 1, 85};
+    const int32_t in[7] = {1, 0, 2, 115, 1, 85, 1};
     uint32_t w[8];
     ToolsPack(in, w);
-    int32_t out[6];
+    int32_t out[7];
     ToolsUnpack(w, out);
-    for (int32_t i = 0; i < 6; ++i)
+    for (int32_t i = 0; i < 7; ++i)
         if (out[i] != in[i]) return false;
     // Migration: a pre-amendment record (word 5 = 0) loads the
-    // radius default and leaves the other words untouched.
+    // radius default and leaves the other words untouched. The
+    // same record shape predates the DLS switch: its word 6 is
+    // zero, which must decode as DLS On (lv[6] == 0 = not off) —
+    // the v0.9.3 tools file loads with DLS enabled.
     uint32_t legacy[8] = {1, 1, 0, 70, 0, 0, 0, 0};
-    int32_t lv[6];
+    int32_t lv[7];
     ToolsUnpack(legacy, lv);
-    if (lv[5] != 70 || lv[0] != 1 || lv[3] != 70) return false;
+    if (lv[5] != 70 || lv[0] != 1 || lv[3] != 70 || lv[6] != 0)
+        return false;
     return ToolsSanitizeThresh(73) == 75 && ToolsSanitizeThresh(3) == 5 &&
            ToolsSanitizeThresh(999) == 200 &&
            ToolsSanitizeRadius(0) == 70 && ToolsSanitizeRadius(7) == 10 &&
@@ -961,7 +969,11 @@ void ToolsAlprScan(Vehicle cruiser, int32_t now, Vector3 cp) {
         const int32_t flag = ToolsAlprFlagFor(slot, existed >= 0);
         g_vehRecs[slot].alprReadAt = now; // the dedupe stamp
         ++g_toolsLog.reads;
-        ToolsTickerPush(plate, flag, q, now);
+        // Display only (his order, 2026-11-08): clear reads
+        // (flag == 0, the green chip) never enter the ticker —
+        // only flagged plates appear on screen. The read still
+        // counts, stamps and blips exactly as before.
+        if (flag != 0) ToolsTickerPush(plate, flag, q, now);
         ToolsBeep(false); // a read blips, hit or clear
         if (flag == 0) continue;
         ++g_toolsLog.hits;

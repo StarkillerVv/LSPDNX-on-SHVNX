@@ -5,7 +5,7 @@
 // locker-room duty points, the Police Locker (the restored
 // original uniform selection), and a vehicle selection scene
 // at the garage (PHASE4-DUTYFLOW.md).
-// Built from scratch on the LSPDFR 0.4.9 decompilation's architecture:
+// From-scratch rewrite on the LSPDFR 0.4.9 decompilation's architecture:
 // core state + custom-native API + stored personas + data tables +
 // locker-room duty with a civilian character snapshot, station /
 // agency / loadout selection, and context menus.
@@ -49,6 +49,7 @@
 #include "duty.h"
 #include "doorlock.h"
 #include "dls_mem.h"
+#include "btnicons.h"
 
 
 // Phone controls (PAD ids): D-pad Up doubles as the phone button, so the
@@ -413,7 +414,7 @@ CpStore* g_cpStore = nullptr;
 // record outside is dropped at load). The layout is frozen: a
 // future return of the outfits reads these files unchanged.
 // The 2026-10-19 restore of the outfit selection (StarkillerVv)
-// brought back the ORIGINAL LSPDNX (original) selection —
+// brought back the ORIGINAL LSPDNX (original-era) selection —
 // NOT this catalog — and the original persisted nothing, so
 // this store stays dormant exactly as shipped (PHASE4-
 // DUTYFLOW.md §2.3).
@@ -423,15 +424,15 @@ CpStore* g_cpStore = nullptr;
 OutfitStore* g_outfitStore = nullptr;
 
 // ---------- uniform selection (the original LSPDNX, restored 2026-10-19) -----
-// The original build's outfit selection (StarkillerVv's
+// The original-era build's outfit selection (StarkillerVv's
 // correction, 2026-10-19 17:01: "No.. not lspdfr, lspdnx"),
 // recovered from the final original tree
 // (~/workspace/lspdfr-nx/upstream/source, = reference/
-// original-build) and converted by tools/gen_uniform_tables.py
+// last-sc-build) and converted by tools/gen_uniform_tables.py
 // into src/uniform_tables.h. PHASE4-DUTYFLOW.md §2.3 carries
 // the full recovery record (§2.3). In the original:
 //   * the Duty tab's "Duty Uniform" row opened a character
-//     creator (the original LSPDNX_CHAR_*): agency x gender picked
+//     creator (duty.sc LSPDNX_CHAR_*): agency x gender picked
 //     one of 9 uniform ped models (the LSPDNX_UNIFORM_MODEL
 //     picker), and seven sliders dressed it — Top (JBIB),
 //     Head, Arms, Accessories, Gear, Insignia, Props — each
@@ -453,7 +454,7 @@ OutfitStore* g_outfitStore = nullptr;
 // Outfit = the uniform model (Default = no override, the
 // shipped character flow), then the seven sliders in the
 // creator's own order after Top. The state below mirrors the
-// original's globals one for one (defaults from the original).
+// original's globals one for one (defaults from globals.sc).
 CharLookState g_charLook;
 
 // The model's live drawable count for one slot (the count
@@ -825,7 +826,8 @@ void NotifyStage(const char* text) {
         HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, true);
     g_stageFeedPosted = true;
 }
-// Mute/unmute feed (the D-pad Left hold toggle in DlsTick): the
+// Mute/unmute feed (the mute toggle in DlsTick — hold D-pad
+// Down, or hold D-pad Left while the DLS setting is Off): the
 // same single-instance rule, with the mute feed's OWN handle.
 // "Siren muted" and "Siren sound on" are posted ONLY through
 // here, so each new toggle retires the previous line before
@@ -840,6 +842,23 @@ void NotifyMute(const char* text) {
     g_muteFeedHandle =
         HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, true);
     g_muteFeedPosted = true;
+}
+// Tone feed (ELS-way tone selection in DlsTick — D-pad Down
+// tap steps and burst auto-reverts): the same single-instance
+// rule, with the tone feed's OWN handle, in the same
+// bottom-left family as the stage and mute lines (his
+// single-helptext rule: one line at a time, each new tone
+// line retires the previous one in place).
+int32_t g_toneFeedHandle = 0;
+bool g_toneFeedPosted = false;
+void NotifyTone(const char* text) {
+    if (g_toneFeedPosted && ThefeedRemoveReady())
+        HUD::THEFEED_REMOVE_ITEM(g_toneFeedHandle);
+    HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
+    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
+    g_toneFeedHandle =
+        HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, true);
+    g_toneFeedPosted = true;
 }
 int RoundToInt(float v) { return int(v + (v >= 0.0f ? 0.5f : -0.5f)); }
 
@@ -1358,7 +1377,7 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.9.3"; // his version
+constexpr const char* kWelcomeVersion = "v0.9.4"; // his version
 // designation (2026-10-29): the frozen v0.9 candidate is the
 // release of record; this update is 0.9.1, shown on the welcome
 // home page as the badge in WelcomeBuildPanel (his order).
@@ -1508,6 +1527,23 @@ void WlText(int32_t kind, const char* text, float x, float y,
     it.r = r; it.g = g; it.b = b; it.a = 255;
 }
 
+// The controls table's bind column: the item builder places
+// the bind texts here and the icon pass (WelcomeDrawBindIcons)
+// starts its glyph sequences at the same x — one constant, so
+// the text and glyph layouts can never drift apart.
+constexpr float kWelcomeBindX = 0.545f;
+
+// The controls table's row geometry, shared the same way:
+// the item builder (WelcomeBuildPanel) places each row's
+// texts at kWelcomeRowY0 + i * kWelcomeRowStep and the icon
+// pass centres its glyphs on the same lines. The step grew
+// 0.052 -> 0.055 with the glyphs' aspect fix (2026-11-08,
+// "welcome page can be taller np"); the last row's line is
+// then 0.330 + 6 * 0.055 = 0.660, still clear of the duty
+// line at 0.694.
+constexpr float kWelcomeRowY0 = 0.330f;
+constexpr float kWelcomeRowStep = 0.055f;
+
 // Builds the draw list once (idempotent). Geometry is the menu
 // family's: chrome-blue band (32,98,170) with the light-blue
 // hairline (140,200,255), labels (225,232,238), values
@@ -1528,7 +1564,7 @@ int32_t WelcomeBuildPanel() {
     // fits cleanly — structure, content and the 30-element
     // census are unchanged.
     const float x0 = 0.190f, w = 0.620f, cx = 0.500f, top = 0.130f;
-    const float labelX = x0 + 0.014f, bindX = 0.545f;
+    const float labelX = x0 + 0.014f;
     // Backdrop: the whole screen dimmed behind the panel.
     WlRect(0, 0.5f, 0.5f, 1.0f, 1.0f, 4, 6, 10, 190);
     // Panel body + title band (sprite-or-rect).
@@ -1575,14 +1611,15 @@ int32_t WelcomeBuildPanel() {
     // Controls table.
     for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
         const WlRow& row = kWelcomeRows[i];
-        const float y = 0.330f + float(i) * 0.052f;
+        const float y = kWelcomeRowY0 + float(i) * kWelcomeRowStep;
         WlText(1, row.label, labelX, y, 0.36f, 225, 232, 238);
         if (row.note)
             WlText(1, row.note,
                    labelX + MenuTextEm(row.label) * kMenuK * 0.36f +
                        0.008f,
                    y, 0.36f, 148, 166, 184);
-        WlText(1, row.bind, bindX, y, 0.36f, 170, 195, 220);
+        WlText(1, row.bind, kWelcomeBindX, y, 0.36f, 170, 195,
+               220);
     }
     // Duty line (his words) + the verbatim skip line + the bar.
     WlText(2,
@@ -1605,6 +1642,51 @@ int32_t WelcomeBuildPanel() {
     return g_welcomeItemCount;
 }
 
+// The icon pass's half of the controls table (btnicons): the
+// bind items stay in the draw list verbatim — the boot
+// self-test censuses them there (WelcomeSelfTest's sawBind) —
+// so the swap is a DRAW-time decision: with the glyphs ready,
+// a bind item whose string parses fully into icons is skipped
+// in WelcomeDraw and its glyphs are drawn by
+// WelcomeDrawBindIcons after the item pass. A bind that does
+// not parse keeps its text even in icon mode.
+bool WelcomeBindUseIcons(const char* text) {
+    if (!text) return false;
+    for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
+        if (text != kWelcomeRows[i].bind) continue;
+        BtnIcon icons[4];
+        return BtnParseBind(text, icons, 4) > 0;
+    }
+    return false;
+}
+
+// The controls table's binds as glyph sequences (his order,
+// 2026-11-08), starting at the bind column and centred on
+// each row's text line (the corner hint's calibration: text
+// at scale s sits centred 0.0334 x s under its draw y; the
+// rows draw at 0.36, so the centre is y + 0.0120).
+void WelcomeDrawBindIcons() {
+    BtnIconsBeginSurface(0);
+    // Glyph height 0.037 (0.034 before the aspect fix); the
+    // sequence advances by the glyphs' compensated on-screen
+    // width plus the same 0.006 gap the flat layout used.
+    const float kGlyphH = 0.037f;
+    const float kGlyphW = BtnIconWidth(kGlyphH);
+    for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
+        const WlRow& row = kWelcomeRows[i];
+        BtnIcon icons[4];
+        const int32_t n = BtnParseBind(row.bind, icons, 4);
+        if (n <= 0) continue;
+        const float cy = kWelcomeRowY0 + float(i) * kWelcomeRowStep +
+                         0.0120f;
+        for (int32_t k = 0; k < n; ++k)
+            BtnDrawIcon(icons[k],
+                        kWelcomeBindX + kGlyphW * 0.5f +
+                            float(k) * (kGlyphW + 0.006f),
+                        cy, kGlyphH, 1.0f);
+    }
+}
+
 void WelcomeDraw(float frac) {
     const bool txd = g_cn.drawSprite &&
                      GRAPHICS::HAS_STREAMED_TEXTURE_DICT_LOADED(
@@ -1617,6 +1699,9 @@ void WelcomeDraw(float frac) {
                                     it.g, it.b, it.a, false);
                 break;
             case 1:
+                if (BtnIconsReady() &&
+                    WelcomeBindUseIcons(it.text))
+                    break; // drawn as glyphs after the pass
                 DrawText(it.text, it.x, it.y, it.scale, it.r, it.g,
                          it.b);
                 break;
@@ -1653,6 +1738,7 @@ void WelcomeDraw(float frac) {
             default: break;
         }
     }
+    if (BtnIconsReady()) WelcomeDrawBindIcons();
 }
 
 // Runs at the top of Run()'s loop, before every input consumer.
@@ -2025,6 +2111,16 @@ void Run() {
         ApplyPendingAgency();
         ApplyPendingDuty();
         DutyStageTick();
+        // Button icons (btnicons.cpp): the one texture-load
+        // attempt rides the first tick with a live player; the
+        // call latches its verdict, so this is a flag read on
+        // every later frame. Every icon surface keys off
+        // BtnIconsReady() — a failed attempt is a session in
+        // text mode, nothing else changes.
+        {
+            Ped ped = 0;
+            if (PlayerReady(ped)) BtnIconsEnsureLoaded();
+        }
         if (g_core.recoveryPending && g_core.dutyStage == 0) {
             Ped ped = 0;
             if (PlayerReady(ped)) {
