@@ -202,9 +202,12 @@ SD card. It contains everything below, laid out in place.
    that slot.
 5. Launch GTA V. LSPDNX keeps its settings and records in
    `switch/gtav-scripthook/settings/`, namespaced per plugin;
-   optional per-car DLS configs (`dls-<model>.xml`) go in the
-   SirenEditor/LSPDNX settings folder and override the embedded
-   defaults.
+   optional per-car DLS configs go in LSPDNX's own settings folder,
+   `switch/gtav-scripthook/settings/lspdnx/`, named exactly
+   `dls-<model>.xml` (e.g. `dls-police.xml`) — they override the
+   embedded defaults. SirenEditor's exports live in its own folder,
+   `settings/SirenEditor/`; copy the file over and rename it to
+   that form.
 
 ## Uninstall
 
@@ -227,6 +230,12 @@ settings, personas and court records live in
 for a completely clean removal, or keep it — a later reinstall
 picks everything back up. Your game save is never touched either
 way.
+
+SirenEditor keeps its own settings and log in
+`switch/gtav-scripthook/settings/SirenEditor/` — delete that folder
+too if you want the editor's saved configs gone. The siren loader
+also keeps a log folder, `siren-subsdk6/`, at the card root —
+delete it as well for a completely clean removal.
 
 ## Documentation
 
