@@ -130,11 +130,15 @@ open, the game never sees the bumpers, D-pad, A or B.
   partner, services, auto-panic, and the pursuit system.
 - **Phase 7 — World systems** ✅. Traffic Manager scenes and DUI
   checkpoints, DoorLock, Better EMS, welcome screen and menu chrome.
-- **Phase 8 — Hardening (current)** 🔧. The `main.cpp` split into 15
+- **Phase 8 — Hardening** ✅. The `main.cpp` split into 15
   units, the dependency-graph campaign (every gate byte-identical to
-  the shipped baseline), and the deep gameplay audit (G-01 → G-14)
-  closed at source level. Output: the frozen candidate `9a992f69`,
-  awaiting the consolidated Switch pass that promotes it.
+  the shipped baseline), and the deep gameplay audit (G-01 → G-14),
+  closed at source level on 2026-10-30. Its output, the frozen
+  candidate `9a992f69`, is preserved as the last G-audited snapshot;
+  it was never promoted as-is — the line continued through v0.9.3
+  to the v0.9.4 release. Current work is the PC-parity fix queue:
+  the pursuit, custody and traffic gaps ranked against LSPDFR 0.4.9
+  and its addon set.
 
 ## Repository structure
 
