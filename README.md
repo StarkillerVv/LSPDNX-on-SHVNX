@@ -81,19 +81,36 @@ The full, line-by-line feature list with hardware status per item is in
 
 ## Controls
 
+**Menus**
+
+| Input | Action |
+| --- | --- |
+| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_up.png" width="30" alt="D-pad Up"> | Main menu (Scene · Tools · Dispatch) |
+| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> | Backup menu |
+| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> (during a stop) | Pullover menu |
+| <img src="docs/images/buttons/dpad_up.png" width="30" alt="D-pad Up"> (on duty) | CompuTeLink computer |
+
+**At a person or a vehicle**
+
 | Input | Action |
 | --- | --- |
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> at a station duty point | Open the Police Locker / go on or off duty |
-| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_up.png" width="30" alt="D-pad Up"> | Main menu (Scene · Tools · Dispatch) |
-| <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> at the driver's window | Traffic Stop menu |
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> at a ped | Ped menu — Stop The Ped (speak, detain, frisk, custody…) |
-| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> (during a stop) | Pullover menu |
+| <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> at the driver's window | Traffic Stop menu |
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> + <img src="docs/images/buttons/a.png" width="30" alt="A"> (by a vehicle) | Vehicle menu — tow, insurance, compartments, search |
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> (while sprinting at a fleeing ped) | Tackle |
-| <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> | Backup menu |
+
+**Callouts**
+
+| Input | Action |
+| --- | --- |
 | <img src="docs/images/buttons/a.png" width="30" alt="A"> / <img src="docs/images/buttons/b.png" width="30" alt="B"> on a dispatch card | Accept / refuse a callout |
-| <img src="docs/images/buttons/dpad_up.png" width="30" alt="D-pad Up"> (on duty) | CompuTeLink computer |
-| Tap <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> (in a patrol car) | Siren on / cycle stage |
+
+**Siren and tones** (in a patrol car)
+
+| Input | Action |
+| --- | --- |
+| Tap <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> | Siren on / cycle stage |
 | Hold <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> | Siren off |
 | Hold <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> | Mute toggle |
 | Tap <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> | Cycle tone (Wail → Yelp → Priority → Wail) |
