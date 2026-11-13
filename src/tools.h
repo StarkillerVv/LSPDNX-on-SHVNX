@@ -11,7 +11,7 @@ struct ToolsStore;
 
 constexpr bool kToolsDrawsOffForCr03Test = false;
 constexpr uint32_t kStoreTagTools = 0x4C585039u;    // LXP9
-constexpr int32_t kToolsDlsBase = 6;
+constexpr int32_t kToolsDlsBase = 7;
 constexpr int32_t kToolsCaptureCap = 4;
 
 bool ToolsStoreSelfTest();
@@ -20,8 +20,8 @@ bool ToolsRadarSelfTest();
 const char* ToolsAlprFlagText(int32_t flag);
 Vehicle ToolsFlaggedVehicle();
 
-void ToolsPack(const int32_t v[7], uint32_t (&w)[8]);
-void ToolsUnpack(const uint32_t (&w)[8], int32_t v[7]);
+void ToolsPack(const int32_t v[8], uint32_t (&w)[8]);
+void ToolsUnpack(const uint32_t (&w)[8], int32_t v[8]);
 
 struct ToolsRead {
     char plate[16];
@@ -45,6 +45,10 @@ struct ToolsState {
     // the state the poll cached.
     int32_t pollAt;
     bool ctxLive; // the poll's last ToolsContext verdict
+    bool gunLive; // the poll's speedgun-context verdict
+                  // (VST-14): the shared readout draws for
+                  // the gun only while this stands, so a
+                  // seated officer sees no frozen gun line
     // radar
     Vehicle targetVeh;
     int32_t targetSpeed; // display units

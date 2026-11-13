@@ -437,6 +437,7 @@ void CalloutStrCpy(char* dst, int32_t cap, const char* src);
 int32_t CalloutRand(int32_t lo, int32_t hi);
 Ped CalloutRolePed(int32_t role);
 bool CalloutNameHas(const char* name, const char* needle);
+int32_t CalloutFindCitation(const char* n1, const char* n2);
 bool CalloutPedOwned(Ped ped);
 bool CalloutVehOwned(Vehicle veh);
 void BlipGraveyardTick();

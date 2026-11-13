@@ -2885,7 +2885,7 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
 }
 
 // --- the Vehicle page (page 5) and its rows ---
-constexpr int32_t kVehicleMenuRows = 3;
+constexpr int32_t kVehicleMenuRows = 4;
 int32_t VehicleMenuRowCount() { return kVehicleMenuRows; }
 void StopServiceRowValue(int32_t kind, StrBuf& value) {
     if (g_svc.stage == kSvcNone)
@@ -2896,6 +2896,85 @@ void StopServiceRowValue(int32_t kind, StrBuf& value) {
         value.Add("Departing");
     else
         value.Add("En route");
+}
+// The bound car's ticketed state for the Parking Ticket
+// row's value: lookup only — rendering a row never creates
+// the record (activation resolves it the plates way instead).
+bool VehBoundTicketed() {
+    const Vehicle v = g_vehBind.veh;
+    if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) return false;
+    char plate[16];
+    plate[0] = '\0';
+    if (!VehPlateOf(v, plate, int32_t(sizeof(plate)))) return false;
+    const int32_t slot = VehRecFind(plate);
+    return slot >= 0 && g_vehRecs[slot].vehTicketed;
+}
+// Parking Ticket (VST-09, option A — auto-pick): one press
+// files the generic parking citation on the bound car,
+// through the callout scene's own filing block (kCoActTicketVeh
+// in callouts.cpp) lifted onto the Vehicle page: resolve the
+// plate's record, take CalloutFindCitation("Parking",
+// "Parked"), file with RecFileCitation on the owner's seed.
+// The fallbacks are the callout's, word for word: no owner
+// seed -> the windshield line; the durable filing refused ->
+// "Citation not filed." and the car stays unticketed, so the
+// row can be tried again. A filed (or windshield) ticket
+// marks the record, and the row then refuses a second ticket
+// this session (PC's vehiclesTicketedForParking). Guards
+// ahead of the filing, PC translated: the live stop's car is
+// refused (the stop's own Issue Ticket is the verb there),
+// and emergency models are exempt — VehicleModelKey's fleet
+// table, the test ToolsEmergencyVehicle gates on. No
+// notepad/anim in v1 (unproven on this port; the callout
+// precedent files by feed notification alone).
+void VehParkingTicket() {
+    const Vehicle v = g_vehBind.veh;
+    if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) {
+        Notify("Ticket unavailable");
+        return;
+    }
+    if (VehBindCoupled()) {
+        Notify("Use Issue Ticket on the stop for this car");
+        return;
+    }
+    if (VehicleModelKey(uint32_t(ENTITY::GET_ENTITY_MODEL(v)))) {
+        Notify("Emergency vehicle - exempt");
+        return;
+    }
+    char plate[16];
+    plate[0] = '\0';
+    if (!VehPlateOf(v, plate, int32_t(sizeof(plate)))) {
+        // No plate, no record: the ticket can only be the
+        // windshield kind, and with no record to mark, the
+        // session cannot remember it either.
+        Notify("Ticket written on the windshield.");
+        StopLogCp("ticket=parking windshield noplate");
+        return;
+    }
+    VehRec& rec = g_vehRecs[VehRecSlotFor(
+        plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)))];
+    if (rec.vehTicketed) {
+        Notify("You have already given that vehicle a parking ticket");
+        return;
+    }
+    const int32_t idx = CalloutFindCitation("Parking", "Parked");
+    if (idx >= 0 && rec.ownerSeed) {
+        if (RecFileCitation(rec.ownerSeed, idx, -1)) {
+            rec.vehTicketed = true;
+            Notify("Ticket filed on the vehicle owner.");
+            StopLogCp("ticket=parking filed");
+        } else {
+            // The callout's G-09 Shape B wording: the durable
+            // filing refused — reported plainly, never as a
+            // windshield ticket, and the car stays unticketed.
+            Notify("Citation not filed.");
+            StopLogCp("ticket=parking refused");
+        }
+    } else {
+        rec.vehTicketed = true;
+        Notify("Ticket written on the windshield.");
+        StopLogCp("ticket=parking windshield");
+    }
 }
 void VehicleMenuRow(int32_t row, const char*& label, StrBuf& value) {
     switch (row) {
@@ -2913,6 +2992,10 @@ void VehicleMenuRow(int32_t row, const char*& label, StrBuf& value) {
             label = "Tow Service";
             StopServiceRowValue(1, value);
             break;
+        case 3:
+            label = "Parking Ticket";
+            value.Add(VehBoundTicketed() ? "Filed" : "Issue");
+            break;
         default:
             label = "Vehicle Insurance";
             StopServiceRowValue(2, value);
@@ -2927,6 +3010,8 @@ void VehicleMenuActivateRow(int32_t row) {
         VehServiceRequest(1);
     } else if (row == 2) {
         VehServiceRequest(2);
+    } else if (row == 3) {
+        VehParkingTicket();
     }
 }
 void VehicleMenuFooter(StrBuf& out) {

@@ -14,6 +14,32 @@ piece carries its own report in `docs/`. This release also bundles
 cumulative hardware acceptance still HOLD — gameplay fixes are
 being worked through, and this is a pre-release.
 
+**Refreshed 2026-11-13 — same version, new build.** The release
+assets were replaced with build `cb95a0cd` (1,097,728 B, ModuleId
+`269eb0c5`), which stacks the parity-audit gameplay fix queue on
+top of the original v0.9.4 build:
+
+- **PUR-14** — a callout scene ending no longer terminates a live
+  pursuit; the pursuit-end path now carries an origin guard.
+- **CUS-11** — prison-guard handover fixed: both booking sites run
+  the full release sequence and the pair walks away at fade-in.
+- **Mimic Side re-wire** — the row now flips the live formation
+  mid-stop, matching the PC originals' live behaviour.
+- **Parking Ticket** — new Vehicle menu action filing through the
+  shared citation path and the CompuTeLink parking offences.
+- **Speedgun (VST-14)** — on-foot speed check on the Tools page,
+  sharing the radar's readout and capture machinery.
+- **PUR-02** — multi-suspect pursuits: up to 4 suspects, per-suspect
+  state with a shared pursuit shell, first-latched primary, charges
+  filed once at the final suspect; same-scene joins only.
+
+Reports: `docs/reports/PUR14-GUARD-REPORT.md`,
+`docs/reports/CUS11-HANDOVER-REPORT.md`,
+`docs/reports/MIMIC-SIDE-REWIRE-REPORT.md`,
+`docs/reports/PARKING-TICKET-REPORT.md`,
+`docs/reports/SPEEDGUN-REPORT.md`,
+`docs/reports/PUR02-MULTI-SUSPECT-REPORT.md`.
+
 - **Phase 4 — SirenEditor config format.** LSPDNX lighting now
   reads the SirenEditor format: stages are declared per config and
   truly 1-based, cars boot with the siren OFF, tap D-pad Left turns

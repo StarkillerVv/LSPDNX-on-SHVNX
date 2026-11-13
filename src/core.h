@@ -575,13 +575,20 @@ struct ToolsStore {
     // it — and a store with no record at all both mean DLS On,
     // the default. 0 = DLS enabled, 1 = DLS off (stock siren).
     int32_t dlsOff = 0;
+    // The Speedgun switch (VST-14, prep 4): word 7, the last
+    // spare word — zero in every record written before the
+    // field existed decodes as Off (0 = gun off, 1 = gun on).
+    // The gun and the radar are never on together: the Tools
+    // rows keep that invariant (they share the sweep state
+    // and the readout slot).
+    int32_t speedgunOn = 0;
     bool hadRecord = false;
     ToolsStore()
         : store(kStoreTagTools, 1, "tools-a.bin", "tools-b.bin") {}
     void Load() {
         uint32_t w[8];
         if (!store.Load(w)) return;
-        int32_t v[7];
+        int32_t v[8];
         ToolsUnpack(w, v);
         radarOn = v[0];
         alprOn = v[1];
@@ -590,11 +597,13 @@ struct ToolsStore {
         radarUnits = v[4];
         radarRadius = v[5];
         dlsOff = v[6];
+        speedgunOn = v[7];
         hadRecord = true;
     }
     void Save() {
-        const int32_t v[7] = {radarOn, alprOn, radarMode, radarThresh,
-                              radarUnits, radarRadius, dlsOff};
+        const int32_t v[8] = {radarOn, alprOn, radarMode, radarThresh,
+                              radarUnits, radarRadius, dlsOff,
+                              speedgunOn};
         uint32_t w[8];
         ToolsPack(v, w);
         store.Save(w);

@@ -1595,7 +1595,8 @@ int32_t CustodyCellsContext(Ped officer) {
 // -> the placement lands under the black -> booking writes
 // through CustodyBookRecord -> fade in. The record check runs
 // BEFORE the fade, so a prisoner is never handed into a void.
-// After a guard booking the pair stays at the dropoff (the
+// After a guard booking the pair walks away behind the car
+// at the fade-in (CUS-11) but stays the machine's (the
 // guard in the prisoner's own relationship group, so nobody
 // fights) until the officer leaves or a minute passes; a cells
 // prisoner stays frozen in the cell until the officer leaves
@@ -1785,6 +1786,69 @@ void CustodyBookCellsPlace() {
     g_book.stage = kBookHold;
     g_book.at = MISC::GET_GAME_TIMER() + 700;
 }
+// The full release sequence every other custody release
+// uses (CustodyClearEntry, the transport legs): tasks
+// cleared, the keep-task and event-blocking latches
+// dropped, then the hand-back. Both booking release sites
+// go through this (CUS-11 Part 1): placement latched
+// keep-task + event-blocking on the guard, so a bare
+// SET_PED_AS_NO_LONGER_NEEDED left both set with the face
+// task still live and the pair stood at the dropoff
+// indefinitely.
+void CustodyBookReleasePed(Ped ped) {
+    if (!ped || !ENTITY::DOES_ENTITY_EXIST(ped)) return;
+    ProbeStopNatives();
+    if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(ped);
+    if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(ped, false);
+    if (g_sn.blockEvents)
+        PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, false);
+    if (g_sn.pedDone) {
+        Ped p = ped;
+        ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
+    }
+}
+// CUS-11 Part 2: at the fade-in the booked pair walks away
+// behind the booking vehicle instead of standing face to
+// face until the keeper window ends — PC Arrest Manager's
+// Jailer pattern (suspectOutOfCar: suspect to
+// RelativeBack*8 at 1.4 m/s, guard to *9 at 1.5 m/s).
+// Targets are captured from g_book.veh while it is still
+// the booking vehicle; the face tasks are cleared first
+// (the tree's clear-then-issue shape, custody.cpp:385),
+// and the guard keeps his mission-entity + keep-task
+// latches through the walk so the game cannot steal the
+// task — the release sequence drops them at cleanup. A
+// dead vehicle handle or a probe miss skips the walk for
+// this booking; the keeper window and its release are
+// unchanged either way.
+void CustodyBookWalkAway() {
+    if (g_book.mode != 0) return;
+    if (!g_book.veh || !ENTITY::DOES_ENTITY_EXIST(g_book.veh))
+        return;
+    ProbeStopNatives();
+    ProbeCustodyNatives();
+    if (!g_sn.offset || !g_cun.goToCoord) return;
+    const Vector3 backPrisoner =
+        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+            g_book.veh, MakeVec(0.0f, -8.0f, 0.0f));
+    const Vector3 backGuard =
+        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+            g_book.veh, MakeVec(0.0f, -9.0f, 0.0f));
+    if (g_book.prisoner &&
+        ENTITY::DOES_ENTITY_EXIST(g_book.prisoner)) {
+        if (g_sn.clearTasks)
+            TASK::CLEAR_PED_TASKS(g_book.prisoner);
+        TASK::TASK_GO_TO_COORD_ANY_MEANS(g_book.prisoner,
+                                         backPrisoner, 1.4f, 0,
+                                         false, 0, -1.0f);
+    }
+    if (g_book.guard && ENTITY::DOES_ENTITY_EXIST(g_book.guard)) {
+        if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_book.guard);
+        TASK::TASK_GO_TO_COORD_ANY_MEANS(g_book.guard, backGuard,
+                                         1.5f, 0, false, 0,
+                                         -1.0f);
+    }
+}
 void CustodyBookTick(int32_t now) {
     if (g_book.stage == kBookFadeOut) {
         ProbeCustodyNatives();
@@ -1808,6 +1872,7 @@ void CustodyBookTick(int32_t now) {
         if (now >= g_book.at) {
             ProbeCustodyNatives();
             if (g_cun.fadeIn) CAMERA::DO_SCREEN_FADE_IN(400);
+            CustodyBookWalkAway();
             g_book.stage = kBookIdle;
         }
         return;
@@ -1827,19 +1892,8 @@ void CustodyBookTick(int32_t now) {
             far = Dist3(op, MakeVec(d.x, d.y, d.z)) > 120.0f;
         }
         if (far) {
-            ProbeStopNatives();
-            if (g_sn.pedDone) {
-                if (g_book.guard &&
-                    ENTITY::DOES_ENTITY_EXIST(g_book.guard)) {
-                    Ped p = g_book.guard;
-                    ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
-                }
-                if (g_book.prisoner &&
-                    ENTITY::DOES_ENTITY_EXIST(g_book.prisoner)) {
-                    Ped p = g_book.prisoner;
-                    ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
-                }
-            }
+            CustodyBookReleasePed(g_book.guard);
+            CustodyBookReleasePed(g_book.prisoner);
             g_book.guard = 0;
             g_book.prisoner = 0;
             g_book.veh = 0;
@@ -1889,18 +1943,8 @@ void CustodyBookTeardown() {
     const bool pairOwnsPrisoner = g_book.stage == kBookHold;
     ProbeCustodyNatives();
     if (g_cun.fadeIn) CAMERA::DO_SCREEN_FADE_IN(400);
-    ProbeStopNatives();
-    if (g_sn.pedDone) {
-        if (g_book.guard && ENTITY::DOES_ENTITY_EXIST(g_book.guard)) {
-            Ped p = g_book.guard;
-            ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
-        }
-        if (pairOwnsPrisoner && g_book.prisoner &&
-            ENTITY::DOES_ENTITY_EXIST(g_book.prisoner)) {
-            Ped p = g_book.prisoner;
-            ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
-        }
-    }
+    CustodyBookReleasePed(g_book.guard);
+    if (pairOwnsPrisoner) CustodyBookReleasePed(g_book.prisoner);
     g_book.stage = kBookIdle;
     g_book.guard = 0;
     g_book.prisoner = 0;

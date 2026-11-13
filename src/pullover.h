@@ -115,6 +115,16 @@ struct Pullover {
                      // CURRENT pose — formation keeping, not a
                      // beside-point seek
     bool mimicForm;  // the capture stands for this engagement
+    bool mimicSideLeft; // Mimic Side re-wire (2026-11-13): the
+                     // selection the standing capture's drive
+                     // point was last computed under. The point's
+                     // lateral component is the captured offset
+                     // negated while the selection is Left —
+                     // section 12's read-per-cycle sign restored
+                     // on the retune's captured formation — so
+                     // a row change flips the live formation on
+                     // the next supervision cycle (flip live, no
+                     // re-capture) and the flip is logged
     int32_t hornHoldAt;     // horn hold start, 0 = not holding
     bool hornFired;         // this hold already fired its order
     // Persona hookup state (section 16), zeroed by StopBegin and

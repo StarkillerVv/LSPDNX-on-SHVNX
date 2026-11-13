@@ -5273,21 +5273,25 @@ constexpr int32_t kPuEndArrested = 1, kPuEndLost = 2,
 // Origins (EV_PURSUIT a values).
 constexpr int32_t kPuOriginStop = 1, kPuOriginCallout = 2;
 
-struct PursuitState {
-    bool active = false;
-    int32_t origin = 0;
+// PUR-02 (multi-suspect pursuits, D1/D2): the suspect cap.
+// Matches the custody registry's cap (kCustodyCap = 4), so
+// every live suspect can always be claimed into custody
+// without a cap collision at the seam.
+constexpr int32_t kPuSuspectCap = 4;
+// One suspect of the pursuit (PUR-02 D2 split): everything
+// that is a property of ONE fleeing driver — his handles,
+// his persona, his timers, his bail/surrender state, his
+// car-fire adoption, his blip — lives here, one slot per
+// suspect. Everything that is a property of the INCIDENT
+// (origin, phase, level, PIT authorization, the roadblock
+// engine, the panel cache) stays in PursuitState below.
+struct PursuitSuspect {
+    bool live = false;       // slot holds an unresolved suspect
     Ped ped = 0;
     Vehicle veh = 0;
     int32_t personaSlot = -1;
     uint32_t seed = 0;
-    int32_t startedAt = 0;
-    int32_t lastBeat = 0;
-    int32_t phase = 1;
-    // Pursuit level (section 2b): the response escalation axis,
-    // 1..5, climbs on the 90 s clock + instantly on events,
-    // never falls. Drives the roadblock composition + panel.
-    int32_t level = 1;
-    int32_t shotsAt = 0; // shots-fired refractory anchor
+    int32_t latchedAt = 0;   // latch time (D3 longest-live rule)
     // Car fire (section 15's shoot outcome, 2026-10-30): set
     // at the stop's latch by PursuitAdoptCarFire when the
     // scenario gate resolved to the car branch — the suspect
@@ -5297,23 +5301,10 @@ struct PursuitState {
     // Car fire, observed (post-v0.9 audit fix, 2026-10-30):
     // firing actually witnessed by PursuitCarFireObserveTick
     // — the shots-fired feed line posts on this, never on
-    // the adoption. PursuitFinish reads it to close the
-    // stations record when the window ends unobserved.
+    // the adoption. The suspect's resolution reads it to
+    // close the stations record when the window ends
+    // unobserved.
     bool carFireShotsSeen = false;
-    // Officer-down watch: crew handles seen alive (Backup
-    // registry crews + the partner), so a death is reported
-    // once even if Backup's supervision frees the slot first.
-    Ped downWatch[12] = {};
-    bool downDead[12] = {};
-    // PIT (P1): authorization + the contact sampler.
-    bool pitAuthorized = false;
-    int32_t pitClean = 0;    // clean judgements this pursuit
-    int32_t pitEffects = 0;  // clean PITs that drew an effect
-    bool contact = false;    // the sampler is inside a contact
-    float contactHead = 0;   // suspect heading at contact start
-    float contactSpeed = 0;  // suspect speed at contact start
-    int32_t contactAt = 0;
-    int32_t lastJudgedAt = 0; // judgement cooldown anchor
     // Visual + stillness timers (500 ms beats).
     int32_t lastVisualAt = 0;
     int32_t stillSince = 0;   // 0 = moving
@@ -5323,6 +5314,44 @@ struct PursuitState {
     bool stripHit = false;    // crossed our spike strip
     int32_t stripHitAt = 0;
     int32_t slowSince = 0;    // post-strip crawl timer (bail)
+    Blip blip = 0;            // red entity blip on his vehicle
+};
+
+struct PursuitState {
+    bool active = false;
+    int32_t origin = 0;
+    // The suspects (PUR-02): fixed slots, D1 cap 4. primary
+    // is the D3 primary-suspect index — the first latched
+    // suspect, kept until he resolves, then the longest-live
+    // remaining suspect. Tactics (roadblock frame, spike
+    // placement, the PIT sampler) and the panel read the
+    // primary; per-suspect accounting runs for every slot.
+    PursuitSuspect suspects[kPuSuspectCap];
+    int32_t primary = -1;
+    int32_t startedAt = 0;
+    int32_t lastBeat = 0;
+    int32_t phase = 1;
+    // Pursuit level (section 2b): the response escalation axis,
+    // 1..5, climbs on the 90 s clock + instantly on events,
+    // never falls. Drives the roadblock composition + panel.
+    int32_t level = 1;
+    int32_t shotsAt = 0; // shots-fired refractory anchor
+    // Officer-down watch: crew handles seen alive (Backup
+    // registry crews + the partner), so a death is reported
+    // once even if Backup's supervision frees the slot first.
+    Ped downWatch[12] = {};
+    bool downDead[12] = {};
+    // PIT (P1): authorization + the contact sampler. The
+    // sampler is single-target by design (D3): it reads the
+    // primary suspect's vehicle.
+    bool pitAuthorized = false;
+    int32_t pitClean = 0;    // clean judgements this pursuit
+    int32_t pitEffects = 0;  // clean PITs that drew an effect
+    bool contact = false;    // the sampler is inside a contact
+    float contactHead = 0;   // suspect heading at contact start
+    float contactSpeed = 0;  // suspect speed at contact start
+    int32_t contactAt = 0;
+    int32_t lastJudgedAt = 0; // judgement cooldown anchor
     // Spike strip tactic (TM strip, pursuit-owned registration).
     int32_t stripStage = 0;   // 0 none, 1 loading, 2 placed
     int32_t stripDeadline = 0;
@@ -5359,10 +5388,13 @@ struct PursuitState {
     bool depHit = false, depBypass = false, depSpiked = false;
     int32_t depStillBeats = 0; // hit-stop sustain counter
     int32_t lastDeployAt = 0;  // cadence stamp (0 = none yet)
-    // Panel cache (rebuilt on beats; drawn per frame).
+    // Panel cache (rebuilt on beats; drawn per frame). The
+    // title names the PRIMARY suspect; the status line
+    // carries the live-suspect count when more than one
+    // suspect is live (PUR-02 build shape: the count rides
+    // the existing line, no new surface).
     char panelTitle[80]{};
     char panelLine[112]{};
-    Blip blip = 0;
 };
 PursuitState g_pu;
 // The outcome mailbox the Callouts scene machine consumes
@@ -5397,17 +5429,27 @@ bool BlipHandleIsLiveOther(Blip h) {
     if (h == g_co.scene.blip) return true;
     for (int32_t i = 0; i < kBkSlotCount; ++i)
         if (h == g_bk.units[i].blip) return true;
-    return h == g_pu.blip;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (h == g_pu.suspects[i].blip) return true;
+    return false;
 }
 
-// Contact exclusion (the doctrine): the pursuit's suspect
-// and his car are never contact candidates — the pursuit
-// owns them.
+// Contact exclusion (the doctrine): the pursuit's suspects
+// and their cars are never contact candidates — the pursuit
+// owns them (PUR-02: every live suspect, not just one).
 bool PursuitPedOwned(Ped ped) {
-    return ped && g_pu.active && g_pu.ped == ped;
+    if (!ped || !g_pu.active) return false;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (g_pu.suspects[i].live && g_pu.suspects[i].ped == ped)
+            return true;
+    return false;
 }
 bool PursuitVehOwned(Vehicle veh) {
-    return veh && g_pu.active && g_pu.veh == veh;
+    if (!veh || !g_pu.active) return false;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (g_pu.suspects[i].live && g_pu.suspects[i].veh == veh)
+            return true;
+    return false;
 }
 
 bool PursuitActive() { return g_pu.active; }
@@ -5421,20 +5463,72 @@ float PursuitDist2D(Vector3 a, Vector3 b) {
     const float dx = a.x - b.x, dy = a.y - b.y;
     return DoorSqrt(dx * dx + dy * dy);
 }
+// --- Suspect slots (PUR-02) -------------------------------------
+// The slot decisions as pure functions over a suspect array,
+// so the boot battery (PursuitMultiSelfTest) can pin them
+// without a live pursuit: the free-slot pick (D1/D5 joins)
+// and the D3 primary rule — the current primary holds while
+// he is live; on his resolution the longest-live remaining
+// suspect (earliest latchedAt, lowest slot on a tie) takes
+// over; -1 when no suspect is live.
+int32_t PursuitFreeSlotIn(const PursuitSuspect* s, int32_t n) {
+    for (int32_t i = 0; i < n; ++i)
+        if (!s[i].live) return i;
+    return -1;
+}
+int32_t PursuitPickPrimaryIn(const PursuitSuspect* s, int32_t n,
+                             int32_t current) {
+    if (current >= 0 && current < n && s[current].live)
+        return current;
+    int32_t best = -1;
+    for (int32_t i = 0; i < n; ++i) {
+        if (!s[i].live) continue;
+        if (best < 0 || s[i].latchedAt < s[best].latchedAt)
+            best = i;
+    }
+    return best;
+}
+int32_t PursuitLiveCount() {
+    int32_t n = 0;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (g_pu.suspects[i].live) ++n;
+    return n;
+}
+int32_t PursuitFindSuspect(Ped ped) {
+    if (!ped) return -1;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (g_pu.suspects[i].live && g_pu.suspects[i].ped == ped)
+            return i;
+    return -1;
+}
+// The D3 primary suspect. Callers establish the pursuit is
+// active with a live primary first (the tick's invariant:
+// primary is re-picked at every resolution, so it names a
+// live suspect whenever any suspect is live).
+PursuitSuspect& PursuitPrimaryRef() {
+    return g_pu.suspects[g_pu.primary];
+}
 // The suspect drive task for the current phase (re-issued on
 // phase change, after a swerve, and at the bail/surrender
-// recoveries — never per beat).
-void PursuitDriveIssue() {
+// recoveries — never per beat). PUR-02: issued per suspect;
+// the phase profile is the pursuit's, shared.
+void PursuitDriveIssueFor(PursuitSuspect& s) {
     PursuitState& u = g_pu;
-    if (!u.active || u.bailed || u.surrendered) return;
-    if (!u.ped || !u.veh) return;
-    if (!ENTITY::DOES_ENTITY_EXIST(u.ped) ||
-        !ENTITY::DOES_ENTITY_EXIST(u.veh))
+    if (!u.active || !s.live || s.bailed || s.surrendered)
+        return;
+    if (!s.ped || !s.veh) return;
+    if (!ENTITY::DOES_ENTITY_EXIST(s.ped) ||
+        !ENTITY::DOES_ENTITY_EXIST(s.veh))
         return;
     if (!g_sn.driveWander) return;
     const PursuitPhaseDef& d = kPursuitPhases[u.phase - 1];
-    TASK::TASK_VEHICLE_DRIVE_WANDER(u.ped, u.veh, d.speed,
+    TASK::TASK_VEHICLE_DRIVE_WANDER(s.ped, s.veh, d.speed,
                                     d.style);
+}
+void PursuitDriveIssue() {
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (g_pu.suspects[i].live)
+            PursuitDriveIssueFor(g_pu.suspects[i]);
 }
 // Units the seam currently fields for this pursuit (the panel's
 // count): the pursuit-flagged hunters plus any roadblock
@@ -5467,13 +5561,110 @@ int32_t PursuitCustodyOf(Ped ped) {
 }
 
 // --- Start (both latch points funnel here) ------------------------
+// The panel title for one suspect: model name + plate. Built
+// at his latch when he is the primary, and rebuilt for the
+// new primary at a D3 handover.
+void PursuitBuildTitle(PursuitSuspect& s) {
+    StrBuf t;
+    t.Add("PURSUIT - ");
+    const uint32_t model =
+        uint32_t(ENTITY::GET_ENTITY_MODEL(s.veh));
+    const char* name = VehicleModelName(model);
+    if (name) t.Add(name);
+    else { t.Add("vehicle "); t.Hex(model); }
+    char plate[16]{};
+    ProbeCompNatives();
+    if (VehPlateOf(s.veh, plate, 16)) {
+        t.Add("  ");
+        t.Add(plate);
+    }
+    CalloutStrCpy(g_pu.panelTitle,
+                  int32_t(sizeof(g_pu.panelTitle)), t.buf);
+}
+// Latch one suspect into a slot (the per-suspect half of the
+// start, shared by the fresh latch and a PUR-02 join): his
+// persona (the same Gate C validation the singleton latch
+// ran), his timers, the collision records his car needs,
+// his drive on the pursuit's current phase profile, and his
+// blip.
+void PursuitLatchSuspect(int32_t slot, Ped ped, Vehicle veh,
+                         int32_t personaSlot, int32_t now) {
+    PursuitSuspect& s = g_pu.suspects[slot];
+    s = PursuitSuspect{};
+    s.live = true;
+    s.ped = ped;
+    s.veh = veh;
+    s.latchedAt = now;
+    s.lastVisualAt = now;
+    s.personaSlot = personaSlot;
+    if (s.personaSlot < 0)
+        s.personaSlot = PersonaEnsureSlot(int32_t(ped));
+    if (s.personaSlot >= 0 && s.personaSlot < 16) {
+        const PersonaRec& ps = g_core.personas[s.personaSlot];
+        // G-06/07 Gate C (2026-10-28 gameplay audit): the
+        // slot must be the SUSPECT's own record — the
+        // StopCountStopped validation — whether it was handed
+        // from the stop or ensured here, so a recycled slot
+        // can never seed this pursuit with another person's
+        // identity. A mismatch leaves s.seed 0, the existing
+        // no-persona degradation.
+        if (ps.used && ps.ped == s.ped) s.seed = ps.seed;
+    }
+    // The roadblock hit test reads collision records on the
+    // suspect car: enable them at the latch (dev_ng's stated
+    // prerequisite for HAS_ENTITY_COLLIDED_WITH_ANYTHING).
+    if (g_pun.recordsColl)
+        ENTITY::SET_ENTITY_RECORDS_COLLISIONS(veh, true);
+    // Adopt the drive on the phase profile (the stop flee
+    // already wanders at 30 / AVOIDCARS — the re-issue onto
+    // the profile is the handover; a callout flee starts
+    // here; a join adopts the pursuit's CURRENT phase).
+    PursuitDriveIssueFor(s);
+    // Suspect blip: red entity blip on the vehicle (removed
+    // through the stop's verified remover at his ending).
+    if (g_sn.blipAdd) {
+        s.blip = HUD::ADD_BLIP_FOR_ENTITY(veh);
+        if (s.blip) BlipGraveyardForget(s.blip);
+        if (s.blip && g_sn.blipColour)
+            HUD::SET_BLIP_COLOUR(s.blip, 1);
+    }
+}
 bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
                   int32_t personaSlot) {
-    if (g_pu.active) return false;
     if (!ped || !veh) return false;
     if (!ENTITY::DOES_ENTITY_EXIST(ped) ||
         !ENTITY::DOES_ENTITY_EXIST(veh))
         return false;
+    if (g_pu.active) {
+        // PUR-02 join (D5, same-scene flee only): a latch
+        // against the LIVE pursuit joins it — never starts a
+        // second one — when the origin matches (origin is
+        // per-pursuit precisely so a stop-born pursuit can
+        // never adopt a callout-born suspect, or the reverse:
+        // the two latch families stay separate scenes), the
+        // pair is not already latched, and a slot is free.
+        // Every refusal is the singleton refusal's exact
+        // behaviour: the caller leaves a plain unlatched flee.
+        if (origin != g_pu.origin) return false;
+        if (PursuitFindSuspect(ped) >= 0) return false;
+        const int32_t slot = PursuitFreeSlotIn(g_pu.suspects,
+                                               kPuSuspectCap);
+        if (slot < 0) return false;
+        ProbePursuitNatives();
+        ProbeStopNatives();
+        ProbeCalloutNatives();
+        PursuitStatsAdopt();
+        PursuitLatchSuspect(slot, ped, veh, personaSlot,
+                            PursuitNow());
+        // A join is not a new pursuit: no started count, no
+        // EV_PURSUIT start event, no clock/phase reset — the
+        // incident's shared state stands. The panel title
+        // keeps naming the primary; the join is feed + log.
+        g_stationLogDirty = true;
+        StopLogCp("pursuit: suspect joined - multi-suspect");
+        Notify("Another suspect joins the pursuit");
+        return true;
+    }
     ProbePursuitNatives();
     ProbeStopNatives();
     ProbeCalloutNatives();
@@ -5482,66 +5673,20 @@ bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
     PursuitState& u = g_pu;
     u.active = true;
     u.origin = origin;
-    u.ped = ped;
-    u.veh = veh;
-    u.personaSlot = personaSlot;
-    if (u.personaSlot < 0)
-        u.personaSlot = PersonaEnsureSlot(int32_t(ped));
-    if (u.personaSlot >= 0 && u.personaSlot < 16) {
-        const PersonaRec& ps = g_core.personas[u.personaSlot];
-        // G-06/07 Gate C (2026-10-28 gameplay audit): the
-        // slot must be the SUSPECT's own record — the
-        // StopCountStopped validation — whether it was handed
-        // from the stop or ensured here, so a recycled slot
-        // can never seed this pursuit with another person's
-        // identity. A mismatch leaves u.seed 0, the existing
-        // no-persona degradation.
-        if (ps.used && ps.ped == u.ped) u.seed = ps.seed;
-    }
     const int32_t now = PursuitNow();
     u.startedAt = now;
     u.lastBeat = now;
-    u.lastVisualAt = now;
     u.phase = 1;
+    u.primary = 0;
     g_puOutcome = 0;
-    // The roadblock hit test reads collision records on the
-    // suspect car: enable them at the latch (dev_ng's stated
-    // prerequisite for HAS_ENTITY_COLLIDED_WITH_ANYTHING).
-    if (g_pun.recordsColl)
-        ENTITY::SET_ENTITY_RECORDS_COLLISIONS(veh, true);
-    // Adopt the drive on the phase-1 profile (the stop flee
-    // already wanders at 30 / AVOIDCARS — the re-issue onto the
-    // profile is the handover; a callout flee starts here).
-    PursuitDriveIssue();
+    PursuitLatchSuspect(0, ped, veh, personaSlot, now);
     // The Backup seam goes live: joins, capability pool and the
     // air rule are Backup's; the escalation flag rides phase 3.
+    // PUR-02: the seam's pair is the PRIMARY suspect's —
+    // Backup hunts one pair, and D3 names it.
     BackupSetPursuit(true, ped, veh, false);
-    // Suspect blip: red entity blip on the vehicle (removed
-    // through the stop's verified remover at the ending).
-    if (g_sn.blipAdd) {
-        u.blip = HUD::ADD_BLIP_FOR_ENTITY(veh);
-        if (u.blip) BlipGraveyardForget(u.blip);
-        if (u.blip && g_sn.blipColour)
-            HUD::SET_BLIP_COLOUR(u.blip, 1);
-    }
-    // Panel title: model name + plate, built once.
-    {
-        StrBuf t;
-        t.Add("PURSUIT - ");
-        const uint32_t model =
-            uint32_t(ENTITY::GET_ENTITY_MODEL(veh));
-        const char* name = VehicleModelName(model);
-        if (name) t.Add(name);
-        else { t.Add("vehicle "); t.Hex(model); }
-        char plate[16]{};
-        ProbeCompNatives();
-        if (VehPlateOf(veh, plate, 16)) {
-            t.Add("  ");
-            t.Add(plate);
-        }
-        CalloutStrCpy(u.panelTitle, int32_t(sizeof(u.panelTitle)),
-                      t.buf);
-    }
+    // Panel title: the primary's model name + plate.
+    PursuitBuildTitle(u.suspects[0]);
     if (g_pursuitStore) {
         g_pursuitStore->data.pursuits += 1;
         PursuitStatsSave();
@@ -5576,8 +5721,10 @@ bool PursuitStartFromCallout(Ped ped, Vehicle veh) {
 // every ending. An unprobed drive-by set is named in the log
 // at adoption — the suspect then simply never fires.
 void PursuitAdoptCarFire(Ped ped) {
-    if (!g_pu.active || g_pu.ped != ped) return;
-    g_pu.carFire = true;
+    if (!g_pu.active) return;
+    const int32_t idx = PursuitFindSuspect(ped);
+    if (idx < 0) return;
+    g_pu.suspects[idx].carFire = true;
     ProbePursuitNatives();
     if (!g_pun.driveBy || !g_pun.driveByUnder || !g_pun.driveByClear)
         StopLogCp("pursuit: car fire adopted but drive-by "
@@ -5625,40 +5772,38 @@ int32_t PursuitFindCharge(const char* sub) {
         if (CalloutNameHas(kClCharges[i].name, sub)) return i;
     return -1;
 }
-void PursuitFileEvading() {
-    PursuitState& u = g_pu;
-    if (!u.seed) {
+void PursuitFileEvadingFor(PursuitSuspect& s) {
+    if (!s.seed) {
         StopLogCp("pursuit: evading charge skipped (no persona)");
         return;
     }
-    const char* want = u.origin == kPuOriginStop
+    const char* want = g_pu.origin == kPuOriginStop
                            ? "Fleeing Traffic Stop"
                            : "Evading Arrest";
     const int32_t idx = PursuitFindCharge(want);
-    if (idx >= 0 && !RecFileCharge(u.seed, idx))
+    if (idx >= 0 && !RecFileCharge(s.seed, idx))
         StopLogCp("pursuit: evading charge not filed (no docket capacity)");
 }
 // The lost/given-up wanted write: the live persona AND the
 // durable record, so the computer and ALPR meet a wanted man
 // (and a wanted plate story) next time (prep section 4: the
 // vehicle/person records keep their wanted flags).
-void PursuitWriteWanted() {
-    PursuitState& u = g_pu;
-    if (u.personaSlot >= 0 && u.personaSlot < 16) {
-        PersonaRec& ps = g_core.personas[u.personaSlot];
+void PursuitWriteWantedFor(PursuitSuspect& s) {
+    if (s.personaSlot >= 0 && s.personaSlot < 16) {
+        PersonaRec& ps = g_core.personas[s.personaSlot];
         // G-06/07 Gate C (2026-10-28 gameplay audit): the
         // live wanted write re-validates the slot against the
         // suspect at write time — a recycled slot must never
         // mark another person's live persona wanted. (The
-        // durable half below keys on u.seed, a value copied
+        // durable half below keys on s.seed, a value copied
         // under the same validation at start / re-resolve.)
-        if (ps.used && ps.ready && ps.ped == u.ped)
+        if (ps.used && ps.ready && ps.ped == s.ped)
             ps.wanted = 1;
     }
-    if (u.seed) {
-        PersonaRec* live = RecLivePersona(u.seed);
+    if (s.seed) {
+        PersonaRec* live = RecLivePersona(s.seed);
         const int32_t ri =
-            RecEnsure(u.seed, live ? live->gender : 0);
+            RecEnsure(s.seed, live ? live->gender : 0);
         if (ri >= 0) {
             g_recPersons[ri].wanted = 1;
             RecPersonsSave();
@@ -5670,10 +5815,9 @@ void PursuitWriteWanted() {
 // with pursuit retry semantics — a full custody table leaves
 // the suspect in the surrender state and the next beat retries,
 // rather than ending the pursuit unclaimed.
-bool PursuitClaimSuspect() {
-    PursuitState& u = g_pu;
-    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return false;
-    if (PursuitCustodyOf(u.ped) >= 0) {
+bool PursuitClaimSuspect(PursuitSuspect& s) {
+    if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped)) return false;
+    if (PursuitCustodyOf(s.ped) >= 0) {
         // G-13 (the callout verb's sibling seam): an existing
         // entry counts only if it IS arrested — a detained
         // entry upgrades through CustodyArrest's own path,
@@ -5682,7 +5826,7 @@ bool PursuitClaimSuspect() {
         // the next beat tries again.
         Ped officer = 0;
         PlayerReady(officer);
-        const int32_t outcome = CustodyUpgradeArrest(u.ped, officer);
+        const int32_t outcome = CustodyUpgradeArrest(s.ped, officer);
         return outcome == kCustArrestUpgraded ||
                outcome == kCustArrestAlready;
     }
@@ -5691,17 +5835,17 @@ bool PursuitClaimSuspect() {
     // posts EV_ARRESTED — the entry's base is kCustArrested, so
     // the arrest leg presents the cuffs and transport / route /
     // cells treat the pursuit prisoner as arrested.
-    const int32_t idx = CustodyClaim(u.ped, kCustArrested);
+    const int32_t idx = CustodyClaim(s.ped, kCustArrested);
     if (idx < 0) return false;
-    if (g_cun.handcuffs) PED::SET_ENABLE_HANDCUFFS(u.ped, true);
+    if (g_cun.handcuffs) PED::SET_ENABLE_HANDCUFFS(s.ped, true);
     if (g_cun.handsUp) {
         Ped officer = 0;
         if (PlayerReady(officer))
-            TASK::TASK_HANDS_UP(u.ped, 3000, officer, -1, 0);
+            TASK::TASK_HANDS_UP(s.ped, 3000, officer, -1, 0);
     }
-    PushEvent(LxApi::EV_ARRESTED, int32_t(u.ped), 1);
-    CustodyFeedName("Arrested ", &g_custody[idx], u.ped);
-    CustodyLog("arrest", &g_custody[idx], u.ped);
+    PushEvent(LxApi::EV_ARRESTED, int32_t(s.ped), 1);
+    CustodyFeedName("Arrested ", &g_custody[idx], s.ped);
+    CustodyLog("arrest", &g_custody[idx], s.ped);
     return true;
 }
 
@@ -5807,50 +5951,92 @@ void PursuitDeployCleanup() {
 }
 
 // --- Endings (prep section 4; every one writes stats/records) -----
-void PursuitFinish(int32_t ending) {
+// PUR-02 D4: the ending machinery is two-tier. A SUSPECT
+// resolves (PursuitResolveSuspect): his own filing runs —
+// the evading charge or the wanted write, against HIS
+// persona — his session outcome counts (arrests count per
+// suspect), his car fire closes, his blip goes. The PURSUIT
+// closes (PursuitClosePursuit) only when the LAST live
+// suspect resolves: the shared teardown runs, the pursuit's
+// durable outcome counts once (won/lost by the final
+// suspect's ending), the pursuit-over feed line posts, the
+// EV_PURSUIT event and the g_puOutcome mailbox post — once,
+// carrying the final suspect's ending (D4 final-suspect
+// rule; kPuEndGivenUp reaches the mailbox only from the
+// global closers below, exactly as the singleton did).
+// A non-final resolution posts a continuation line instead
+// of a pursuit-over line, and a primary resolution hands
+// the primary over (D3) and re-points the seam + panel.
+// The per-suspect half of an ending: car fire close-out,
+// the filing, the session counts, the EMS note. No shared
+// state moves here.
+void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
+    // Car fire ends with the suspect's pursuit (section 15's
+    // addition): the underneath drive-by is cleared
+    // explicitly, not left to die with the state reset — a
+    // surviving task would keep a freed suspect shooting
+    // from his next drive.
+    if (s.carFire && g_pun.driveByClear && s.ped &&
+        ENTITY::DOES_ENTITY_EXIST(s.ped))
+        TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(s.ped);
+    // The car-fire observation window closes with the ending
+    // (audit Finding 1): if firing was never observed, the
+    // stations record says so — the selection line stands as
+    // the outcome record, and no shots claim was ever posted.
+    if (s.carFire && !s.carFireShotsSeen)
+        StopLogCp("scenario=shoot car (shots never observed)");
+    switch (ending) {
+        case kPuEndArrested:
+            PursuitFileEvadingFor(s);
+            g_pursuitLog.arrested += 1;
+            break;
+        case kPuEndLost:
+        case kPuEndGivenUp:
+            PursuitWriteWantedFor(s);
+            g_pursuitLog.lost += 1;
+            break;
+        case kPuEndWrecked:
+            g_pursuitLog.wrecked += 1;
+            break;
+        default:
+            break;
+    }
+    // Better EMS: a wrecked-out suspect is a casualty scene —
+    // arm the EMS suggestion at the wreck. An arrest is
+    // Custody's; a lost / given-up suspect is gone.
+    if (ending == kPuEndWrecked && s.ped &&
+        ENTITY::DOES_ENTITY_EXIST(s.ped)) {
+        Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.ped, true);
+        Ped wreck[1] = {s.ped};
+        EmsNoteCasualties(sp.x, sp.y, sp.z, wreck, 1);
+    }
+}
+// The pursuit-level close: runs exactly once, when the last
+// suspect has resolved (or a global closer finishes them
+// all). ending is the FINAL suspect's ending — the one the
+// mailbox, the event and the durable outcome carry.
+void PursuitClosePursuit(int32_t ending) {
     PursuitState& u = g_pu;
-    if (!u.active) return;
     const int32_t origin = u.origin;
     // The seam clears first: no pursuit state outlives the
     // struct, and Backup's units revert to normal units.
     BackupSetPursuit(false, 0, 0, false);
     PursuitStripCleanup();
     PursuitDeployCleanup();
-    // Car fire ends with the pursuit (section 15's addition):
-    // the underneath drive-by is cleared explicitly, not left
-    // to die with the state reset — a surviving task would
-    // keep a freed suspect shooting from his next drive.
-    if (u.carFire && g_pun.driveByClear && u.ped &&
-        ENTITY::DOES_ENTITY_EXIST(u.ped))
-        TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped);
-    // The car-fire observation window closes with the pursuit
-    // (audit Finding 1): if firing was never observed, the
-    // stations record says so — the selection line stands as
-    // the outcome record, and no shots claim was ever posted.
-    if (u.carFire && !u.carFireShotsSeen)
-        StopLogCp("scenario=shoot car (shots never observed)");
-    if (u.blip) StopRemoveBlip(u.blip);
     switch (ending) {
         case kPuEndArrested:
-            PursuitFileEvading();
-            g_pursuitLog.arrested += 1;
             if (g_pursuitStore) g_pursuitStore->data.won += 1;
             Notify("Pursuit over - suspect in custody");
             break;
         case kPuEndLost:
-            PursuitWriteWanted();
-            g_pursuitLog.lost += 1;
             if (g_pursuitStore) g_pursuitStore->data.lost += 1;
             Notify("Suspect lost - wanted flag filed");
             break;
         case kPuEndGivenUp:
-            PursuitWriteWanted();
-            g_pursuitLog.lost += 1;
             if (g_pursuitStore) g_pursuitStore->data.lost += 1;
             Notify("Pursuit terminated - suspect wanted");
             break;
         case kPuEndWrecked:
-            g_pursuitLog.wrecked += 1;
             Notify("Pursuit over - suspect vehicle wrecked");
             break;
         default:
@@ -5860,22 +6046,74 @@ void PursuitFinish(int32_t ending) {
     g_stationLogDirty = true;
     PushEvent(LxApi::EV_PURSUIT, origin, ending);
     g_puOutcome = ending;
-    // Better EMS: a wrecked-out suspect is a casualty scene —
-    // arm the EMS suggestion at the wreck. An arrest is
-    // Custody's; a lost / given-up suspect is gone.
-    if (ending == kPuEndWrecked && u.ped &&
-        ENTITY::DOES_ENTITY_EXIST(u.ped)) {
-        Vector3 sp = ENTITY::GET_ENTITY_COORDS(u.ped, true);
-        Ped wreck[1] = {u.ped};
-        EmsNoteCasualties(sp.x, sp.y, sp.z, wreck, 1);
-    }
     g_pu = PursuitState{};
+}
+// Resolve one suspect with an ending; closes the pursuit
+// when he was the last one live.
+void PursuitResolveSuspect(int32_t idx, int32_t ending) {
+    PursuitState& u = g_pu;
+    if (idx < 0 || idx >= kPuSuspectCap) return;
+    PursuitSuspect& s = u.suspects[idx];
+    if (!s.live) return;
+    PursuitFileSuspectEnding(s, ending);
+    if (s.blip) StopRemoveBlip(s.blip);
+    s.blip = 0;
+    s.live = false;
+    if (PursuitLiveCount() == 0) {
+        PursuitClosePursuit(ending);
+        return;
+    }
+    // The pursuit continues on the remaining suspects: the
+    // feed says so (the pursuit-over lines belong to the
+    // close alone).
+    switch (ending) {
+        case kPuEndArrested:
+            Notify("Suspect in custody - pursuit continues");
+            break;
+        case kPuEndLost:
+            Notify("Suspect lost - pursuit continues");
+            break;
+        case kPuEndWrecked:
+            Notify("Suspect vehicle wrecked - pursuit continues");
+            break;
+        default:
+            break;
+    }
+    if (idx == u.primary) {
+        // D3 handover: the longest-live remaining suspect
+        // takes over — the seam re-points at him and the
+        // panel title names him from the next rebuild.
+        u.primary = PursuitPickPrimaryIn(u.suspects,
+                                         kPuSuspectCap, -1);
+        PursuitSuspect& p = PursuitPrimaryRef();
+        BackupSetPursuit(true, p.ped, p.veh,
+                         PursuitSeamEscalated());
+        PursuitBuildTitle(p);
+    }
+}
+// The global-closer funnel (the singleton's PursuitFinish):
+// EVERY live suspect resolves with the ending, then the
+// pursuit closes with it. Callers: the officer-side endings
+// (off duty / officer dead) and the PUR-14-gated callout
+// end — kPuEndGivenUp's only sources, as before.
+void PursuitFinish(int32_t ending) {
+    if (!g_pu.active) return;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+        PursuitSuspect& s = g_pu.suspects[i];
+        if (!s.live) continue;
+        PursuitFileSuspectEnding(s, ending);
+        if (s.blip) StopRemoveBlip(s.blip);
+        s.blip = 0;
+        s.live = false;
+    }
+    PursuitClosePursuit(ending);
 }
 // The Callouts hook: a chase-linked scene ending externally
 // (officer down, off duty, dispatch cancel) closes the pursuit
 // as given up — the lost bookkeeping minus the timer.
 void PursuitEndFromCallout() {
-    if (g_pu.active) PursuitFinish(kPuEndGivenUp);
+    if (g_pu.active && g_pu.origin == kPuOriginCallout)
+        PursuitFinish(kPuEndGivenUp);
 }
 // --- Bail exit sequence (F5 remedy, 2026-10-30) ----------------
 // The bail's leave + flee pair had the flee-foot funnel's
@@ -5899,9 +6137,9 @@ void PursuitEndFromCallout() {
 // timeout on every beat, so no beat of the window —
 // including the beat the exit confirms, the beat the
 // window expires, and the first beat after a teardown —
-// can issue the flee past a claim. One sequence at a
-// time: a pursuit is a singleton and the window is 3.5 s;
-// a bail arms only when no window is open on the same ped.
+// can issue the flee past a claim. One sequence per
+// suspect slot (PUR-02): the window is 3.5 s, and a bail
+// arms only when no window is open on the same ped.
 // Hosted on Backup's 250 ms supervision beat (BackupTick,
 // beside the car-fire observation watch): that beat
 // freezes while off duty or officer-down, which is the
@@ -5914,19 +6152,28 @@ struct PursuitBailExitSeq {
     Vehicle veh = 0;
     int32_t at = 0; // arm time (the leave's issue time)
 };
-PursuitBailExitSeq g_puBailExit;
+// PUR-02: one machine per suspect slot — the sequence is
+// per-suspect state by nature (it supervises ONE ped's
+// exit), and two suspects bailing inside one window must
+// not overwrite each other's supervision. The array keeps
+// the file-scope placement (it still survives PursuitFinish
+// wholesale), index-aligned with the suspect slots; a
+// one-suspect pursuit uses slot 0 exactly as the singleton
+// did.
+PursuitBailExitSeq g_puBailExit[kPuSuspectCap];
 // The bounded window: the existing 3,500 ms exit precedent
 // — the stop side's kShootFootExitTimeoutMs budget for the
 // same exit.
 constexpr int32_t kPuBailExitTimeoutMs = 3500;
-void PursuitBailExitArm(Ped ped, Vehicle veh) {
-    if (g_puBailExit.active && g_puBailExit.ped == ped)
+void PursuitBailExitArm(int32_t slot, Ped ped, Vehicle veh) {
+    PursuitBailExitSeq& q = g_puBailExit[slot];
+    if (q.active && q.ped == ped)
         return; // this exit is already supervised: the
                 // leave is never issued twice
-    g_puBailExit.active = true;
-    g_puBailExit.ped = ped;
-    g_puBailExit.veh = veh;
-    g_puBailExit.at = MISC::GET_GAME_TIMER();
+    q.active = true;
+    q.ped = ped;
+    q.veh = veh;
+    q.at = MISC::GET_GAME_TIMER();
     // The leave, ALONE (its probe gates are the shipped
     // bail's own): the bail issues no further scripted task
     // to the suspect this frame — the drive-by clear above
@@ -5937,8 +6184,7 @@ void PursuitBailExitArm(Ped ped, Vehicle veh) {
     if (g_sn.leaveVeh && veh && ENTITY::DOES_ENTITY_EXIST(veh))
         TASK::TASK_LEAVE_VEHICLE(ped, veh, 0);
 }
-void PursuitBailExitTick() {
-    PursuitBailExitSeq& q = g_puBailExit;
+void PursuitBailExitTickOne(PursuitBailExitSeq& q) {
     if (!q.active) return;
     const int32_t now = MISC::GET_GAME_TIMER();
     const bool alive = q.ped && ENTITY::DOES_ENTITY_EXIST(q.ped) &&
@@ -5979,38 +6225,50 @@ void PursuitBailExitTick() {
                   : "pursuit: bail exit timeout - vehicle "
                     "escape possible");
 }
+void PursuitBailExitTick() {
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        PursuitBailExitTickOne(g_puBailExit[i]);
+}
 
 // Bail-out (prep section 1): the car is done — disabled, pinned
 // or stripped to a crawl — so the driver runs. The pursuit
 // continues in foot mode; Custody's tackle/arrest flow owns the
 // catch from here (the supervision watches for the claim).
-void PursuitBail() {
+void PursuitBailSuspect(int32_t idx) {
     PursuitState& u = g_pu;
+    PursuitSuspect& s = u.suspects[idx];
     // A bail ends any roadblock deployment on the spot (audit
     // B-05): the deployment's props and roadblock-flagged
     // units are cleaned up here, at the bail — not left
     // standing for the whole foot pursuit until PursuitFinish.
     // Idempotent when no deployment is active (depStage 0).
-    PursuitDeployCleanup();
-    u.bailed = true;
-    u.surrendered = false;
-    if (u.ped && ENTITY::DOES_ENTITY_EXIST(u.ped)) {
+    // PUR-02: the deployment is the PRIMARY's tool (D3), so
+    // only the primary's bail cleans it up — a second
+    // suspect going on foot leaves the block standing for
+    // the chase that is still driving.
+    if (idx == u.primary) PursuitDeployCleanup();
+    s.bailed = true;
+    s.surrendered = false;
+    if (s.ped && ENTITY::DOES_ENTITY_EXIST(s.ped)) {
         // Car fire is a driving behaviour (section 15's
         // addition): the bail retires the underneath drive-by
         // before the leave — on foot he is the plain fleeing
         // suspect Custody's flow owns.
-        if (u.carFire && g_pun.driveByClear)
-            TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped);
+        if (s.carFire && g_pun.driveByClear)
+            TASK::CLEAR_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(s.ped);
         // The exit sequence arms (and issues the leave
         // alone) here; the smart flee that used to be issued
         // on this same line — the pair whose second delivery
         // flushed the first — is now the supervisor's to
         // issue on exit confirmation (PursuitBailExitTick).
-        PursuitBailExitArm(u.ped, u.veh);
+        PursuitBailExitArm(idx, s.ped, s.veh);
     }
-    // The seam stays live on the ped (Backup hunts handles, and
-    // its on-scene units still converge on the pair's position).
-    BackupSetPursuit(true, u.ped, u.veh, PursuitSeamEscalated());
+    // The seam stays live on the primary (Backup hunts
+    // handles, and its on-scene units still converge on the
+    // pair's position). For the singleton this re-points at
+    // the bailing suspect himself — the shipped behaviour.
+    PursuitSuspect& p = PursuitPrimaryRef();
+    BackupSetPursuit(true, p.ped, p.veh, PursuitSeamEscalated());
     Notify("Suspect bailing on foot!");
 }
 
@@ -6023,7 +6281,9 @@ void PursuitBail() {
 // pursuit-owned, deleted at the ending.
 void PursuitRequestSpike() {
     PursuitState& u = g_pu;
-    if (!u.active || u.bailed) {
+    // The strip is a single-target tool (D3): it is placed on
+    // the PRIMARY suspect's line, and his bail closes it.
+    if (!u.active || PursuitPrimaryRef().bailed) {
         Notify("No vehicle pursuit");
         return;
     }
@@ -6048,7 +6308,8 @@ void PursuitStripTick500() {
         }
         return;
     }
-    if (!u.veh || !ENTITY::DOES_ENTITY_EXIST(u.veh)) {
+    PursuitSuspect& p = PursuitPrimaryRef();
+    if (!p.veh || !ENTITY::DOES_ENTITY_EXIST(p.veh)) {
         u.stripStage = 0;
         return;
     }
@@ -6057,8 +6318,8 @@ void PursuitStripTick500() {
     // registering into a half-loaded scene; the model is
     // already in by here, so the wait costs nothing.
     if (g_tm.loading) return;
-    Vector3 sp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
-    const float h = ENTITY::GET_ENTITY_HEADING(u.veh);
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(p.veh, true);
+    const float h = ENTITY::GET_ENTITY_HEADING(p.veh);
     Vector3 at = CalloutOffset(sp, h, 30.0f, 0.0f);
     Object obj = OBJECT::CREATE_OBJECT(kTmStripModel, at, false,
                                        false, false);
@@ -6099,7 +6360,14 @@ const char* PursuitSpikeText() {
     if (!g_pu.active) return "No pursuit";
     switch (g_pu.stripStage) {
         case 1: return "Deploying";
-        case 2: return g_pu.stripHit ? "Hit!" : "Out";
+        case 2: {
+            // Any live suspect's crossing is the strip's hit.
+            for (int32_t i = 0; i < kPuSuspectCap; ++i)
+                if (g_pu.suspects[i].live &&
+                    g_pu.suspects[i].stripHit)
+                    return "Hit!";
+            return "Out";
+        }
         default: return "Deploy";
     }
 }
@@ -6159,9 +6427,11 @@ void PursuitLevelEvent() {
     m.Add("Dispatch: pursuit upgraded to level ");
     m.Num(u.level);
     Notify(m.buf);
-    if (u.level >= 5)
-        BackupSetPursuit(true, u.ped, u.veh,
+    if (u.level >= 5) {
+        PursuitSuspect& p = PursuitPrimaryRef();
+        BackupSetPursuit(true, p.ped, p.veh,
                          PursuitSeamEscalated());
+    }
 }
 // The level clock + the two non-block event triggers, on the
 // supervision beats.
@@ -6174,18 +6444,28 @@ void PursuitLevelTick500(int32_t now) {
         m.Add("Dispatch: pursuit upgraded to level ");
         m.Num(u.level);
         Notify(m.buf);
-        if (u.level >= 5)
-            BackupSetPursuit(true, u.ped, u.veh,
+        if (u.level >= 5) {
+            PursuitSuspect& p = PursuitPrimaryRef();
+            BackupSetPursuit(true, p.ped, p.veh,
                              PursuitSeamEscalated());
+        }
     }
-    // Shots fired by the suspect (10 s refractory: one burst of
-    // fire is one event, not a level per bullet).
-    if (!u.bailed && g_pun.shooting && u.ped &&
-        ENTITY::DOES_ENTITY_EXIST(u.ped) &&
-        now - u.shotsAt > 10000 &&
-        PED::IS_PED_SHOOTING(u.ped)) {
-        u.shotsAt = now;
-        PursuitLevelEvent();
+    // Shots fired by a suspect (10 s refractory: one burst of
+    // fire is one event, not a level per bullet). PUR-02: any
+    // live driving suspect's fire is the incident's event —
+    // the refractory stays the pursuit's, shared.
+    if (g_pun.shooting && now - u.shotsAt > 10000) {
+        for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+            PursuitSuspect& s = u.suspects[i];
+            if (!s.live || s.bailed || !s.ped ||
+                !ENTITY::DOES_ENTITY_EXIST(s.ped))
+                continue;
+            if (PED::IS_PED_SHOOTING(s.ped)) {
+                u.shotsAt = now;
+                PursuitLevelEvent();
+                break;
+            }
+        }
     }
     // Officer down: refresh the watch list from the live
     // registry crews + the partner, then report any watched
@@ -6241,14 +6521,17 @@ void PursuitLevelTick500(int32_t now) {
 // same cadence the automatic trigger reads.
 bool PursuitDeployStart(bool manual) {
     PursuitState& u = g_pu;
-    if (!u.active || u.bailed || u.depStage != 0) return false;
-    if (!u.veh || !ENTITY::DOES_ENTITY_EXIST(u.veh)) return false;
+    if (!u.active || u.depStage != 0) return false;
+    // The block is set on the PRIMARY suspect's route (D3).
+    PursuitSuspect& p = PursuitPrimaryRef();
+    if (p.bailed) return false;
+    if (!p.veh || !ENTITY::DOES_ENTITY_EXIST(p.veh)) return false;
     ProbeBackupNatives(); // the node probe below is Backup's
     const int32_t now = PursuitNow();
     // The block spot: a vehicle node on the suspect's route
     // ahead, far enough out for a unit to drive to.
-    Vector3 sp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
-    const float h = ENTITY::GET_ENTITY_HEADING(u.veh);
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(p.veh, true);
+    const float h = ENTITY::GET_ENTITY_HEADING(p.veh);
     float bx = 0, by = 0, bz = 0, bh = h;
     bool haveSpot = false;
     if (g_bkn.nodeHead) {
@@ -6356,7 +6639,7 @@ bool PursuitDeployStart(bool manual) {
 // row (section 2b — same engine as the automatic system).
 void PursuitRequestRoadblock() {
     PursuitState& u = g_pu;
-    if (!u.active || u.bailed) {
+    if (!u.active || PursuitPrimaryRef().bailed) {
         Notify("No vehicle pursuit");
         return;
     }
@@ -6508,13 +6791,17 @@ void PursuitDeployOutcomes(Vector3 sp, float speed) {
     // never streamed in.
     if (u.depStripObj && !ENTITY::DOES_ENTITY_EXIST(u.depStripObj))
         u.depStripObj = 0;
-    if (u.depStripObj && !u.depSpiked && !u.stripHit) {
+    // PUR-02: the outcomes watch the PRIMARY — the block was
+    // set on his route, and his strip clock is the one the
+    // crossing starts.
+    PursuitSuspect& p = PursuitPrimaryRef();
+    if (u.depStripObj && !u.depSpiked && !p.stripHit) {
         Vector3 tp = ENTITY::GET_ENTITY_COORDS(u.depStripObj,
                                                 true);
         if (PursuitDist2D(sp, tp) < 7.0f) {
             u.depSpiked = true;
-            u.stripHit = true;
-            u.stripHitAt = PursuitNow();
+            p.stripHit = true;
+            p.stripHitAt = PursuitNow();
             g_pursuitLog.blockSpike += 1;
             g_stationLogDirty = true;
             Notify("Spike hit - suspect's tyres are out");
@@ -6528,7 +6815,7 @@ void PursuitDeployOutcomes(Vector3 sp, float speed) {
     bool hit = false;
     if (u.depApproach && along > -14.0f && dist < 13.0f) {
         if (g_pun.collided &&
-            ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(u.veh))
+            ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(p.veh))
             hit = true;
         if (speed < 1.5f) {
             if (++u.depStillBeats >= 2) hit = true;
@@ -6564,16 +6851,23 @@ void PursuitDeployTick500(int32_t now) {
     PursuitState& u = g_pu;
     // The automatic trigger (AR's timing: first at 90 s, then
     // one per 60 s, never while one stands or the chase is on
-    // foot).
-    if (u.depStage == 0 && !u.bailed && !u.surrendered &&
+    // foot — PUR-02: the PRIMARY's chase; a second suspect on
+    // foot never closes the primary's block). This machine
+    // also ticks with no pursuit live (depStage 0, no
+    // primary): the primary pointer stays null there and
+    // every read below is gated on it.
+    PursuitSuspect* pp = u.active ? &PursuitPrimaryRef()
+                                  : nullptr;
+    if (u.depStage == 0 && pp && !pp->bailed && !pp->surrendered &&
         now - u.startedAt >= kPuFirstAutoMs &&
         (u.lastDeployAt == 0 ||
          now - u.lastDeployAt >= kPuDeployGapMs))
         PursuitDeployStart(false);
     if (u.depStage == 0) return;
-    if (!u.veh || !ENTITY::DOES_ENTITY_EXIST(u.veh)) return;
-    Vector3 sp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
-    const float speed = ENTITY::GET_ENTITY_SPEED(u.veh);
+    if (!pp || !pp->veh || !ENTITY::DOES_ENTITY_EXIST(pp->veh))
+        return;
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(pp->veh, true);
+    const float speed = ENTITY::GET_ENTITY_SPEED(pp->veh);
     if (u.depStage == 1) {
         // Count the cars as their units report on scene; a slot
         // Backup freed (stood down / crew down) is forgotten.
@@ -6703,36 +6997,39 @@ const char* PursuitPitText() {
 }
 void PursuitPitTick500(Ped officer, int32_t now) {
     PursuitState& u = g_pu;
-    if (!u.pitAuthorized || u.bailed || u.surrendered) {
+    // The sampler is single-target (D3): it judges contact
+    // with the PRIMARY suspect's car.
+    PursuitSuspect& p = PursuitPrimaryRef();
+    if (!u.pitAuthorized || p.bailed || p.surrendered) {
         u.contact = false;
         return;
     }
     Vehicle pv = OfficerVehicle(officer);
-    if (!pv || pv == u.veh || !ENTITY::DOES_ENTITY_EXIST(pv) ||
-        !ENTITY::DOES_ENTITY_EXIST(u.veh)) {
+    if (!pv || pv == p.veh || !ENTITY::DOES_ENTITY_EXIST(pv) ||
+        !ENTITY::DOES_ENTITY_EXIST(p.veh)) {
         u.contact = false;
         return;
     }
     Vector3 a = ENTITY::GET_ENTITY_COORDS(pv, true);
-    Vector3 b = ENTITY::GET_ENTITY_COORDS(u.veh, true);
+    Vector3 b = ENTITY::GET_ENTITY_COORDS(p.veh, true);
     const float dist = PursuitDist2D(a, b);
     const bool touching = dist < 4.5f;
     if (touching && !u.contact) {
         u.contact = true;
         u.contactAt = now;
-        u.contactHead = ENTITY::GET_ENTITY_HEADING(u.veh);
-        u.contactSpeed = ENTITY::GET_ENTITY_SPEED(u.veh);
+        u.contactHead = ENTITY::GET_ENTITY_HEADING(p.veh);
+        u.contactSpeed = ENTITY::GET_ENTITY_SPEED(p.veh);
         return;
     }
     if (!touching && u.contact) {
         u.contact = false;
         if (now - u.lastJudgedAt < 3000) return; // cooldown
         u.lastJudgedAt = now;
-        float dh = ENTITY::GET_ENTITY_HEADING(u.veh) - u.contactHead;
+        float dh = ENTITY::GET_ENTITY_HEADING(p.veh) - u.contactHead;
         while (dh > 180.0f) dh -= 360.0f;
         while (dh < -180.0f) dh += 360.0f;
         if (dh < 0) dh = -dh;
-        const float nowSpeed = ENTITY::GET_ENTITY_SPEED(u.veh);
+        const float nowSpeed = ENTITY::GET_ENTITY_SPEED(p.veh);
         const float scrub = u.contactSpeed > 3.0f
                                 ? (u.contactSpeed - nowSpeed) /
                                       u.contactSpeed
@@ -6751,16 +7048,16 @@ void PursuitPitTick500(Ped officer, int32_t now) {
             g_pursuitLog.pitFx += 1;
             if (u.pitEffects % 2 == 1) {
                 if (g_tmn.tyreBurst) {
-                    VEHICLE::SET_VEHICLE_TYRE_BURST(u.veh, 0,
+                    VEHICLE::SET_VEHICLE_TYRE_BURST(p.veh, 0,
                                                     true, 1000.0f);
                     Notify("Clean PIT - tyre out!");
                 }
             } else {
                 ProbeCalloutNatives();
                 if (g_con.engineHealth) {
-                    VEHICLE::SET_VEHICLE_ENGINE_HEALTH(u.veh,
+                    VEHICLE::SET_VEHICLE_ENGINE_HEALTH(p.veh,
                                                        0.0f);
-                    VEHICLE::SET_VEHICLE_ENGINE_ON(u.veh, false,
+                    VEHICLE::SET_VEHICLE_ENGINE_ON(p.veh, false,
                                                    true, false);
                     Notify("Clean PIT - engine killed!");
                 }
@@ -6789,7 +7086,16 @@ void PursuitPanelRebuild(int32_t now) {
     b.Num(PursuitUnitCount());
     b.Add("  -  PIT ");
     b.Add(u.pitAuthorized ? "AUTH" : "---");
-    if (u.bailed) b.Add("  -  ON FOOT");
+    // PUR-02: the live-suspect count rides the line when
+    // more than one suspect is live (the title names the
+    // primary). A one-suspect pursuit's line is byte-for-
+    // byte the singleton's.
+    const int32_t live = PursuitLiveCount();
+    if (live > 1) {
+        b.Add("  -  SUSPECTS ");
+        b.Num(live);
+    }
+    if (PursuitPrimaryRef().bailed) b.Add("  -  ON FOOT");
     CalloutStrCpy(u.panelLine, int32_t(sizeof(u.panelLine)), b.buf);
 }
 // --- Car fire (section 15's shoot outcome, 2026-10-30) ------------------
@@ -6816,17 +7122,15 @@ void PursuitPanelRebuild(int32_t now) {
 // underneath task explicitly.
 constexpr float kPuCarFireAbortRange = 50.0f;
 constexpr int32_t kPuCarFireFrequency = 100;
-void PursuitCarFireTick500(Ped officer, int32_t now) {
-    PursuitState& u = g_pu;
-    (void)now;
-    if (!u.carFire || u.bailed || u.surrendered) return;
+void PursuitCarFireTick500(PursuitSuspect& s, Ped officer) {
+    if (!s.carFire || s.bailed || s.surrendered) return;
     if (!g_pun.driveBy || !g_pun.driveByUnder) return;
-    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return;
-    if (!g_p2n.inAnyVeh || !PED::IS_PED_IN_ANY_VEHICLE(u.ped, false))
+    if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped)) return;
+    if (!g_p2n.inAnyVeh || !PED::IS_PED_IN_ANY_VEHICLE(s.ped, false))
         return;
-    if (TASK::IS_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(u.ped))
+    if (TASK::IS_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(s.ped))
         return;
-    TASK::TASK_DRIVE_BY(u.ped, officer, 0, MakeVec(0, 0, 0),
+    TASK::TASK_DRIVE_BY(s.ped, officer, 0, MakeVec(0, 0, 0),
                         kPuCarFireAbortRange, kPuCarFireFrequency,
                         true, 0);
 }
@@ -6845,9 +7149,9 @@ void PursuitCarFireTick500(Ped officer, int32_t now) {
 // would under-report by construction. Hosted on Backup's
 // 250 ms supervision beat (BackupTick, beside the auto-panic
 // vitals poll) rather than this section's own 500 ms tick:
-// the cost is one native call per beat on the one firing
-// suspect, only while a car-fire pursuit is live and firing
-// is not yet observed. Sampling limit, stated plainly: the
+// the cost is one native call per beat per firing suspect,
+// only while a car-fire pursuit is live and firing is not
+// yet observed. Sampling limit, stated plainly: the
 // native reads an instantaneous state, so a burst that
 // starts and ends inside one 250 ms interval goes unseen —
 // the drive-by's bursts run seconds at a time while the
@@ -6858,17 +7162,36 @@ void PursuitCarFireTick500(Ped officer, int32_t now) {
 // failure direction is under-claiming, never over-claiming.
 void PursuitCarFireObserveTick() {
     PursuitState& u = g_pu;
-    if (!u.active || !u.carFire || u.carFireShotsSeen ||
-        u.bailed || u.surrendered)
-        return;
-    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) return;
+    if (!u.active) return;
     ProbePursuitNatives();
     if (!g_pun.shooting) return;
-    if (!PED::IS_PED_SHOOTING(u.ped)) return;
-    u.carFireShotsSeen = true;
-    Notify("Shots fired - driver fleeing!");
-    StopLogCp("scenario=shoot car (shots observed)");
+    // PUR-02: the watch runs per car-fire suspect; each
+    // suspect's observation window is his own.
+    for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+        PursuitSuspect& s = u.suspects[i];
+        if (!s.live || !s.carFire || s.carFireShotsSeen ||
+            s.bailed || s.surrendered)
+            continue;
+        if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped))
+            continue;
+        if (!PED::IS_PED_SHOOTING(s.ped)) continue;
+        s.carFireShotsSeen = true;
+        Notify("Shots fired - driver fleeing!");
+        StopLogCp("scenario=shoot car (shots observed)");
+    }
 }
+// PUR-02 supervision shape: the singleton's beat ran one
+// suspect through ending gates, then the shared phase
+// advance, then seed/visual accounting, then the vehicle
+// legs. The multi-suspect beat keeps that exact order PER
+// SUSPECT by running the same stages as passes over the
+// slots — ending gates for every suspect, the shared phase
+// advance once, seed/visual for every suspect, the panel,
+// then the vehicle legs per suspect — so a one-suspect
+// pursuit walks the identical sequence of checks, filings
+// and feed lines it always did. A resolution that closes
+// the pursuit (the last suspect) stops the beat at the
+// same point the singleton's finish did.
 void PursuitTick500(Ped officer, int32_t now) {
     PursuitState& u = g_pu;
     // Tactic stage machines first (their cleanups ride the
@@ -6879,7 +7202,8 @@ void PursuitTick500(Ped officer, int32_t now) {
     if (!u.active) return;
     PursuitLevelTick500(now);
     // Officer-side endings: off duty / down = given up (the
-    // lost bookkeeping minus the timer).
+    // lost bookkeeping minus the timer) — every live suspect
+    // resolves, the pursuit closes once (D4).
     if (!g_core.onDuty) {
         PursuitFinish(kPuEndGivenUp);
         return;
@@ -6888,44 +7212,56 @@ void PursuitTick500(Ped officer, int32_t now) {
         PursuitFinish(kPuEndGivenUp);
         return;
     }
-    // Suspect-side endings.
-    if (!u.ped || !ENTITY::DOES_ENTITY_EXIST(u.ped)) {
-        PursuitFinish(kPuEndLost); // gone entirely: he got away
-        return;
-    }
-    const int32_t custodyIdx = PursuitCustodyOf(u.ped);
-    if (custodyIdx >= 0 &&
-        g_custody[custodyIdx].base == kCustArrested) {
-        PursuitFinish(kPuEndArrested);
-        return;
-    }
-    if (custodyIdx >= 0) {
-        // G-13: the suspect is in custody but merely DETAINED
-        // (e.g. detained through a traffic stop or the custody
-        // verbs while the pursuit stood open) — that is not
-        // an arrest, and this gate used to conclude the
-        // pursuit as one anyway. Upgrade the entry through
-        // CustodyArrest's own path and conclude only once
-        // the entry itself is arrested; a blocked entry
-        // (transport bookkeeping) leaves the pursuit open
-        // and the next beat re-evaluates.
-        if (CustodyUpgradeArrest(u.ped, officer) ==
-            kCustArrestUpgraded) {
-            PursuitFinish(kPuEndArrested);
-            return;
+    // Pass 1 — suspect-side ending gates, per suspect.
+    for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+        PursuitSuspect& s = u.suspects[i];
+        if (!s.live) continue;
+        if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped)) {
+            PursuitResolveSuspect(i, kPuEndLost); // gone: got away
+            if (!u.active) return;
+            continue;
         }
-    }
-    if (ENTITY::IS_ENTITY_DEAD(u.ped, false)) {
-        PursuitFinish(kPuEndWrecked);
-        return;
+        const int32_t custodyIdx = PursuitCustodyOf(s.ped);
+        if (custodyIdx >= 0 &&
+            g_custody[custodyIdx].base == kCustArrested) {
+            PursuitResolveSuspect(i, kPuEndArrested);
+            if (!u.active) return;
+            continue;
+        }
+        if (custodyIdx >= 0) {
+            // G-13: the suspect is in custody but merely
+            // DETAINED (e.g. detained through a traffic stop
+            // or the custody verbs while the pursuit stood
+            // open) — that is not an arrest, and this gate
+            // used to conclude the pursuit as one anyway.
+            // Upgrade the entry through CustodyArrest's own
+            // path and conclude only once the entry itself is
+            // arrested; a blocked entry (transport
+            // bookkeeping) leaves the suspect unresolved and
+            // the next beat re-evaluates.
+            if (CustodyUpgradeArrest(s.ped, officer) ==
+                kCustArrestUpgraded) {
+                PursuitResolveSuspect(i, kPuEndArrested);
+                if (!u.active) return;
+                continue;
+            }
+        }
+        if (ENTITY::IS_ENTITY_DEAD(s.ped, false)) {
+            PursuitResolveSuspect(i, kPuEndWrecked);
+            if (!u.active) return;
+            continue;
+        }
     }
     // Phase advance (time-driven; the seam's escalation flag
     // rides phase 3 — the Backup heli rule reads it there).
+    // Shared, from the pursuit's own start: a join does not
+    // restart the incident clock.
     const int32_t ph = PursuitPhaseAt(now - u.startedAt);
     if (ph != u.phase) {
         u.phase = ph;
         PursuitDriveIssue();
-        BackupSetPursuit(true, u.ped, u.veh,
+        PursuitSuspect& p = PursuitPrimaryRef();
+        BackupSetPursuit(true, p.ped, p.veh,
                          PursuitSeamEscalated());
         Notify(ph == 2 ? "Pursuit escalating - reckless driving"
                        : "Pursuit desperate - suspect taking risks");
@@ -6934,153 +7270,186 @@ void PursuitTick500(Ped officer, int32_t now) {
         u.pitAuthorized = true;
         Notify("Dispatch: PIT authorized");
     }
-    // Persona seed can lag the latch by a beat (the stop's slot
-    // is captured, but a callout suspect ensures his at start;
-    // re-resolve once if the record lands late).
-    if (!u.seed && u.personaSlot >= 0 && u.personaSlot < 16) {
-        const PersonaRec& ps = g_core.personas[u.personaSlot];
-        // G-06/07 Gate C (2026-10-28 gameplay audit): same
-        // validation as the start copy — a rejected slot
-        // copies nothing and u.seed stays 0, so the durable
-        // consumers of the copy (charge filing, the wanted
-        // record write) keep skipping: no stale copy of a
-        // wrong seed can form here.
-        if (ps.used && ps.ped == u.ped) u.seed = ps.seed;
-    }
-    // Visual contact: the officer within 150 m — or the air
-    // unit on station over the suspect (prep section 2: the
-    // heli's eyes pause the loss timer).
-    const Entity anchor = u.bailed ? Entity(u.ped) : Entity(u.veh);
-    Vector3 sp = ENTITY::GET_ENTITY_COORDS(anchor, true);
+    // Pass 2 — seed re-resolve + visual accounting, per
+    // suspect. Lost is per-suspect (D4): one suspect out of
+    // sight for 30 s files his own Lost while the pursuit
+    // stands on the others.
     Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
-    bool visual = PursuitDist2D(sp, op) < 150.0f;
-    if (!visual) {
-        const BackupUnit& air = g_bk.units[kBkAirSlot];
-        if (air.used && air.veh &&
-            ENTITY::DOES_ENTITY_EXIST(air.veh)) {
-            Vector3 ap = ENTITY::GET_ENTITY_COORDS(air.veh, true);
-            if (PursuitDist2D(sp, ap) < 250.0f) visual = true;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+        PursuitSuspect& s = u.suspects[i];
+        if (!s.live) continue;
+        // Persona seed can lag the latch by a beat (the stop's
+        // slot is captured, but a callout suspect ensures his
+        // at start; re-resolve once if the record lands late).
+        if (!s.seed && s.personaSlot >= 0 && s.personaSlot < 16) {
+            const PersonaRec& ps = g_core.personas[s.personaSlot];
+            // G-06/07 Gate C (2026-10-28 gameplay audit): same
+            // validation as the start copy — a rejected slot
+            // copies nothing and s.seed stays 0, so the durable
+            // consumers of the copy (charge filing, the wanted
+            // record write) keep skipping: no stale copy of a
+            // wrong seed can form here.
+            if (ps.used && ps.ped == s.ped) s.seed = ps.seed;
         }
-    }
-    if (visual) u.lastVisualAt = now;
-    if (now - u.lastVisualAt > 30000) {
-        PursuitFinish(kPuEndLost);
-        return;
+        // Visual contact: the officer within 150 m — or the
+        // air unit on station over the suspect (prep section
+        // 2: the heli's eyes pause the loss timer).
+        const Entity anchor = s.bailed ? Entity(s.ped)
+                                       : Entity(s.veh);
+        Vector3 sp = ENTITY::GET_ENTITY_COORDS(anchor, true);
+        bool visual = PursuitDist2D(sp, op) < 150.0f;
+        if (!visual) {
+            const BackupUnit& air = g_bk.units[kBkAirSlot];
+            if (air.used && air.veh &&
+                ENTITY::DOES_ENTITY_EXIST(air.veh)) {
+                Vector3 ap = ENTITY::GET_ENTITY_COORDS(air.veh,
+                                                       true);
+                if (PursuitDist2D(sp, ap) < 250.0f) visual = true;
+            }
+        }
+        if (visual) s.lastVisualAt = now;
+        if (now - s.lastVisualAt > 30000) {
+            PursuitResolveSuspect(i, kPuEndLost);
+            if (!u.active) return;
+            continue;
+        }
     }
     PursuitPanelRebuild(now);
-    if (u.bailed) return; // foot mode endings are above
-    // ---- vehicle mode ----
-    if (!u.veh || !ENTITY::DOES_ENTITY_EXIST(u.veh)) {
-        PursuitBail(); // the car went away under him: he runs
-        return;
-    }
-    const float speed = ENTITY::GET_ENTITY_SPEED(u.veh);
-    // Strip crossing (the TM tick bursts the tyres; this watch
-    // starts the degradation-to-bail clock).
-    if (u.stripStage == 2 && !u.stripHit && u.stripObj) {
-        Vector3 tp = ENTITY::GET_ENTITY_COORDS(u.stripObj, true);
-        if (PursuitDist2D(sp, tp) < 7.0f) {
-            u.stripHit = true;
-            u.stripHitAt = now;
-            Notify("Suspect is on the spike strip!");
+    // Pass 3 — the vehicle legs, per suspect. A bailed
+    // suspect is foot mode: his endings were the passes
+    // above, exactly as the singleton's early return had it.
+    for (int32_t i = 0; i < kPuSuspectCap; ++i) {
+        PursuitSuspect& s = u.suspects[i];
+        if (!s.live || s.bailed) continue;
+        if (!s.veh || !ENTITY::DOES_ENTITY_EXIST(s.veh)) {
+            PursuitBailSuspect(i); // the car went away: he runs
+            continue;
         }
-    }
-    // Disabled -> bail (prep section 1).
-    bool wrecked = false;
-    if (g_pun.driveable &&
-        !VEHICLE::IS_VEHICLE_DRIVEABLE(u.veh, false))
-        wrecked = true;
-    if (g_pun.engineHealthGet &&
-        VEHICLE::GET_VEHICLE_ENGINE_HEALTH(u.veh) <= 0.0f)
-        wrecked = true;
-    if (wrecked) {
-        PursuitBail();
-        return;
-    }
-    if (speed < 0.5f) {
-        if (!u.stillSince) u.stillSince = now;
-    } else {
-        u.stillSince = 0;
-    }
-    const int32_t stillMs = u.stillSince ? now - u.stillSince : 0;
-    // Post-strip crawl -> bail soon after (prep section 2).
-    if (u.stripHit && speed < 4.0f) {
-        if (!u.slowSince) u.slowSince = now;
-        else if (now - u.slowSince > 5000) {
-            PursuitBail();
-            return;
+        Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.veh, true);
+        const float speed = ENTITY::GET_ENTITY_SPEED(s.veh);
+        // Strip crossing (the TM tick bursts the tyres; this
+        // watch starts the degradation-to-bail clock).
+        if (u.stripStage == 2 && !s.stripHit && u.stripObj) {
+            Vector3 tp = ENTITY::GET_ENTITY_COORDS(u.stripObj,
+                                                    true);
+            if (PursuitDist2D(sp, tp) < 7.0f) {
+                s.stripHit = true;
+                s.stripHitAt = now;
+                Notify("Suspect is on the spike strip!");
+            }
         }
-    } else {
-        u.slowSince = 0;
-    }
-    // Boxed geometry (prep section 1): officer vehicles within
-    // 12 m of the suspect car — the player's + seam units'.
-    int32_t nearOfficerVehs = 0;
-    {
-        Vehicle pv = OfficerVehicle(officer);
-        if (pv && pv != u.veh && ENTITY::DOES_ENTITY_EXIST(pv)) {
-            Vector3 pp = ENTITY::GET_ENTITY_COORDS(pv, true);
-            if (PursuitDist2D(sp, pp) < 12.0f) ++nearOfficerVehs;
+        // Disabled -> bail (prep section 1).
+        bool wrecked = false;
+        if (g_pun.driveable &&
+            !VEHICLE::IS_VEHICLE_DRIVEABLE(s.veh, false))
+            wrecked = true;
+        if (g_pun.engineHealthGet &&
+            VEHICLE::GET_VEHICLE_ENGINE_HEALTH(s.veh) <= 0.0f)
+            wrecked = true;
+        if (wrecked) {
+            PursuitBailSuspect(i);
+            continue;
         }
-        for (int32_t i = 0; i < kBkSlotCount; ++i) {
-            const BackupUnit& un = g_bk.units[i];
-            if (!un.used || !un.pursuit || !un.veh ||
-                un.veh == u.veh)
+        if (speed < 0.5f) {
+            if (!s.stillSince) s.stillSince = now;
+        } else {
+            s.stillSince = 0;
+        }
+        const int32_t stillMs = s.stillSince ? now - s.stillSince
+                                             : 0;
+        // Post-strip crawl -> bail soon after (prep section 2).
+        if (s.stripHit && speed < 4.0f) {
+            if (!s.slowSince) s.slowSince = now;
+            else if (now - s.slowSince > 5000) {
+                PursuitBailSuspect(i);
                 continue;
-            if (!ENTITY::DOES_ENTITY_EXIST(un.veh)) continue;
-            Vector3 up = ENTITY::GET_ENTITY_COORDS(un.veh, true);
-            if (PursuitDist2D(sp, up) < 12.0f) ++nearOfficerVehs;
+            }
+        } else {
+            s.slowSince = 0;
         }
-    }
-    const bool boxed = nearOfficerVehs >= 2;
-    if (boxed && speed < 0.5f) {
-        if (!u.boxedSince) u.boxedSince = now;
-    } else {
-        // Any movement (>= 0.5 m/s), boxed or not, breaks the
-        // accumulation: surrender needs CONTINUOUS stillness
-        // (audit F-D02; stillSince above resets the same way).
-        u.boxedSince = 0;
-    }
-    if (u.surrendered) {
-        // Hold the surrender: speed pinned, claim retried each
-        // beat; if he breaks and drives, the chase resumes.
-        if (g_sn.fwdSpeed)
-            VEHICLE::SET_VEHICLE_FORWARD_SPEED(u.veh, 0.0f);
-        if (PursuitClaimSuspect()) {
-            PursuitFinish(kPuEndArrested);
-            return;
+        // Boxed geometry (prep section 1): officer vehicles
+        // within 12 m of the suspect car — the player's +
+        // seam units'.
+        int32_t nearOfficerVehs = 0;
+        {
+            Vehicle pv = OfficerVehicle(officer);
+            if (pv && pv != s.veh &&
+                ENTITY::DOES_ENTITY_EXIST(pv)) {
+                Vector3 pp = ENTITY::GET_ENTITY_COORDS(pv, true);
+                if (PursuitDist2D(sp, pp) < 12.0f)
+                    ++nearOfficerVehs;
+            }
+            for (int32_t j = 0; j < kBkSlotCount; ++j) {
+                const BackupUnit& un = g_bk.units[j];
+                if (!un.used || !un.pursuit || !un.veh ||
+                    un.veh == s.veh)
+                    continue;
+                if (!ENTITY::DOES_ENTITY_EXIST(un.veh)) continue;
+                Vector3 up = ENTITY::GET_ENTITY_COORDS(un.veh,
+                                                        true);
+                if (PursuitDist2D(sp, up) < 12.0f)
+                    ++nearOfficerVehs;
+            }
         }
-        if (speed > 3.0f) {
-            u.surrendered = false;
-            u.boxedSince = 0;
-            PursuitDriveIssue();
+        const bool boxed = nearOfficerVehs >= 2;
+        if (boxed && speed < 0.5f) {
+            if (!s.boxedSince) s.boxedSince = now;
+        } else {
+            // Any movement (>= 0.5 m/s), boxed or not, breaks
+            // the accumulation: surrender needs CONTINUOUS
+            // stillness (audit F-D02; stillSince above resets
+            // the same way).
+            s.boxedSince = 0;
         }
-        return;
-    }
-    if (u.boxedSince && boxed && speed < 0.5f &&
-        now - u.boxedSince >= 4000) {
-        u.surrendered = true;
-        VEHICLE::SET_VEHICLE_ENGINE_ON(u.veh, false, true, false);
-        if (g_sn.fwdSpeed)
-            VEHICLE::SET_VEHICLE_FORWARD_SPEED(u.veh, 0.0f);
-        if (g_cun.handsUp)
-            TASK::TASK_HANDS_UP(u.ped, 8000, officer, -1, 0);
-        Notify("Suspect is boxed in - surrendering");
-        if (PursuitClaimSuspect()) {
-            PursuitFinish(kPuEndArrested);
-            return;
+        if (s.surrendered) {
+            // Hold the surrender: speed pinned, claim retried
+            // each beat; if he breaks and drives, the chase
+            // resumes. (The singleton returned here; per
+            // suspect the beat moves on to the next suspect —
+            // his own car fire / PIT stay skipped this beat,
+            // as the return had them.)
+            if (g_sn.fwdSpeed)
+                VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
+            if (PursuitClaimSuspect(s)) {
+                PursuitResolveSuspect(i, kPuEndArrested);
+                if (!u.active) return;
+            } else if (speed > 3.0f) {
+                s.surrendered = false;
+                s.boxedSince = 0;
+                PursuitDriveIssueFor(s);
+            }
+            continue;
         }
-        return;
+        if (s.boxedSince && boxed && speed < 0.5f &&
+            now - s.boxedSince >= 4000) {
+            s.surrendered = true;
+            VEHICLE::SET_VEHICLE_ENGINE_ON(s.veh, false, true,
+                                           false);
+            if (g_sn.fwdSpeed)
+                VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
+            if (g_cun.handsUp)
+                TASK::TASK_HANDS_UP(s.ped, 8000, officer, -1, 0);
+            Notify("Suspect is boxed in - surrendering");
+            if (PursuitClaimSuspect(s)) {
+                PursuitResolveSuspect(i, kPuEndArrested);
+                if (!u.active) return;
+            }
+            continue;
+        }
+        // Pinned (prep section 1): stationary 8 s with the
+        // officer right there and no box — stuck on geometry;
+        // he runs.
+        if (stillMs >= 8000 && !boxed &&
+            PursuitDist2D(sp, op) < 25.0f) {
+            PursuitBailSuspect(i);
+            continue;
+        }
+        PursuitCarFireTick500(s, officer);
+        // The PIT sampler is single-target (D3): it runs at
+        // the end of the PRIMARY's leg, where the singleton
+        // ran it.
+        if (i == u.primary) PursuitPitTick500(officer, now);
     }
-    // Pinned (prep section 1): stationary 8 s with the officer
-    // right there and no box — stuck on geometry; he runs.
-    if (stillMs >= 8000 && !boxed &&
-        PursuitDist2D(sp, op) < 25.0f) {
-        PursuitBail();
-        return;
-    }
-    PursuitCarFireTick500(officer, now);
-    PursuitPitTick500(officer, now);
 }
 
 // --- Panel (the only per-frame work; prep sections 5+7) --------------
@@ -7272,6 +7641,52 @@ bool PursuitDeploySelfTest() {
         fresh.depPropCount != 0 || fresh.lastDeployAt != 0)
         ok = false;
     if (kPuFirstAutoMs != kPuLevelClockMs) ok = false;
+    return ok;
+}
+// (6) PUR-02 multi-suspect decisions (native-free): the cap
+// matches the custody registry's, a fresh state holds no
+// live suspect and no primary, the free-slot pick fills in
+// order and refuses a full array, and the D3 primary rule —
+// the current primary holds while live; on his resolution
+// the longest-live remaining suspect (earliest latch, lowest
+// slot on a tie) takes over; nobody live, no primary.
+bool PursuitMultiSelfTest() {
+    bool ok = true;
+    if (kPuSuspectCap != kCustodyCap) ok = false;
+    PursuitState fresh;
+    if (fresh.primary != -1) ok = false;
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        if (fresh.suspects[i].live) ok = false;
+    PursuitSuspect s[kPuSuspectCap];
+    if (PursuitFreeSlotIn(s, kPuSuspectCap) != 0) ok = false;
+    if (PursuitPickPrimaryIn(s, kPuSuspectCap, -1) != -1)
+        ok = false;
+    s[0].live = true;
+    s[0].latchedAt = 1000;
+    s[2].live = true;
+    s[2].latchedAt = 500; // latched earlier, higher slot
+    // Free slot: the first hole, in order.
+    if (PursuitFreeSlotIn(s, kPuSuspectCap) != 1) ok = false;
+    // Current primary holds while live — even against an
+    // earlier-latched suspect (D3: first-latched is primary
+    // BECAUSE he latched first; the pick only runs at a
+    // resolution, where the current is already dead).
+    if (PursuitPickPrimaryIn(s, kPuSuspectCap, 0) != 0)
+        ok = false;
+    // Handover: longest-live wins over slot order.
+    if (PursuitPickPrimaryIn(s, kPuSuspectCap, -1) != 2)
+        ok = false;
+    // A stale current (resolved) is not kept.
+    if (PursuitPickPrimaryIn(s, kPuSuspectCap, 1) != 2)
+        ok = false;
+    // Tie on latch time: the lowest slot takes it.
+    s[1].live = true;
+    s[1].latchedAt = 500;
+    if (PursuitPickPrimaryIn(s, kPuSuspectCap, -1) != 1)
+        ok = false;
+    // Full array: no free slot.
+    s[3].live = true;
+    if (PursuitFreeSlotIn(s, kPuSuspectCap) != -1) ok = false;
     return ok;
 }
 

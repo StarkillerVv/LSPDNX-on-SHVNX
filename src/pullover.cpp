@@ -642,6 +642,7 @@ void StopBegin(Vehicle veh, Ped driver, Vehicle officerVeh,
     s.cpAt = now;
     s.offStillChecks = 0;
     s.mimicForm = false;
+    s.mimicSideLeft = false;
     s.hornHoldAt = 0;
     s.hornFired = false;
     // Persona hookup (section 16): link the driver to his
@@ -1130,6 +1131,7 @@ void StopEnd(int32_t why) {
     s.followState = 0;
     s.parkKind = kParkCore;
     s.mimicForm = false;
+    s.mimicSideLeft = false;
     s.hornHoldAt = 0;
     s.hornFired = false;
     s.personaSlot = -1;
@@ -1474,8 +1476,10 @@ bool StopScenarioFleeCar(Ped drv, Vehicle veh, int32_t fleeSlot) {
         // disposes its own starting cleanup/tasks (it owns
         // nothing yet), fills its ack/gates/publisher frame,
         // and Backup's beat takes over the chase from here.
-        // A refused latch (another pursuit already live)
-        // leaves a plain wander flee exactly as before.
+        // PUR-02: a latch against a live STOP-born pursuit
+        // joins it as another suspect; a refused latch (a
+        // callout pursuit live, slots full) leaves a plain
+        // wander flee exactly as before.
         return PursuitStartFromStop(drv, veh, fleeSlot);
     }
     return false;
@@ -2517,6 +2521,24 @@ void StopCpTick(Ped ped, bool ready, int32_t now) {
     //     Section 13 sought a beside point (±4.0, -2.0) instead:
     //     from a normal stop the car had to fall back alongside
     //     him before it could "mirror" anything.
+    //   Side — the Mimic Side row is wired again (2026-11-13,
+    //     option B, StarkillerVv's pick: flip live). The point's
+    //     lateral component is the captured offset negated
+    //     while the row reads Left: section 12's discipline —
+    //     the sign of the offset's X, read every cycle — laid
+    //     over the retune's captured formation. The capture
+    //     itself is never mutated (the capture-once model
+    //     stands); a mid-stop row change negates the LIVE
+    //     formation's lateral offset on the next supervision
+    //     cycle — the same cadence every mimic drive issue
+    //     uses — with no re-capture, and the flip is logged
+    //     (cp=mimic side=*). Neither PC original has a side
+    //     knob to copy timing from (Custom Pullover's
+    //     TrafficStopAssist.MimicMe and Traffic Policer's
+    //     mimicMe both re-derive their drive point from the
+    //     player car's live pose every ~60 ms; LSPDFR itself
+    //     has no mimic) — live application is the PC shape:
+    //     nothing on the PC side is frozen at capture either.
     //   Speed — his own, capped at kMimicCreepSpeed, with NO
     //     floor: section 13 substituted the full cap whenever
     //     he was (nearly) still, so the car charged the beside
@@ -2550,16 +2572,32 @@ void StopCpTick(Ped ped, bool ready, int32_t now) {
                 s.mimicOffX = rx * fw.y - ry * fw.x;
                 s.mimicOffY = rx * fw.x + ry * fw.y;
                 s.mimicForm = true;
+                s.mimicSideLeft = CpMimicLeft();
                 StopLogCp("cp=mimic form");
             }
+            // Mimic Side, read every cycle (section 12's
+            // discipline): a selection change against the
+            // standing capture flips the formation's side on
+            // THIS cycle and is logged. The applied lateral
+            // offset is the captured offset negated while the
+            // row reads Left; the capture itself never moves.
+            const bool sideLeft = CpMimicLeft();
+            if (s.mimicSideLeft != sideLeft) {
+                s.mimicSideLeft = sideLeft;
+                StopLogCp(sideLeft ? "cp=mimic side=left"
+                                   : "cp=mimic side=right");
+            }
+            const float offX =
+                (s.mimicOffX < 0.0f ? -s.mimicOffX : s.mimicOffX) *
+                (sideLeft ? -1.0f : 1.0f);
             Vector3 pt;
             if (g_sn.offset) {
                 pt = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
-                    av, MakeVec(s.mimicOffX, s.mimicOffY, 0.0f));
+                    av, MakeVec(offX, s.mimicOffY, 0.0f));
             } else {
                 pt = MakeVec(
-                    ap.x + fw.y * s.mimicOffX + fw.x * s.mimicOffY,
-                    ap.y - fw.x * s.mimicOffX + fw.y * s.mimicOffY,
+                    ap.x + fw.y * offX + fw.x * s.mimicOffY,
+                    ap.y - fw.x * offX + fw.y * s.mimicOffY,
                     ap.z);
             }
             const Vector3 vp = ENTITY::GET_ENTITY_COORDS(s.veh, false);

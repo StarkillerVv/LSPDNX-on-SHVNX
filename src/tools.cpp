@@ -3,6 +3,7 @@
 // code motion from main.cpp (Radar + ALPR section).
 #include "core.h"
 #include "dls.h"
+#include "doorlock.h"
 #include "menu.h"
 #include "pullover.h"
 #include "tm_tables.h"
@@ -20,6 +21,12 @@
 // menu/shell/scene contexts; pursuit and callout states do not
 // exist yet — they join ToolsSuspended when those subsystems
 // land, which is the honest seam, named in RADAR-ALPR.md).
+// The Speedgun (VST-14, prep 4) is the radar sweep's on-foot
+// variant under the same page: on duty ON FOOT, a 30-degree
+// cone around the gameplay camera's aim out to a fixed 100 m,
+// the same bottom-centre readout slot and the same overspeed
+// capture path. It shares the sweep state and the readout with
+// the radar, so the two are never switched on together.
 // ===========================================================================
 
 struct ToolsNatives {
@@ -29,6 +36,8 @@ struct ToolsNatives {
     bool vehColours = false; // GET_VEHICLE_COLOURS
     bool msgText = false;    // END_TEXT_COMMAND_THEFEED_POST_
                              // MESSAGETEXT (the capture card)
+    bool camCoord = false;   // GET_GAMEPLAY_CAM_COORD (gun aim)
+    bool camRot = false;     // GET_GAMEPLAY_CAM_ROT (gun aim)
 };
 ToolsNatives g_tn;
 void ToolsProbeNatives() {
@@ -38,6 +47,8 @@ void ToolsProbeNatives() {
     g_tn.playSound = nativeIsAvailable(0x91dfc8f68f6d9b05ULL);
     g_tn.vehColours = nativeIsAvailable(0xdca20dba52b32eecULL);
     g_tn.msgText = nativeIsAvailable(0x3b81b9627e7885cfULL);
+    g_tn.camCoord = nativeIsAvailable(0xcb284f809b594322ULL);
+    g_tn.camRot = nativeIsAvailable(0x9c0ed16b4f524508ULL);
 }
 // natives.h wrappers this section calls (each verified in dev_ng
 // + shipped usage before use — see RADAR-ALPR.md):
@@ -51,6 +62,11 @@ void ToolsProbeNatives() {
 //                         util_vehicle_catalog.sch (LSC paint)
 //   GET_VEHICLE_NUMBER_PLATE_TEXT comes through the records
 //   layer's VehPlateOf (probe g_cn.plateText).
+//   GET_GAMEPLAY_CAM_COORD / GET_GAMEPLAY_CAM_ROT  the
+//                         Traffic Manager's and DoorLock's
+//                         probes (traffic_manager.cpp:60-61,
+//                         doorlock.cpp:924-925) — the
+//                         speedgun's aim frame (VST-14).
 
 // ---------- settings (journaled store, tag LXP9) ----------------
 // Words: 0 radar on, 1 ALPR on, 2 radar mode (0 Auto, 1 Front,
@@ -59,7 +75,10 @@ void ToolsProbeNatives() {
 // (steps of 5, 10..100, default 70 — the radar sweep's range
 // AND the ALPR read envelope read this one value; added
 // 2026-10-19 in a spare word, so a pre-amendment record's 0
-// sanitizes to the 70 default and nothing else moves).
+// sanitizes to the 70 default and nothing else moves),
+// 6 the DLS master switch's OFF marker, 7 speedgun on (added
+// in the last spare word: a pre-amendment record's 0 decodes
+// as Speedgun Off and nothing else moves).
 // Defaults match the PC INIs: radar + ALPR on, Auto, 70, MPH.
 int32_t ToolsSanitizeThresh(int32_t v) {
     if (v < 5) v = 5;
@@ -72,12 +91,11 @@ int32_t ToolsSanitizeRadius(int32_t v) {
     if (v > 100) v = 100;
     return (v + 2) / 5 * 5;
 }
-void ToolsPack(const int32_t v[7], uint32_t (&w)[8]) {
-    for (auto& x : w) x = 0;
-    for (int32_t i = 0; i < 7; ++i) w[i] = uint32_t(v[i]);
+void ToolsPack(const int32_t v[8], uint32_t (&w)[8]) {
+    for (int32_t i = 0; i < 8; ++i) w[i] = uint32_t(v[i]);
 }
-void ToolsUnpack(const uint32_t (&w)[8], int32_t v[7]) {
-    for (int32_t i = 0; i < 7; ++i) v[i] = int32_t(w[i]);
+void ToolsUnpack(const uint32_t (&w)[8], int32_t v[8]) {
+    for (int32_t i = 0; i < 8; ++i) v[i] = int32_t(w[i]);
     v[0] = v[0] ? 1 : 0;
     v[1] = v[1] ? 1 : 0;
     if (v[2] < 0 || v[2] > 3) v[2] = 0;
@@ -88,25 +106,32 @@ void ToolsUnpack(const uint32_t (&w)[8], int32_t v[7]) {
     // zero — every record written before the field existed, and
     // every fresh record — decodes as DLS On, the default.
     v[6] = v[6] ? 1 : 0;
+    // Word 7 = speedgun on (VST-14): zero — every record
+    // written before the field existed — decodes as Speedgun
+    // Off; the gun is a fresh feature, off until the officer
+    // switches it on himself.
+    v[7] = v[7] ? 1 : 0;
 }
 ToolsStore* g_toolsStore = nullptr;
 bool ToolsStoreSelfTest() {
-    const int32_t in[7] = {1, 0, 2, 115, 1, 85, 1};
+    const int32_t in[8] = {1, 0, 2, 115, 1, 85, 1, 1};
     uint32_t w[8];
     ToolsPack(in, w);
-    int32_t out[7];
+    int32_t out[8];
     ToolsUnpack(w, out);
-    for (int32_t i = 0; i < 7; ++i)
+    for (int32_t i = 0; i < 8; ++i)
         if (out[i] != in[i]) return false;
     // Migration: a pre-amendment record (word 5 = 0) loads the
     // radius default and leaves the other words untouched. The
     // same record shape predates the DLS switch: its word 6 is
     // zero, which must decode as DLS On (lv[6] == 0 = not off) —
-    // the v0.9.3 tools file loads with DLS enabled.
+    // the v0.9.3 tools file loads with DLS enabled. Its word 7
+    // is zero too, which must decode as Speedgun Off.
     uint32_t legacy[8] = {1, 1, 0, 70, 0, 0, 0, 0};
-    int32_t lv[7];
+    int32_t lv[8];
     ToolsUnpack(legacy, lv);
-    if (lv[5] != 70 || lv[0] != 1 || lv[3] != 70 || lv[6] != 0)
+    if (lv[5] != 70 || lv[0] != 1 || lv[3] != 70 || lv[6] != 0 ||
+        lv[7] != 0)
         return false;
     return ToolsSanitizeThresh(73) == 75 && ToolsSanitizeThresh(3) == 5 &&
            ToolsSanitizeThresh(999) == 200 &&
@@ -135,6 +160,26 @@ int32_t ToolsSpeedDisp(float mps, int32_t units) {
     const float v = mps * (units ? 3.6f : 2.23694f);
     return int32_t(v + 0.5f);
 }
+// The speedgun's reach (VST-14): PC's gun clocks to 100 m —
+// a fixed figure of the instrument, NOT the shared Radius
+// setting (that value is the cruiser's sweep range and the
+// ALPR envelope; the gun does not read it).
+constexpr float kToolsGunRangeM = 100.0f;
+// Speedgun cone membership: is the target offset (dx, dy, in
+// the officer's ground frame) inside the gun's 30-degree cone
+// around the aim forward (fx, fy, a ground unit vector) and
+// inside the gun's range? Kept in squares throughout —
+// cos^2(30 deg) = 3/4 exactly, so no root and no trig. Inside
+// 2 m there is no aim direction to fail (the zone test's
+// deadband class: a car at the officer's feet is clocked).
+bool ToolsGunInCone(float dx, float dy, float fx, float fy) {
+    const float d2 = dx * dx + dy * dy;
+    if (d2 > kToolsGunRangeM * kToolsGunRangeM) return false;
+    if (d2 < 4.0f) return true; // inside 2 m: no direction
+    const float dot = dx * fx + dy * fy;
+    if (dot <= 0.0f) return false;
+    return dot * dot >= 0.75f * d2;
+}
 bool ToolsRadarSelfTest() {
     if (ToolsZoneOf(10.0f, 0.0f) != 1) return false;
     if (ToolsZoneOf(-10.0f, 0.0f) != 3) return false;
@@ -148,6 +193,18 @@ bool ToolsRadarSelfTest() {
     if (ToolsQuadrantOf(-5.0f, 5.0f) != 3) return false;
     if (ToolsSpeedDisp(10.0f, 0) != 22) return false;
     if (ToolsSpeedDisp(10.0f, 1) != 36) return false;
+    // Speedgun cone (VST-14), aim forward = +x: dead ahead at
+    // mid range and at the 100 m edge reads; past the edge,
+    // behind the officer, and at 45 degrees (outside the
+    // 30-degree cone) do not; a 2:1 offset (26.6 degrees,
+    // cos^2 = 0.8) reads; the 2 m deadband reads at any aim.
+    if (!ToolsGunInCone(50.0f, 0.0f, 1.0f, 0.0f)) return false;
+    if (!ToolsGunInCone(100.0f, 0.0f, 1.0f, 0.0f)) return false;
+    if (ToolsGunInCone(101.0f, 0.0f, 1.0f, 0.0f)) return false;
+    if (!ToolsGunInCone(80.0f, 40.0f, 1.0f, 0.0f)) return false;
+    if (ToolsGunInCone(60.0f, 60.0f, 1.0f, 0.0f)) return false;
+    if (ToolsGunInCone(-50.0f, 0.0f, 1.0f, 0.0f)) return false;
+    if (!ToolsGunInCone(1.0f, 0.5f, 0.0f, 1.0f)) return false;
     return true;
 }
 
@@ -382,6 +439,10 @@ void ToolsMenuRow(int32_t row, const char*& label, StrBuf& value) {
             value.Add(" m");
         } else value.Add("70 m");
         break;
+    case 5:
+        label = "Speedgun";
+        value.Add(st && st->speedgunOn ? "On" : "Off");
+        break;
     default:
         label = "ALPR";
         value.Add(st && st->alprOn ? "On" : "Off");
@@ -401,9 +462,16 @@ void ToolsMenuAdjustRow(int32_t row, int32_t dir) {
     const int32_t wasOn = st->radarOn, wasMode = st->radarMode,
                   wasThresh = st->radarThresh,
                   wasUnits = st->radarUnits,
-                  wasRadius = st->radarRadius, wasAlpr = st->alprOn;
+                  wasRadius = st->radarRadius, wasAlpr = st->alprOn,
+                  wasGun = st->speedgunOn;
     switch (row) {
-    case 0: st->radarOn = st->radarOn ? 0 : 1; break;
+    case 0:
+        st->radarOn = st->radarOn ? 0 : 1;
+        // One sweep live at a time (prep 4): the radar and the
+        // gun share the sweep state and the readout slot, so
+        // switching one on switches the other off.
+        if (st->radarOn) st->speedgunOn = 0;
+        break;
     case 1:
         st->radarMode = (st->radarMode + (dir > 0 ? 1 : 3)) & 3;
         break;
@@ -439,11 +507,17 @@ void ToolsMenuAdjustRow(int32_t row, int32_t dir) {
         }
         break;
     }
+    case 5:
+        st->speedgunOn = st->speedgunOn ? 0 : 1;
+        // The other half of the one-sweep rule (row 0's note).
+        if (st->speedgunOn) st->radarOn = 0;
+        break;
     default: st->alprOn = st->alprOn ? 0 : 1; break;
     }
     if (st->radarOn != wasOn || st->radarMode != wasMode ||
         st->radarThresh != wasThresh || st->radarUnits != wasUnits ||
-        st->radarRadius != wasRadius || st->alprOn != wasAlpr)
+        st->radarRadius != wasRadius || st->alprOn != wasAlpr ||
+        st->speedgunOn != wasGun)
         st->Save();
 }
 void ToolsMenuFooter(StrBuf& out) {
@@ -451,7 +525,7 @@ void ToolsMenuFooter(StrBuf& out) {
         DlsMenuFooter(out);
         return;
     }
-    out.Add("Radar + ALPR: on duty, police vehicle");
+    out.Add("Radar + ALPR: police vehicle · Speedgun: on foot");
 }
 
 // ---------- cadence constants (optimization restructure) -------
@@ -754,6 +828,31 @@ void ToolsPostCaptureCard(uint32_t model, const char* colourName,
         Notify(flat.buf);
     }
 }
+// The overspeed capture outcome (the pack's model — no lock),
+// shared verbatim by the radar sweep and the speedgun sweep
+// (VST-14): beep, the capture card, the vehicle's own 60 s
+// blip standing in the capture table, and the preference flag
+// moves to it as the newest capture. The card reads the
+// vehicle's model at fire time; the model is not stored — it
+// was cached in the entry under the CR-03 pre-audit S-2 fix
+// for the FLAGGED hint, the hint was removed in the 2026-10-19
+// presentation rework, and the dead cache was removed under
+// G-12 (2026-10-28).
+void ToolsFireCapture(Vehicle veh, int32_t speed, int32_t now) {
+    ToolsBeep(true);
+    const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(veh));
+    const char* colourName = nullptr;
+    if (g_tn.vehColours) {
+        int32_t c1 = -1, c2 = -1;
+        VEHICLE::GET_VEHICLE_COLOURS(veh, &c1, &c2);
+        colourName = ToolsColourName(c1);
+    }
+    ToolsPostCaptureCard(model, colourName, speed);
+    ToolsCaptureAdd(veh, now);
+    ++g_toolsLog.overspeeds;
+    const Vector3 capPos = ENTITY::GET_ENTITY_COORDS(veh, false);
+    CalloutNoteOverspeed(capPos.x, capPos.y);
+}
 // Active zones for the mode: Auto is the trap split from the
 // INI port — cruiser stopped: front + rear; moving: front +
 // left (oncoming). Explicit modes hold their single zone.
@@ -845,30 +944,91 @@ void ToolsRadarSweep(Ped ped, Vehicle cruiser, int32_t now,
     g_tools.targetSpeed = bestVeh ? bestSpeed : 0;
     g_tools.targetZone = bestVeh ? bestZone : 0;
     (void)bestMps;
-    // Capture (the pack's model — no lock): beep, the capture
-    // card, the vehicle's own 60 s blip standing in the capture
-    // table, and the preference flag moves to it as the newest
-    // capture. The card reads the sweep-local model above; the
-    // model is not stored — it was cached in the entry under
-    // the CR-03 pre-audit S-2 fix for the FLAGGED hint, the
-    // hint was removed in the 2026-10-19 presentation rework,
-    // and the dead cache was removed under G-12 (2026-10-28).
-    if (capVeh) {
-        ToolsBeep(true);
-        const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(capVeh));
-        const char* colourName = nullptr;
-        if (g_tn.vehColours) {
-            int32_t c1 = -1, c2 = -1;
-            VEHICLE::GET_VEHICLE_COLOURS(capVeh, &c1, &c2);
-            colourName = ToolsColourName(c1);
+    // Capture: the fastest speeder not already standing
+    // captured fires the shared outcome (ToolsFireCapture).
+    if (capVeh) ToolsFireCapture(capVeh, capSpeed, now);
+}
+
+// ---------- speedgun (VST-14) ----------------------------------
+// The radar sweep's on-foot variant (prep 4). The gate is the
+// INVERSE of ToolsContext: on duty, not suspended (the same
+// predicate — menu open and a live stop suspend the gun too),
+// and ON FOOT. OfficerVehicle is 0 only when the ped is in no
+// vehicle at all (its IS_PED_IN_ANY_VEHICLE gate), so entering
+// any vehicle — police or civilian — suspends the gun, and
+// stepping out resumes it at the next poll.
+bool ToolsGunContext(Ped& pedOut) {
+    pedOut = 0;
+    if (!g_toolsStore || !g_core.onDuty || ToolsSuspended())
+        return false;
+    Ped ped = 0;
+    if (!PlayerReady(ped)) return false;
+    if (OfficerVehicle(ped)) return false;
+    pedOut = ped;
+    return true;
+}
+// The gun sweep: the target is the NEAREST driven vehicle in
+// the aim cone (PC's gun shape — it clocks the car the officer
+// is pointing at, not the fastest in a zone), and the capture
+// candidate is that same target over the shared Threshold —
+// one car at a time, through the radar's own outcome. The
+// walked-budget and rejection order mirror the radar sweep
+// (the 100 m rejection ahead of the budget, G-08's shape), and
+// the emergency/driven exclusions are the radar's own. No
+// handheld prop or animation (prep 4's exclusion: none exists
+// in source to copy).
+void ToolsSpeedgunSweep(Ped ped, int32_t now, Vector3 pp) {
+    g_tools.patrolMps = ENTITY::GET_ENTITY_SPEED(ped);
+    // The gun has no zones: one cone. The cached zone state
+    // reads none-active and the target zone reads 0.
+    g_tools.zoneFront = g_tools.zoneLeft = g_tools.zoneRear =
+        false;
+    const int32_t units = g_toolsStore->radarUnits;
+    Vehicle bestVeh = 0;
+    float bestD2 = 0.0f;
+    int32_t bestSpeed = 0;
+    if (g_tn.camCoord && g_tn.camRot) {
+        // Aim forward from the gameplay camera's yaw (the
+        // pullover placement's ground-frame read,
+        // pullover.cpp's StopPlace tick): fx = -sin, fy = cos.
+        const Vector3 rot = CAMERA::GET_GAMEPLAY_CAM_ROT(2);
+        const float yaw = rot.z * 0.017453292f;
+        const float fx = -DoorSin(yaw), fy = DoorCos(yaw);
+        const int32_t total = ToolsEnumerate();
+        int32_t walked = 0;
+        for (int32_t i = 1; i <= total && walked < 128; ++i) {
+            const Vehicle v = Vehicle(g_toolVehBuf[i]);
+            if (!v) continue;
+            if (!ENTITY::DOES_ENTITY_EXIST(v)) continue;
+            const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
+            const float dx = vp.x - pp.x, dy = vp.y - pp.y;
+            const float d2 = dx * dx + dy * dy;
+            if (d2 > kToolsGunRangeM * kToolsGunRangeM) continue;
+            ++walked;
+            if (ENTITY::IS_ENTITY_DEAD(v, true)) continue;
+            // Emergency vehicles are never gun subjects (the
+            // radar sweep's rule, same test).
+            if (ToolsEmergencyVehicle(v)) continue;
+            if (!VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, -1, false))
+                continue;
+            if (!ToolsGunInCone(dx, dy, fx, fy)) continue;
+            if (!bestVeh || d2 < bestD2) {
+                bestVeh = v;
+                bestD2 = d2;
+                bestSpeed = ToolsSpeedDisp(
+                    ENTITY::GET_ENTITY_SPEED(v), units);
+            }
         }
-        ToolsPostCaptureCard(model, colourName, capSpeed);
-        ToolsCaptureAdd(capVeh, now);
-        ++g_toolsLog.overspeeds;
-        const Vector3 capPos =
-            ENTITY::GET_ENTITY_COORDS(capVeh, false);
-        CalloutNoteOverspeed(capPos.x, capPos.y);
     }
+    ++g_toolsLog.sweeps;
+    g_tools.targetVeh = bestVeh;
+    g_tools.targetSpeed = bestVeh ? bestSpeed : 0;
+    g_tools.targetZone = 0;
+    // Capture: the gun's target over the shared threshold,
+    // unless it already stands captured inside its window.
+    if (bestVeh && bestSpeed > g_toolsStore->radarThresh &&
+        !ToolsCapturedLive(bestVeh, now))
+        ToolsFireCapture(bestVeh, bestSpeed, now);
 }
 
 // ---------- ALPR ------------------------------------------------
@@ -1123,12 +1283,28 @@ void ToolsPoll(int32_t now) {
     Ped ped = 0;
     Vehicle cruiser = 0;
     if (!ToolsContext(ped, cruiser)) {
+        // Speedgun (VST-14): the cruiser context is dead —
+        // the gun's inverse context (on duty, on foot, not
+        // suspended) is the one other live shape. Its verdict
+        // stands in gunLive: the shared readout draws for the
+        // gun only while the gun context itself stands.
+        Ped gped = 0;
+        if (g_toolsStore->speedgunOn && ToolsGunContext(gped)) {
+            g_tools.ctxLive = false;
+            g_tools.gunLive = true;
+            const Vector3 pp =
+                ENTITY::GET_ENTITY_COORDS(gped, false);
+            ToolsSpeedgunSweep(gped, now, pp);
+            return;
+        }
         g_tools.ctxLive = false;
+        g_tools.gunLive = false;
         g_tools.targetVeh = 0;
         g_tools.scanPosValid = false;
         return;
     }
     g_tools.ctxLive = true;
+    g_tools.gunLive = false;
     const Vector3 cp = ENTITY::GET_ENTITY_COORDS(cruiser, false);
     if (g_toolsStore->radarOn)
         ToolsRadarSweep(ped, cruiser, now, cp);
@@ -1196,16 +1372,18 @@ void ToolsTick() {
             kStopMarkerRotOrder, false, nullptr, nullptr, false);
     }
     if (!g_toolsStore) return;
-    // The poll runs only while a system is on: with both off
+    // The poll runs only while a system is on: with all off
     // the tick's world-entity cost is the housekeeping above
     // and nothing else.
-    if (g_toolsStore->radarOn || g_toolsStore->alprOn) {
+    if (g_toolsStore->radarOn || g_toolsStore->alprOn ||
+        g_toolsStore->speedgunOn) {
         if (now >= g_tools.pollAt) {
             g_tools.pollAt = now + kToolsPollMs;
             ToolsPoll(now);
         }
     } else {
         g_tools.ctxLive = false;
+        g_tools.gunLive = false;
     }
     // Draw from the poll's cache. The suspend predicate is
     // re-checked here — it reads only subsystem state (no
@@ -1214,11 +1392,22 @@ void ToolsTick() {
     // context probe ran per frame. Leaving the cruiser is
     // picked up at the next poll (<= 250 ms), the poll class's
     // accepted latency.
-    if (!g_tools.ctxLive || ToolsSuspended()) return;
+    if ((!g_tools.ctxLive && !g_tools.gunLive) || ToolsSuspended())
+        return;
     // CR-03 test switch (see kToolsDrawsOffForCr03Test): the
     // draws are the ONLY thing suppressed in the test build.
     if (kToolsDrawsOffForCr03Test) return;
-    if (g_toolsStore->radarOn) ToolsDrawRadarReadout();
-    if (g_toolsStore->alprOn) ToolsDrawAlpr();
+    // The speedgun shares the radar's readout slot (prep 4,
+    // pick A): the same bottom-centre line draws while the gun
+    // context stands — gunLive, not merely the setting, so a
+    // seated officer sees no frozen gun reading in his car.
+    if (g_toolsStore->radarOn ||
+        (g_toolsStore->speedgunOn && g_tools.gunLive))
+        ToolsDrawRadarReadout();
+    // The ALPR cards belong to the cruiser context alone: the
+    // gate above also opens for the gun's on-foot context, so
+    // the ALPR draw keeps its own ctxLive term — a standing
+    // alert card never follows the officer out of the car.
+    if (g_toolsStore->alprOn && g_tools.ctxLive) ToolsDrawAlpr();
 }
 

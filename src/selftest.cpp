@@ -990,6 +990,12 @@ void SelfTest::Step() {
                 // builders.
                 const bool puLatchOk = PursuitLatchSelfTest();
                 Check2(puLatchOk);
+                // PUR-02: the multi-suspect slot decisions —
+                // the cap/custody match, the free-slot pick
+                // and the D3 primary handover rule, over
+                // local arrays (no live pursuit, no natives).
+                const bool puMultiOk = PursuitMultiSelfTest();
+                Check2(puMultiOk);
                 const bool puPhaseOk = PursuitPhaseSelfTest();
                 Check2(puPhaseOk);
                 const bool puT2Ok = PursuitT2SelfTest();

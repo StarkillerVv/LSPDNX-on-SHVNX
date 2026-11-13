@@ -92,6 +92,11 @@ struct VehRec {
     // may still have created the record). Session cache only,
     // reset with the record in VehRecSlotFor.
     int32_t alprReadAt = 0;
+    // Parking ticket (VST-09): the Vehicle page ticketed this
+    // car this session — the row refuses a second one. Session
+    // cache only, same class as alprReadAt: reset with the
+    // record in VehRecSlotFor.
+    bool vehTicketed = false;
 };
 
 struct RecLogState {

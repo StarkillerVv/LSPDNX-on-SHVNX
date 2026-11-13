@@ -138,6 +138,7 @@ const char* PursuitPitText();
 const char* PursuitSpikeText();
 const char* PursuitRoadblockText();
 bool PursuitLatchSelfTest();
+bool PursuitMultiSelfTest();
 bool PursuitPhaseSelfTest();
 bool PursuitT2SelfTest();
 bool PursuitLevelSelfTest();
