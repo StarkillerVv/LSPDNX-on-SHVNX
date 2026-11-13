@@ -211,7 +211,10 @@ required DLC list in `update/switch/dlcpacks` — `mpbiker` ·
 `mpheist` · `mpchristmas2` · `mppatchesng` · `patchday1ng` ·
 `patchday2bng` · `patchday2ng` · `patchday3ng` — plus `patchday6ng`,
 which LSPDNX's siren pack needs. Every extra pack beyond that list
-costs streaming and memory headroom on the Switch.
+costs streaming and memory headroom on the Switch. You don't have
+to delete the others: rename a pack's folder with `.off` added —
+`patchday4ng.off`, say — and the game won't load it; take the
+suffix back off to bring it back.
 
 1. Install ScriptHookV-NX on the Switch first (its own instructions)
    — LSPDNX and SirenEditor are plugins for it.
