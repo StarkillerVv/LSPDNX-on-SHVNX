@@ -657,11 +657,11 @@ flag, separate from on-duty) and a frequency (Low / Normal / High).
   bottom edge anchored at 0.940 — the band beside the
   minimap is this family's alone, and the helptext band over
   the minimap is the game's again
-- **83 playable callouts** across 8 archetypes: talk & resolve (22),
-  armed threat (8), scene secure (4), vehicle incident (9),
-  traffic duty (6), warrant / suspicious (14), robbery (4),
-  false alarm (2) — plus all 14 Tier 2 chase callouts (stolen
-  vehicles, manhunt, high-speed pursuit, hit and run…)
+- **94 playable callouts** across 8 archetypes: talk & resolve,
+  armed threat, scene secure, vehicle incident, traffic duty,
+  warrant / suspicious, robbery, false alarm — including all 14
+  Tier 2 chase callouts (stolen vehicles, manhunt, high-speed
+  pursuit, hit and run…); 48 more are listed locked
 - One callout at a time; every exit path (Code 4, officer down,
   timeout, abandon, off duty) cleans the scene registry completely
 - **Callout Manager** (Dispatch page, last row): the full
@@ -838,9 +838,10 @@ roll or a Tier 2 callout.
 
 - **Transport options 1 + 2** — the prison-bus batch pickup
   and the escorted handoff (docs/reports/TRANSPORT-OPTIONS12-REPORT.md)
-  are prepped, not built; transport ships as the van flow only
+  are built in-tree, alongside the van flow — source-complete,
+  not hardware-proven
 - **Tier 3 callouts** ("needs Backup") and **Tier 4** ("needs
-  Choreography") — listed locked in the Callout Manager (59 rows),
+  Choreography") — listed locked in the Callout Manager (48 rows),
   not playable yet; Aliens are excluded everywhere
 - **Deadly Weapons damage model** — not in. It's research-gated
   (a damage-event probe with a hardware verdict comes first) and
