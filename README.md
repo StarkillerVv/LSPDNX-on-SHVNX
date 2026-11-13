@@ -12,8 +12,9 @@ the controller, all in one plugin.
 - **Host:** [ScriptHookV-NX](https://github.com/Geekmaxxer/ScriptHookV-NX)
   by Geekmaxxer — LSPDNX is a single freestanding C++17 AArch64 plugin
   (one `.nro` on the subsdk5 host) — no .NET/ASI components; the
-  release package adds its companion SirenEditor plugin, the siren
-  audio loader (subsdk6) and its tone-pack DLC
+  release package adds the siren audio loader (subsdk6) and its
+  tone-pack DLC. SirenEditor, the companion siren editor, is a
+  separate download on the release page
 - **Status:** in active development — see the
   [latest release](https://github.com/StarkillerVv/LSPDNX-on-SHVNX/releases/latest)
   for the current build
@@ -204,7 +205,9 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 The easy way is the release's **full package**
 (`LSPDNX-v0.9.4-full.zip` on the v0.9.4 release page): extract it and
 merge the `atmosphere/` and `switch/` folders onto the root of the
-SD card. It contains everything below, laid out in place.
+SD card. It contains the LSPDNX plugin, the glyphs and the siren
+pack below, laid out in place. (SirenEditor is not in the package —
+grab `sireneditor.nro` from the same release page if you want it.)
 
 **Performance:** you'll get better performance with the minimum
 required DLC list in `update/switch/dlcpacks` — `mpbiker` ·
@@ -219,7 +222,8 @@ suffix back off to bring it back.
 1. Install ScriptHookV-NX on the Switch first (its own instructions)
    — LSPDNX and SirenEditor are plugins for it.
 2. The plugins go in `switch/gtav-scripthook/plugins/`:
-   `lspdnx.nro`, and `sireneditor.nro` for the siren editor.
+   `lspdnx.nro` (in the package), and `sireneditor.nro` (its own
+   asset on the release page) for the siren editor.
 3. The button glyphs go in `switch/gtav-scripthook/assets/lspdnx/`
    (14 PNGs). Without them the menus still work; the glyph slots
    just stay empty.
