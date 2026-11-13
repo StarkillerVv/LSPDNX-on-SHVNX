@@ -477,7 +477,7 @@ deadlines are stamped. The audit's P3 rating is right.
 ## Build-block note — environment artefact, confirmed
 
 The audit's build attempt died in the fingerprint audit on
-`/home/oai/workspace/ScriptHookV-NX/targets/6e3e9b3af5746e74b615bd981080c9271bc226620/bindings.hpp`.
+`~/workspace/ScriptHookV-NX/targets/6e3e9b3af5746e74b615bd981080c9271bc226620/bindings.hpp`.
 That profile **exists in our workspace**, verified on disk during
 this triage at
 `~/workspace/ScriptHookV-NX/targets/6e3e9b3af5746e74b615bd981080c9271bc226620/bindings.hpp`
