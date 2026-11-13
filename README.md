@@ -206,6 +206,13 @@ The easy way is the release's **full package**
 merge the `atmosphere/` and `switch/` folders onto the root of the
 SD card. It contains everything below, laid out in place.
 
+**Performance:** you'll get better performance with the minimum
+required DLC list in `update/switch/dlcpacks` — `mpbiker` ·
+`mpheist` · `mpchristmas2` · `mppatchesng` · `patchday1ng` ·
+`patchday2bng` · `patchday2ng` · `patchday3ng` — plus `patchday6ng`,
+which LSPDNX's siren pack needs. Every extra pack beyond that list
+costs streaming and memory headroom on the Switch.
+
 1. Install ScriptHookV-NX on the Switch first (its own instructions)
    — LSPDNX and SirenEditor are plugins for it.
 2. The plugins go in `switch/gtav-scripthook/plugins/`:
