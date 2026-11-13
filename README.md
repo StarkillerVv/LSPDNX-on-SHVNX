@@ -81,7 +81,7 @@ The full, line-by-line feature list with hardware status per item is in
 
 ## Controls
 
-**Menus**
+### Menus
 
 | Input | Action |
 | --- | --- |
@@ -90,7 +90,7 @@ The full, line-by-line feature list with hardware status per item is in
 | <img src="docs/images/buttons/l.png" width="30" alt="L"> + <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> (during a stop) | Pullover menu |
 | <img src="docs/images/buttons/dpad_up.png" width="30" alt="D-pad Up"> (on duty) | CompuTeLink computer |
 
-**At a person or a vehicle**
+### At a person or a vehicle
 
 | Input | Action |
 | --- | --- |
@@ -100,13 +100,13 @@ The full, line-by-line feature list with hardware status per item is in
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> + <img src="docs/images/buttons/a.png" width="30" alt="A"> (by a vehicle) | Vehicle menu — tow, insurance, compartments, search |
 | <img src="docs/images/buttons/dpad_right.png" width="30" alt="D-pad Right"> (while sprinting at a fleeing ped) | Tackle |
 
-**Callouts**
+### Callouts
 
 | Input | Action |
 | --- | --- |
 | <img src="docs/images/buttons/a.png" width="30" alt="A"> / <img src="docs/images/buttons/b.png" width="30" alt="B"> on a dispatch card | Accept / refuse a callout |
 
-**Siren and tones** (in a patrol car)
+### Siren and tones (in a patrol car)
 
 | Input | Action |
 | --- | --- |
