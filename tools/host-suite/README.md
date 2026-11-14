@@ -30,10 +30,11 @@ Eleven batteries, 128 checks at the 2026-11-08 port:
 | embedded + parser fixtures | 29 | embedded police readings; fixtures 1–5: stage model, cycle derivation/walk, Stage 3 ignore rule, single-stage files |
 | final configs (Livelights v22 finals) | 5 | the two ~9 KB final configs: parse, authored phases field-for-field, steady totals |
 | legacy compose | 17 | compose against a stock table image (finals + fixtures), zero residue across switches, rate precedence, malformed values, head/tail words |
-| siren step + demand | 24 | DlsSirenStep plans per leg, the yield-correction declared fence, DlsSirenDemand resolution, apply latch, state lines |
+| siren step + demand | 23 | DlsSirenStep plans per leg, the yield-correction declared fence, DlsSirenDemand resolution (mute= leg overrides bundle; yield demand bundle-only since the yield= leg's 2026-11-13 retirement), apply latch, state lines |
 | attach + initial stage | 6 | fresh-instance defaults, DlsAttach landings (legacy Stage 3 / declared OFF), DlsInitialStage |
 | corpus: 14 embedded defaults | 29 | every embedded default's declared structure + Stage 1/2 steady sets, phase and colour counts |
-| pullover truth table | 1 | DlsStagePulloverAllowed across the declared/legacy/stock cases |
+| pullover legacy attribute | 1 | pullover= parses whole as inert data (stock-stage carry included) since the per-stage permission's 2026-11-13 removal |
+| yield legacy attribute | 3 | A file carrying yield= parses as the same file with it deleted (2026-11-13 retirement): nothing stored, no presence from it, demand Auto from the absent bundle |
 | declaration edge forms | 5 | gapped/duplicate/unordered/oversized `<Stages>` declarations, refused whole or read as declared |
 | declared compose V2 | 4 | DlsComposeLightWordsV2 on declared modes (steady recipe, authored colour/phase) |
 | Stanier shared corpus (V2 bit-exact) | 3 | the real stock setting-13 snapshot: six lamp peak words bit-exact, light 2 = 0x3CF7EA04 |

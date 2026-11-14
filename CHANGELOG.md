@@ -40,6 +40,60 @@ Reports: `docs/reports/PUR14-GUARD-REPORT.md`,
 `docs/reports/SPEEDGUN-REPORT.md`,
 `docs/reports/PUR02-MULTI-SUSPECT-REPORT.md`.
 
+**Refreshed 2026-11-14 — same version, new build.** The release
+assets were replaced with build `fee4328d` (1,114,112 B, ModuleId
+`5d3257b0`), which stacks the whole 2026-11-13/14 queue on top of
+the `cb95a0cd` refresh:
+
+- **SirenEditor bridge (both plugins)** — SirenEditor's *Save to
+  LSPDNX* now writes a config straight into LSPDNX's settings
+  folder, expanded per bound model as `dls-<model>.xml`
+  (protocol v1.1: if a target already exists, the first press
+  writes nothing and asks; a confirmed overwrite keeps the old
+  file as `dls-<model>.xml.bak`). The editor asset on this
+  release is likewise refreshed to build `78d7569f`, stacking
+  the bridge client, the overwrite-ask flow and the two
+  retirements below. Reports:
+  `docs/reports/SIRENEDITOR-BRIDGE-REPORT.md`,
+  `docs/design/SIRENEDITOR-BRIDGE-BRIEF.md`,
+  `docs/specs/SIRENEDITOR-BRIDGE-AMENDMENT-1.md`.
+- **`pullover=` retired** — the per-stage pullover gate is gone
+  from both plugins: the attribute is legacy-accepted in old
+  files, ignored, and never emitted. Traffic-stop initiation is
+  now gated on the siren **sounding** (engaged and not muted),
+  one rule in DLS-On and DLS-Off alike, and the 14 embedded
+  defaults were stripped of the attribute. Reports:
+  `docs/reports/PULLOVER-GATE-REMOVAL-REPORT.md`,
+  `docs/reports/PULLOVER-DEFAULTS-STRIP-REPORT.md`.
+- **`yield=` retired** — the same retirement on both sides:
+  legacy-accepted, ignored, never emitted; the editor no longer
+  writes the act-as-if flag, and LSPDNX's internal
+  effective-state consumer is removed (stop logic reads the
+  plain siren state). Report:
+  `docs/reports/YIELD-REMOVAL-REPORT.md`.
+- **Take Out of Vehicle** — the Custody Place row becomes *Take
+  Out of Vehicle* for a seated subject: he leaves the seat and
+  custody is kept. Report:
+  `docs/reports/TAKE-OUT-OF-VEHICLE-REPORT.md`.
+- **Kneel / Sit / Get Up orders** — new Custody rows 9–11 hold a
+  subject kneeling or sitting (gender-correct clips proven from
+  the port's own data) until a movement verb or Get Up releases
+  him. Report: `docs/reports/KNEEL-ORDERS-REPORT.md`.
+- **Backup mechanics programme** — items 1–12 plus a
+  docs-corrections pass: response speeds by code (30 / 20 /
+  13 m/s), arrival ramp, partner guard, chase stacking, spawn
+  placement and distance, air anchor and dismiss fly-out,
+  occlusion-aware respawn, intercept driving, tactic lite,
+  slot/EMS composition — and **Code 2 backup now runs lights
+  on, sound off** (the Ultimate Backup model). Reports:
+  `docs/reports/BACKUP-MECH-*.md`; living reference:
+  `docs/reports/BACKUP.md`.
+- **FEATURES.md re-pinned** to this build and fully updated:
+  the Phase 4 lighting model, the bridge, both retirements and
+  everything above are listed there as built / source-reviewed
+  with hardware acceptance pending — no new ✅ without a
+  hardware pass.
+
 - **Phase 4 — SirenEditor config format.** LSPDNX lighting now
   reads the SirenEditor format: stages are declared per config and
   truly 1-based, cars boot with the siren OFF, tap D-pad Left turns

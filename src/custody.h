@@ -13,6 +13,7 @@ bool CustodyModelSelfTest();                // transport model choice
 bool CustodyTransportSelfTest();            // transport reliability shape
 bool CustodyBusSelfTest();                  // bus table + seat map + escort resolution
 bool CustodyPresentSelfTest();              // presentation constants + S2 shape
+bool CustodyPostureSelfTest();              // posture gate matrix + anim table
 bool CustodyHolds();
 
 struct CustodyNatives {
@@ -62,6 +63,20 @@ struct CustodyEntry {
     int32_t animAt;    // arrest-leg start (dict/prop deadlines)
     int32_t pflags;    // kPres* bits
     int32_t watch;     // movement watchdog miss count
+    // Posture (prep 7 — kneel / sit / get up orders):
+    // presentation over a standing entry alone; posture is
+    // kPostureStanding unless an order set it. postureStage
+    // walks 0 issuing, 1 verified holding, 2 rising (get-up
+    // clip issued), 3 rising (get-up dict still streaming);
+    // postureAt is the current stage's deadline. Every
+    // movement verb clears posture before its own task
+    // issuance; CustodyToStanding clears it on every return
+    // to the standing base; a seated entry is never postured
+    // (Place clears before he enters, Take Out's settle
+    // lands through CustodyToStanding).
+    int32_t posture;
+    int32_t postureAt;
+    int32_t postureStage;
 };
 
 struct CustodyBooking {
@@ -143,7 +158,35 @@ enum CustState : int32_t {
     kCustTackled = 8,   // on the ground: arrest completes
                         // when he is back up
     kCustReleasing = 9, // leaving a vehicle on release
+    kCustExiting = 10,  // leaving a vehicle on take-out
+                        // (custody kept: settles back to
+                        // his on-foot base state)
 };
+
+// Posture (prep 7): the on-foot ordered-down postures. The
+// rising phases are a stage, not a posture — while he rises
+// the entry still names the posture he rises FROM, which is
+// what picks the get-up clip.
+enum CustPosture : int32_t {
+    kPostureStanding = 0,
+    kPostureKneel = 1,
+    kPostureSit = 2,
+};
+
+// The posture gate (prep 7, pure): which refusal, if any, a
+// kneel / sit / get up order meets for an entry state. The
+// orders land only on the two standing states — posture is
+// on-foot presentation; seated and entering name the
+// vehicle refusal, transport its own, and every moving or
+// transitional state the unavailable refusal.
+enum CustPostureGate : int32_t {
+    kPostureGateOk = 0,
+    kPostureGateNoEntry = 1,
+    kPostureGateVehicle = 2,
+    kPostureGateTransport = 3,
+    kPostureGateBusy = 4,
+};
+int32_t CustodyPostureGate(int32_t hasEntry, int32_t state);
 
 bool CustodyHasEntry(Ped ped);
 int32_t CustodyMenuRowCount();

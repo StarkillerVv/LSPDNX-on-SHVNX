@@ -41,11 +41,13 @@ tick in one resident NRO.
 - **DLS lighting** — a real Dynamic Lighting System engine on stock
   cars, reading the SirenEditor config format: stages declared per
   car and truly 1-based, cars starting OFF, tap D-pad Left for siren
-  on + stage cycle, hold for off; per-stage pullover, tri-state mute,
+  on + stage cycle, hold for off; tri-state mute,
   brightness 0–1000, steady sets and the Breathe hold — with 14
   embedded per-car defaults and SD-card overrides, authored in the
   bundled SirenEditor
-- **Traffic stops** — pullover by horn/siren on stages that allow it, the Traffic
+- **Traffic stops** — pullover by horn/siren, only while your siren
+  is sounding (engaged and not muted — a muted siren never starts
+  a stop), the Traffic
   Stop menu at the driver's window (D-pad Right), the Pullover menu
   (LB + D-pad Left), Stop The Ped interactions with any approached ped,
   and a Vehicle menu for any approached car
@@ -240,9 +242,14 @@ suffix back off to bring it back.
    optional per-car DLS configs go in LSPDNX's own settings folder,
    `switch/gtav-scripthook/settings/lspdnx/`, named exactly
    `dls-<model>.xml` (e.g. `dls-police.xml`) — they override the
-   embedded defaults. SirenEditor's exports live in its own folder,
-   `settings/SirenEditor/`; copy the file over and rename it to
-   that form.
+   embedded defaults. With both plugins loaded, SirenEditor can
+   also save straight into LSPDNX from its Config page (**Save to
+   LSPDNX**) — it writes the `dls-<model>.xml` files for the
+   config's setting itself, asks before overwriting an existing
+   one, and keeps the replaced file as `dls-<model>.xml.bak`.
+   The manual route stays as the fallback: SirenEditor's exports
+   live in its own folder, `settings/SirenEditor/`; copy the file
+   over and rename it to that form.
 
 ## Uninstall
 
@@ -261,7 +268,9 @@ touched:
 
 Your records are **not** removed with the plugins: LSPDNX's
 settings, personas and court records live in
-`switch/gtav-scripthook/settings/lspdnx/`. Delete that folder too
+`switch/gtav-scripthook/settings/lspdnx/` — including any
+`dls-<model>.xml.bak` backups the SirenEditor bridge kept there.
+Delete that folder too
 for a completely clean removal, or keep it — a later reinstall
 picks everything back up. Your game save is never touched either
 way.

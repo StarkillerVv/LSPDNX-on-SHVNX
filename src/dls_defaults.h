@@ -27,7 +27,7 @@ static const char kDlsDefault_police[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -55,7 +55,7 @@ static const char kDlsDefault_police[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,7,8,11,14,15,20" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,7,8,11,14,15,20" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -83,7 +83,7 @@ static const char kDlsDefault_police[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -131,7 +131,7 @@ static const char kDlsDefault_police2[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -159,7 +159,7 @@ static const char kDlsDefault_police2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,7,8,11,14" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,7,8,11,14" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -187,7 +187,7 @@ static const char kDlsDefault_police2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -235,7 +235,7 @@ static const char kDlsDefault_police3[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,4" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,4" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
@@ -263,7 +263,7 @@ static const char kDlsDefault_police3[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,4,5,8,9,12,13,14" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,4,5,8,9,12,13,14" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -291,7 +291,7 @@ static const char kDlsDefault_police3[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="01010101010101010101010100101011"/>
@@ -339,7 +339,7 @@ static const char kDlsDefault_police4[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="17,18" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="17,18" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -367,7 +367,7 @@ static const char kDlsDefault_police4[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="12,14,17,18" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="12,14,17,18" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11001100110011001100110011001100"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -395,7 +395,7 @@ static const char kDlsDefault_police4[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="10101010101011010101010100101010"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -443,7 +443,7 @@ static const char kDlsDefault_fbi[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6,17,18" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6,17,18" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -471,7 +471,7 @@ static const char kDlsDefault_fbi[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,12,14,17,18" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,12,14,17,18" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -499,7 +499,7 @@ static const char kDlsDefault_fbi[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -547,7 +547,7 @@ static const char kDlsDefault_fbi2[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6,17,18" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6,17,18" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -575,7 +575,7 @@ static const char kDlsDefault_fbi2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,12,14,17,18" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,12,14,17,18" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -603,7 +603,7 @@ static const char kDlsDefault_fbi2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -651,7 +651,7 @@ static const char kDlsDefault_sheriff[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -679,7 +679,7 @@ static const char kDlsDefault_sheriff[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,11,14,15,20" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,11,14,15,20" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -707,7 +707,7 @@ static const char kDlsDefault_sheriff[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -755,7 +755,7 @@ static const char kDlsDefault_sheriff2[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -783,7 +783,7 @@ static const char kDlsDefault_sheriff2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,9,10,11,14" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,9,10,11,14" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -811,7 +811,7 @@ static const char kDlsDefault_sheriff2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -859,7 +859,7 @@ static const char kDlsDefault_pranger[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -887,7 +887,7 @@ static const char kDlsDefault_pranger[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,9,10,11,14" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,9,10,11,14" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -915,7 +915,7 @@ static const char kDlsDefault_pranger[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -963,7 +963,7 @@ static const char kDlsDefault_riot[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,6" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,6" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -991,7 +991,7 @@ static const char kDlsDefault_riot[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,6,11,14" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,6,11,14" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -1019,7 +1019,7 @@ static const char kDlsDefault_riot[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -1067,7 +1067,7 @@ static const char kDlsDefault_policeold1[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,7" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,7" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -1095,7 +1095,7 @@ static const char kDlsDefault_policeold1[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,7" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,7" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -1123,7 +1123,7 @@ static const char kDlsDefault_policeold1[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -1171,7 +1171,7 @@ static const char kDlsDefault_policeold2[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,2" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,2" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -1199,7 +1199,7 @@ static const char kDlsDefault_policeold2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,2" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,2" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11111111111111111111111111111111"/>
@@ -1227,7 +1227,7 @@ static const char kDlsDefault_policeold2[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101010101010101010101010"/>
@@ -1275,7 +1275,7 @@ static const char kDlsDefault_policet[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="1,7" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="1,7" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
@@ -1303,7 +1303,7 @@ static const char kDlsDefault_policet[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="1,7" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="1,7" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
@@ -1331,7 +1331,7 @@ static const char kDlsDefault_policet[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="01010101010101010101010101010101"/>
 				<Item id="2" sequence="10101010101011010101010100101010"/>
@@ -1379,7 +1379,7 @@ static const char kDlsDefault_policeb[] =
 		<Stage index="3" stock="1"/>
 	</Stages>
 	<Modes>
-		<Mode name="Stage 1" mute="1" yield="0" pullover="0" steadyon="0" steady="3,4" brightness="110" breathe="0">
+		<Mode name="Stage 1" mute="1" steadyon="0" steady="3,4" brightness="110" breathe="0">
 			<Sequences>
 				<Item id="1" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="2" sequence="01010101010101010101010101010101" color="FF4800"/>
@@ -1407,7 +1407,7 @@ static const char kDlsDefault_policeb[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 2" pullover="0" steadyon="1" steady="3,4,11,12" brightness="110">
+		<Mode name="Stage 2" steadyon="1" steady="3,4,11,12" brightness="110">
 			<Sequences>
 				<Item id="1" sequence="11001100110011001100110011001100"/>
 				<Item id="2" sequence="00110011001100110011001100110011"/>
@@ -1435,7 +1435,7 @@ static const char kDlsDefault_policeb[] =
 				<Item id="rightTailLight" sequence="00000000000000000000000000000000"/>
 			</Sequences>
 		</Mode>
-		<Mode name="Stage 3" stock="1" pullover="1">
+		<Mode name="Stage 3" stock="1">
 			<Sequences>
 				<Item id="1" sequence="11111111111111111111111111111111"/>
 				<Item id="2" sequence="11111111111111111111111111111111"/>

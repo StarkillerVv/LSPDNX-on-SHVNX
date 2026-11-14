@@ -915,6 +915,11 @@ void SelfTest::Step() {
                 // accessor's van/bus resolution.
                 const bool custodyBusOk = CustodyBusSelfTest();
                 Check2(custodyBusOk);
+                // Prep 7 (kneel / sit / get up): the posture
+                // gate matrix over every custody state and the
+                // anim table's shape (pure checks).
+                const bool custodyPostureOk = CustodyPostureSelfTest();
+                Check2(custodyPostureOk);
                 // Callouts (PHASE9): the descriptor table's
                 // integrity + per-archetype counts (with the
                 // generated zone table's count asserted against
@@ -1009,6 +1014,41 @@ void SelfTest::Step() {
                 Check2(puLevelOk);
                 const bool puDeployOk = PursuitDeploySelfTest();
                 Check2(puDeployOk);
+                // SirenEditor bridge (protocol v1.1), provider
+                // half: the pure battery (hash literals against
+                // an FNV-1a-64 recompute, the expansion table,
+                // the text verdicts, and amendment 1's backup
+                // filename form + confirmation truth table)
+                // plus the LIVE registration — PING answers the
+                // bridge version through the VM, and
+                // SAVE_CONFIG's refusal classes answer 0 here
+                // without writing anything: an unknown setting
+                // as a two-argument call and with force set, a
+                // known setting with empty text unconfirmed.
+                // Every one of those calls returns before the
+                // target probes, by construction. The write
+                // path itself — and the -3 path, which needs a
+                // real pre-existing override to convict — is
+                // deliberately NOT exercised at boot: a boot
+                // write would clobber the user's real
+                // dls-<model>.xml overrides. Both are
+                // hardware-proof only, with the SirenEditor
+                // client build.
+                const bool bridgeOk =
+                    BridgeSelfTest() &&
+                    ScriptHook::invoke<int32_t>(LxApi::BRIDGE_PING) ==
+                        LxApi::BRIDGE_VERSION &&
+                    getNativeCallStatus() == NativeCall_Ok &&
+                    ScriptHook::invoke<int32_t>(
+                        LxApi::BRIDGE_SAVE_CONFIG, 3, "x") == 0 &&
+                    getNativeCallStatus() == NativeCall_Ok &&
+                    ScriptHook::invoke<int32_t>(
+                        LxApi::BRIDGE_SAVE_CONFIG, 3, "x", 1) == 0 &&
+                    getNativeCallStatus() == NativeCall_Ok &&
+                    ScriptHook::invoke<int32_t>(
+                        LxApi::BRIDGE_SAVE_CONFIG, 13, "", 0) == 0 &&
+                    getNativeCallStatus() == NativeCall_Ok;
+                Check2(bridgeOk);
                 // Welcome screen (PHASE0 family): the prebuilt
                 // panel's shape — the builder's element census,
                 // the 7 controls rows, the verbatim bottom and
@@ -1662,6 +1702,7 @@ void SelfTest::Step() {
                 g_testReport.puT2Ok = puT2Ok;
                 g_testReport.puLevelOk = puLevelOk;
                 g_testReport.puDeployOk = puDeployOk;
+                g_testReport.bridgeOk = bridgeOk;
                 g_testReport.welcomeOk = welcomeOk;
                 g_testReport.welcomeElems = welcomeElems;
                 g_testReport.welcomeCensus = welcomeCensus;
@@ -1931,6 +1972,8 @@ void WriteSelfTestFile() {
     r.Add(t.puLevelOk ? "OK" : "FAIL");
     r.Add("\nPHASE11 pursuit deploy ");
     r.Add(t.puDeployOk ? "OK" : "FAIL");
+    r.Add("\nBRIDGE sireneditor v1 ");
+    r.Add(t.bridgeOk ? "OK" : "FAIL");
     r.Add("\nPHASE2 dlsmem scan=");
     r.Add(!g_dlsMem.finished ? "running"
                               : g_dlsMem.found ? "found" : "notfound");

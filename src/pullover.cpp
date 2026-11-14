@@ -735,9 +735,10 @@ void StopBegin(Vehicle veh, Ped driver, Vehicle officerVeh,
     // baseline is maintained only while idle, and priming it at
     // both ends of the stop keeps the whole stop from leaving it
     // stale. The read is the gate's own (DlsSirenGateState):
-    // On, the effective state as always; Off, the raw sounding
-    // state the idle tick compares against — the baseline and
-    // the sample must speak the same state or the edge lies.
+    // the sounding state the idle tick compares against, in
+    // both DLS modes (universal since 2026-11-13) — the
+    // baseline and the sample must speak the same state or
+    // the edge lies.
     s.prevSiren = g_sn.sirenOn
                       ? DlsSirenGateState(
                             officerVeh,
@@ -1103,8 +1104,10 @@ void StopEnd(int32_t why) {
     const bool officerOk = s.officerVeh &&
                            ENTITY::DOES_ENTITY_EXIST(s.officerVeh);
     // The baseline read, in the gate's units (DlsSirenGateState,
-    // as at StopBegin): On, the effective state; Off, the raw
-    // sounding state.
+    // as at StopBegin): the sounding state, both DLS modes
+    // (universal since 2026-11-13; only this baseline's units
+    // moved — the siren-off cancel samples the effective/raw
+    // state itself and is untouched).
     const bool leftSiren =
         officerOk && g_sn.sirenOn
             ? DlsSirenGateState(

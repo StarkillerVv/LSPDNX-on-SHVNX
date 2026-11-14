@@ -183,6 +183,33 @@ constexpr uint32_t kCuffsPropFemale = 0x3FCA4571u; // "prop_cs_cuffs_01"
 // The cuffing anim dictionary (LSPDFR's mp_arresting set: the
 // a_cuff/b_cuff pair + the cuffed "idle" hold).
 constexpr const char* kCuffDict = "mp_arresting";
+// Posture anims (prep 7). Every name is cited to the game's
+// own scripts and hash-verified present in the port's clip
+// dictionaries (.ncd) — the full proof is in
+// docs/KNEEL-ORDERS-REPORT.md. Male kneel: the game's
+// ambient arrest event holds its criminal in
+// random@arrests / kneeling_arrest_idle and rises him with
+// kneeling_arrest_get_up (re_arrests.sc:1444, :1729).
+// Female kneel: the homeland-security event's looped
+// knees_loop_girl, entered semantics aside (subjects here
+// are already hands-up or cuffed-idle), risen with
+// knees_to_stand_girl (re_Homeland_Security.sc:2029-2030).
+// Sit: the WORLD_HUMAN_PICNIC scenario's cross-legged
+// ground-sit loop, base clip of amb@world_human_picnic@
+// male@base / @female@base, risen with the matching @exit
+// dictionary's exit clip.
+constexpr const char* kKneelDictM = "random@arrests";
+constexpr const char* kKneelClipM = "kneeling_arrest_idle";
+constexpr const char* kKneelUpClipM = "kneeling_arrest_get_up";
+constexpr const char* kKneelDictF = "random@homelandsecurity";
+constexpr const char* kKneelClipF = "knees_loop_girl";
+constexpr const char* kKneelUpClipF = "knees_to_stand_girl";
+constexpr const char* kSitDictM = "amb@world_human_picnic@male@base";
+constexpr const char* kSitUpDictM = "amb@world_human_picnic@male@exit";
+constexpr const char* kSitDictF = "amb@world_human_picnic@female@base";
+constexpr const char* kSitUpDictF = "amb@world_human_picnic@female@exit";
+constexpr const char* kSitClip = "base";
+constexpr const char* kSitUpClip = "exit";
                                        // (the service pattern)
 int32_t CustodyNearestDrop(float x, float y) {
     int32_t best = -1;
@@ -595,6 +622,9 @@ int32_t CustodyClaim(Ped ped, int32_t base) {
     e.animAt = 0;
     e.pflags = 0;
     e.watch = 0;
+    e.posture = kPostureStanding;
+    e.postureAt = 0;
+    e.postureStage = 0;
     CustodyEntryLink(e);
     ProbePhase2Natives();
     if (g_p2n.mission)
@@ -677,6 +707,9 @@ void CustodyClearEntry(int32_t idx, bool releasePed) {
     e.animAt = 0;
     e.pflags = 0;
     e.watch = 0;
+    e.posture = kPostureStanding;
+    e.postureAt = 0;
+    e.postureStage = 0;
 }
 
 // ---------- contexts ------------------------------------------------------------
@@ -814,7 +847,8 @@ bool CustodyHolds() {
                     continue;
                 if (e.state == kCustSeated ||
                     e.state == kCustEntering ||
-                    e.state == kCustTransport)
+                    e.state == kCustTransport ||
+                    e.state == kCustExiting)
                     continue;
                 if (ENTITY::DOES_ENTITY_EXIST(e.ped) &&
                     Dist3(ENTITY::GET_ENTITY_COORDS(e.ped, false),
@@ -1010,6 +1044,13 @@ void CustodyToStanding(CustodyEntry& e) {
     e.seat = -1;
     e.holdAt = 0;
     e.watch = 0;
+    // Prep 7: every return to the standing base lands
+    // posture-cleared — this is also the Take Out settle's
+    // guarantee (a seated entry is never postured, and the
+    // settle lands him standing).
+    e.posture = kPostureStanding;
+    e.postureAt = 0;
+    e.postureStage = 0;
     e.pflags &= ~kGrabRetried;
     ProbeStopNatives();
     if (g_sn.clearTasks && e.ped) TASK::CLEAR_PED_TASKS(e.ped);
@@ -1074,7 +1115,13 @@ void CustodyApplyArrest(CustodyEntry& e, Ped subject,
     ProbeCustodyNatives();
     if (g_cun.handcuffs) PED::SET_ENABLE_HANDCUFFS(subject, true);
     if (e.state == kCustArrested) {
-        if (g_cun.handsUp && officer)
+        // Prep 7: a postured entry skips the hands-up beat —
+        // the pose IS his hold, and the posture leg owns the
+        // standing presentation while it stands (it presents
+        // the cuffed package's prop + flag, cuff decision
+        // above included, without its standing pose).
+        if (g_cun.handsUp && officer &&
+            e.posture == kPostureStanding)
             TASK::TASK_HANDS_UP(subject, 3000, officer, -1, 0);
         e.holdAt = 0; // the arrest leg takes it from the beat
     }
@@ -1166,11 +1213,279 @@ bool CustodyMoveGate(Ped subject, CustodyEntry*& eOut,
         Notify("Transport already pending");
         return false;
     }
-    if (e.state == kCustTackled || e.state == kCustReleasing) {
+    if (e.state == kCustTackled || e.state == kCustReleasing ||
+        e.state == kCustExiting) {
         Notify("Ped unavailable");
         return false;
     }
     return true;
+}
+// ---------- posture (prep 7: kneel / sit / get up) --------------------------
+// The pure gate (custody.h): posture orders land only on
+// the two standing states.
+int32_t CustodyPostureGate(int32_t hasEntry, int32_t state) {
+    if (!hasEntry) return kPostureGateNoEntry;
+    switch (state) {
+        case kCustDetained:
+        case kCustArrested: return kPostureGateOk;
+        case kCustSeated:
+        case kCustEntering: return kPostureGateVehicle;
+        case kCustTransport: return kPostureGateTransport;
+        default: return kPostureGateBusy;
+    }
+}
+// The anim table (pure): posture x gender -> hold dict /
+// clip and get-up dict / clip. Names cited at the constants
+// above; standing resolves to nothing.
+bool CustodyPostureAnimSet(int32_t posture, bool male,
+                           const char*& dict, const char*& clip,
+                           const char*& upDict, const char*& upClip) {
+    if (posture == kPostureKneel) {
+        dict = male ? kKneelDictM : kKneelDictF;
+        clip = male ? kKneelClipM : kKneelClipF;
+        upDict = dict;
+        upClip = male ? kKneelUpClipM : kKneelUpClipF;
+        return true;
+    }
+    if (posture == kPostureSit) {
+        dict = male ? kSitDictM : kSitDictF;
+        clip = kSitClip;
+        upDict = male ? kSitUpDictM : kSitUpDictF;
+        upClip = kSitUpClip;
+        return true;
+    }
+    return false;
+}
+// The gate's refusal lines, shared by the three order
+// verbs. Returns true when the order is refused (and the
+// refusal has been posted).
+bool CustodyPostureRefuse(int32_t gate) {
+    switch (gate) {
+        case kPostureGateOk: return false;
+        case kPostureGateNoEntry:
+            Notify("Not in custody - detain or arrest first");
+            return true;
+        case kPostureGateVehicle:
+            Notify("Remove ped from vehicle");
+            return true;
+        case kPostureGateTransport:
+            Notify("Transport already pending");
+            return true;
+        default:
+            Notify("Ped unavailable");
+            return true;
+    }
+}
+// Posture clear: the field returns to standing and his
+// tasks are wiped, so no pose survives into the caller's
+// own issuance. A clear is a wipe, not a task issuance —
+// the movement verbs call it BEFORE their own task issue
+// in the same frame, and the one-issuance-per-frame rule
+// is never stacked (the pose was issued frames earlier).
+void CustodyPostureClear(CustodyEntry& e) {
+    if (e.posture == kPostureStanding) return;
+    e.posture = kPostureStanding;
+    e.postureAt = 0;
+    e.postureStage = 0;
+    ProbeStopNatives();
+    if (g_sn.clearTasks && e.ped) TASK::CLEAR_PED_TASKS(e.ped);
+}
+// The posture leg: the supervision owner while a standing
+// entry is postured. The standing legs stand down for it
+// (CustodySupervise routes here first) — left running, the
+// S1 watchdog would re-issue hands-up over the pose and the
+// arrest leg its cuffed idle. The cuffed package rides as
+// prop + flag (CustodyPresent without its pose — the pose
+// slot is the posture's); the handcuffs flag's documented
+// readers (cuffed get-up poses, vault abort, seat refusal)
+// never arbitrate a scripted anim, and the game's own
+// arrest event holds this same kneel indefinitely under
+// script control, so a cuffed kneel holds.
+// The hold is first-use verified (the tree's cuffed-nopose
+// pattern): issued looping in the tree's TASK_PLAY_ANIM
+// shape (custody.cpp's cuffed idle), confirmed playing via
+// IS_ENTITY_PLAYING_ANIM, re-issued whenever a later task
+// steals it. A dict that never streams in is an honest
+// miss — logged, posted, and he returns to his standing
+// presentation; a pose is never claimed that never played.
+void CustodyPostureLeg(CustodyEntry& e, int32_t now) {
+    ProbeCustodyNatives();
+    const Ped ped = e.ped;
+    if (!ped) return;
+    const bool male =
+        g_cun.pedMale ? PED::IS_PED_MALE(ped) : (e.gender == 0);
+    const char* dict;
+    const char* clip;
+    const char* upDict;
+    const char* upClip;
+    if (!CustodyPostureAnimSet(e.posture, male, dict, clip, upDict,
+                               upClip))
+        return;
+    if (e.postureStage >= 2) {
+        // Rising. Stage 3: the get-up dict is still
+        // streaming in — issue the clip when it lands, or
+        // settle plainly at the deadline.
+        if (e.postureStage == 3) {
+            if (g_cun.hasDict &&
+                !STREAMING::HAS_ANIM_DICT_LOADED(upDict)) {
+                if (g_cun.reqDict)
+                    STREAMING::REQUEST_ANIM_DICT(upDict);
+                if (now < e.postureAt) return;
+                CustodyToStanding(e);
+                return;
+            }
+            if (g_cun.playAnim)
+                TASK::TASK_PLAY_ANIM(ped, upDict, upClip, 8.0f,
+                                     -8.0f, -1, 0, 0.0f, false, 0,
+                                     false);
+            e.postureStage = 2;
+            e.holdAt = now;
+            e.postureAt = now + 2500;
+            return;
+        }
+        // Stage 2: settle once the get-up clip has played
+        // out — the 600 ms dwell guards a same-beat false
+        // "not playing" read; the deadline settles regardless.
+        const bool playing =
+            g_cun.playingAnim &&
+            ENTITY::IS_ENTITY_PLAYING_ANIM(ped, upDict, upClip, 3);
+        if ((!playing && now >= e.holdAt + 600) ||
+            now >= e.postureAt)
+            CustodyToStanding(e);
+        return;
+    }
+    if (CustodyCuffWanted(e)) CustodyPresent(e, false);
+    if (g_cun.hasDict && !STREAMING::HAS_ANIM_DICT_LOADED(dict)) {
+        if (g_cun.reqDict) STREAMING::REQUEST_ANIM_DICT(dict);
+        if (e.postureStage == 0 && now >= e.postureAt) {
+            CustodyLog("posture-miss", &e, ped);
+            CustodyToStanding(e);
+            Notify("Posture unavailable");
+        }
+        return;
+    }
+    const bool playing =
+        g_cun.playingAnim &&
+        ENTITY::IS_ENTITY_PLAYING_ANIM(ped, dict, clip, 3);
+    if (playing) {
+        if (e.postureStage == 0) {
+            e.postureStage = 1;
+            e.holdAt = 0;
+            CustodyLog(e.posture == kPostureKneel ? "kneel-ok"
+                                                  : "sit-ok",
+                       &e, ped);
+        }
+        return;
+    }
+    // Not playing. Stage 0 past its verify window (holdAt
+    // serves as the second posture clock while he is down)
+    // is the same honest miss as a dict that never streamed.
+    if (e.postureStage == 0 && e.holdAt != 0 && now >= e.holdAt) {
+        CustodyLog("posture-miss", &e, ped);
+        CustodyToStanding(e);
+        Notify("Posture unavailable");
+        return;
+    }
+    // Issue (or re-issue after a task theft — the recovery
+    // runs for as long as the posture stands).
+    if (g_cun.playAnim) {
+        TASK::TASK_PLAY_ANIM(ped, dict, clip, 8.0f, -8.0f, -1,
+                             1 /* AF_LOOPING */, 0.0f, false, 0,
+                             false);
+        if (e.postureStage == 0 && e.holdAt == 0)
+            e.holdAt = now + 1500; // the verify window
+    }
+}
+// Kneel Down / Sit Down: set the posture field; the leg
+// (run once here, then on the supervision cadence) streams
+// the dict in and issues the hold. Switching directly
+// between kneel and sit is allowed — the new issuance
+// replaces the old pose.
+void CustodyPostureOrder(int32_t want) {
+    const Ped subject = CustodySubjectPed(kCustodyHoldRange);
+    if (!subject) return;
+    const int32_t idx = CustodyFind(subject);
+    if (CustodyPostureRefuse(CustodyPostureGate(
+            idx >= 0, idx >= 0 ? g_custody[idx].state : kCustFree)))
+        return;
+    CustodyEntry& e = g_custody[idx];
+    Ped officer = 0;
+    if (!CustodyVerbContext(subject, officer)) {
+        Notify("Get closer to the ped");
+        return;
+    }
+    if (e.postureStage >= 2) { // mid-rise
+        Notify("Ped unavailable");
+        return;
+    }
+    if (e.posture == want) {
+        Notify(want == kPostureKneel ? "Ped is already kneeling"
+                                     : "Ped is already sitting");
+        return;
+    }
+    const int32_t now = MISC::GET_GAME_TIMER();
+    e.posture = want;
+    e.postureStage = 0;
+    e.postureAt = now + 3000; // the dict-stream deadline
+    e.holdAt = 0;
+    CustodyPostureLeg(e, now);
+    CustodyFeedName(want == kPostureKneel ? "Kneeling " : "Sitting ",
+                    &e, subject);
+    CustodyLog(want == kPostureKneel ? "kneel" : "sit", &e, subject);
+}
+// Get Up: play the posture's own get-up clip, then settle
+// through CustodyToStanding — the standing base is
+// re-presented exactly (the cuffed package per the entry's
+// cuff decision). With no get-up clip playable he settles
+// at once; the settle is the same either way.
+void CustodyGetUp() {
+    const Ped subject = CustodySubjectPed(kCustodyHoldRange);
+    if (!subject) return;
+    const int32_t idx = CustodyFind(subject);
+    if (CustodyPostureRefuse(CustodyPostureGate(
+            idx >= 0, idx >= 0 ? g_custody[idx].state : kCustFree)))
+        return;
+    CustodyEntry& e = g_custody[idx];
+    Ped officer = 0;
+    if (!CustodyVerbContext(subject, officer)) {
+        Notify("Get closer to the ped");
+        return;
+    }
+    if (e.posture == kPostureStanding) {
+        Notify("Ped is not kneeling or sitting");
+        return;
+    }
+    if (e.postureStage >= 2) { // already rising
+        Notify("Ped unavailable");
+        return;
+    }
+    ProbeCustodyNatives();
+    const bool male =
+        g_cun.pedMale ? PED::IS_PED_MALE(subject) : (e.gender == 0);
+    const char* dict;
+    const char* clip;
+    const char* upDict;
+    const char* upClip;
+    const int32_t now = MISC::GET_GAME_TIMER();
+    if (!CustodyPostureAnimSet(e.posture, male, dict, clip, upDict,
+                               upClip) ||
+        !g_cun.playAnim) {
+        CustodyToStanding(e);
+    } else if (!g_cun.hasDict ||
+               STREAMING::HAS_ANIM_DICT_LOADED(upDict)) {
+        TASK::TASK_PLAY_ANIM(subject, upDict, upClip, 8.0f, -8.0f,
+                             -1, 0, 0.0f, false, 0, false);
+        e.postureStage = 2;
+        e.holdAt = now;
+        e.postureAt = now + 2500;
+    } else {
+        if (g_cun.reqDict) STREAMING::REQUEST_ANIM_DICT(upDict);
+        e.postureStage = 3;
+        e.holdAt = now;
+        e.postureAt = now + 3000;
+    }
+    CustodyFeedName("Stood up ", &e, subject);
+    CustodyLog("getup", &e, subject);
 }
 void CustodyGrab() {
     const Ped subject = CustodySubjectPed(kCustodyHoldRange);
@@ -1187,6 +1502,9 @@ void CustodyGrab() {
         Notify("Get closer to the ped");
         return;
     }
+    // Prep 7: posture clears FIRST — the attach below owns
+    // him from here, and he escorts standing.
+    CustodyPostureClear(*e);
     e->state = kCustHeld;
     CustodyBlipOn(*e);
     e->watch = 0;
@@ -1232,6 +1550,8 @@ void CustodyFollow() {
         Notify("Get closer to the ped");
         return;
     }
+    // Prep 7: posture clears FIRST — he follows standing.
+    CustodyPostureClear(*e);
     CustodyBlipOff(*e);
     e->state = kCustFollow;
     e->watch = 0;
@@ -1264,7 +1584,7 @@ void CustodyCuffToggle() {
     }
     CustodyEntry& e = g_custody[idx];
     if (e.state == kCustTackled || e.state == kCustReleasing ||
-        e.state == kCustTransport) {
+        e.state == kCustExiting || e.state == kCustTransport) {
         Notify("Ped unavailable");
         return;
     }
@@ -1330,7 +1650,8 @@ void CustodyPlace() {
         Notify("Transport already pending");
         return;
     }
-    if (e.state == kCustTackled || e.state == kCustReleasing) {
+    if (e.state == kCustTackled || e.state == kCustReleasing ||
+        e.state == kCustExiting) {
         Notify("Ped unavailable");
         return;
     }
@@ -1360,6 +1681,9 @@ void CustodyPlace() {
         Notify("No free rear seat");
         return;
     }
+    // Prep 7: posture clears FIRST — he walks to the door
+    // standing; a seated entry is never postured.
+    CustodyPostureClear(e);
     CustodyDetachGrab(e); // placing a grabbed ped ends the grab
     CustodyBlipOff(e);
     e.veh = veh;
@@ -1382,6 +1706,54 @@ void CustodyPlace() {
     }
     CustodyLog("place", &e, subject);
 }
+// Take out of vehicle (prep 5, his pick 2026-11-13): row 6's
+// other face — a seated prisoner steps out and STAYS in
+// custody, back at his on-foot base (the scene flow: placed
+// temporarily while checks run, taken out on the spot, then
+// released or worked on foot). The exit issues the exact
+// call CustodyRelease's seated leg uses (TASK_LEAVE_VEHICLE,
+// flags 0, probed via g_sn.leaveVeh — no new native shape);
+// completion is supervised on the cadence in the kCustExiting
+// leg, which settles him through CustodyToStanding: veh/seat
+// cleared, and the cuff decision EXACTLY as it was — cuffs
+// are the entry's explicit decision, changed only by the
+// Cuff / Uncuff row, never by this verb.
+void CustodyTakeOut() {
+    const Ped subject = CustodySubjectPed(kCustodyHoldRange);
+    if (!subject) return;
+    const int32_t idx = CustodyFind(subject);
+    if (idx < 0) {
+        Notify("Not in custody - detain or arrest first");
+        return;
+    }
+    CustodyEntry& e = g_custody[idx];
+    if (e.state == kCustTransport) {
+        Notify("Transport already pending");
+        return;
+    }
+    if (e.state != kCustSeated) {
+        // The row is Place in every other state (the menu
+        // dispatches seated entries here); stay defensive
+        // and let Place speak for them — its refusals and
+        // the place itself, single-sourced.
+        CustodyPlace();
+        return;
+    }
+    if (!e.veh || !ENTITY::DOES_ENTITY_EXIST(e.veh) ||
+        !g_sn.leaveVeh) {
+        // Nothing to leave (or the leave probe missed): he
+        // is on foot in every way that matters — settle him
+        // back to his base standing rather than strand the
+        // entry in Seated.
+        CustodyToStanding(e);
+        CustodyLog("takeout", &e, subject);
+        return;
+    }
+    TASK::TASK_LEAVE_VEHICLE(subject, e.veh, 0);
+    e.state = kCustExiting;
+    e.at = MISC::GET_GAME_TIMER() + 5000;
+    CustodyLog("takeout", &e, subject);
+}
 // Release suspect: out of the car first if he is in one (the
 // entry completes on the supervision cadence, in its
 // kCustReleasing leg), then the full unwind — cuffs off,
@@ -1400,9 +1772,14 @@ void CustodyRelease() {
         Notify("Transport already pending");
         return;
     }
-    if ((e.state == kCustSeated || e.state == kCustEntering) &&
+    if ((e.state == kCustSeated || e.state == kCustEntering ||
+         e.state == kCustExiting) &&
         e.veh && ENTITY::DOES_ENTITY_EXIST(e.veh) &&
         g_sn.leaveVeh) {
+        // A take-out already in flight converts to the
+        // release: the same leave call re-issues (one task,
+        // this frame) and the kCustReleasing leg completes
+        // the unwind on the cadence.
         StrBuf name;
         CustodyName(&e, subject, name);
         TASK::TASK_LEAVE_VEHICLE(subject, e.veh, 0);
@@ -1412,6 +1789,9 @@ void CustodyRelease() {
     }
     StrBuf name;
     CustodyName(&e, subject, name);
+    // Prep 7: posture clears first; the unwind below then
+    // ends the entry whole (its reset zeroes the field too).
+    CustodyPostureClear(e);
     CustodyClearEntry(idx, true);
     StrBuf feed;
     feed.Add("Released ");
@@ -1421,7 +1801,7 @@ void CustodyRelease() {
 }
 
 // ---------- the Custody page (page 14) ------------------------------------------
-constexpr int32_t kCustodyMenuRows = 9;
+constexpr int32_t kCustodyMenuRows = 12;
 // The Cancel Transport row (2026-10-20, transport reliability)
 // is conditional, Dispatch-page style: it exists only while a
 // transport job is live AND still cancellable for the page's
@@ -1449,6 +1829,7 @@ const char* CustodyStateText(const CustodyEntry* e) {
         case kCustTransport: return "In transport";
         case kCustTackled: return "Tackled";
         case kCustReleasing: return "Released";
+        case kCustExiting: return "Leaving vehicle";
         default: return "In custody";
     }
 }
@@ -1456,7 +1837,7 @@ void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value) {
     const Ped subject = CustodySubjectPed(kCustodyHoldRange);
     const int32_t idx = subject ? CustodyFind(subject) : -1;
     const CustodyEntry* e = idx >= 0 ? &g_custody[idx] : nullptr;
-    if (row == 9) {
+    if (row == kCustodyMenuRows) {
         // The conditional row (rendered only while visible).
         label = "Cancel Transport";
         value.Add("Recall");
@@ -1469,6 +1850,13 @@ void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value) {
                 CustodyName(e, subject, value);
                 value.Add(" - ");
                 value.Add(CustodyStateText(e));
+                // Prep 7: the posture rides the subject line.
+                if (e && e->postureStage >= 2)
+                    value.Add(" - Getting up");
+                else if (e && e->posture == kPostureKneel)
+                    value.Add(" - Kneeling");
+                else if (e && e->posture == kPostureSit)
+                    value.Add(" - Sitting");
             } else {
                 value.Add("-");
             }
@@ -1501,7 +1889,12 @@ void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value) {
                                                    : "Follow");
             break;
         case 6:
-            label = "Place in Vehicle";
+            // Row 6's two faces (prep 5): a seated subject's
+            // row is the take-out; every other subject keeps
+            // Place, with the value still naming his state.
+            label = e && e->state == kCustSeated
+                        ? "Take Out of Vehicle"
+                        : "Place in Vehicle";
             value.Add(e && e->state == kCustSeated ? "Seated"
                                                    : "Place");
             break;
@@ -1509,9 +1902,32 @@ void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value) {
             label = "Release Suspect";
             value.Add("Release");
             break;
-        default:
+        case 8:
             label = "Request Transport";
             value.Add(CustodyTransportBusy() ? "Pending" : "Call");
+            break;
+        // Prep 7: the posture rows, appended after the
+        // shipped rows (never renumbered — Cuff / Uncuff
+        // stays page 14 row 3, Place / Take Out row 6).
+        case 9:
+            label = "Kneel Down";
+            value.Add(e && e->posture == kPostureKneel &&
+                              e->postureStage < 2
+                          ? "Kneeling"
+                          : "Kneel");
+            break;
+        case 10:
+            label = "Sit Down";
+            value.Add(e && e->posture == kPostureSit &&
+                              e->postureStage < 2
+                          ? "Sitting"
+                          : "Sit");
+            break;
+        default:
+            label = "Get Up";
+            value.Add(e && e->posture != kPostureStanding
+                          ? "Stand"
+                          : "-");
             break;
     }
 }
@@ -1522,14 +1938,25 @@ void CustodyMenuActivateRow(int32_t row) {
         case 3: CustodyCuffToggle(); break;
         case 4: CustodyGrab(); break;
         case 5: CustodyFollow(); break;
-        case 6: CustodyPlace(); break;
+        case 6: {
+            const Ped subject = CustodySubjectPed(kCustodyHoldRange);
+            const int32_t idx = subject ? CustodyFind(subject) : -1;
+            if (idx >= 0 && g_custody[idx].state == kCustSeated)
+                CustodyTakeOut();
+            else
+                CustodyPlace();
+            break;
+        }
         case 7: CustodyRelease(); break;
         case 8: {
             const Ped subject = CustodySubjectPed(kCustodyHoldRange);
             if (subject) CustodyTransportRequest(subject);
             break;
         }
-        case 9: CustodyTransportCancel(); break;
+        case 9: CustodyPostureOrder(kPostureKneel); break;
+        case 10: CustodyPostureOrder(kPostureSit); break;
+        case 11: CustodyGetUp(); break;
+        case 12: CustodyTransportCancel(); break;
         default: break;
     }
 }
@@ -1580,7 +2007,7 @@ int32_t CustodyCellsContext(Ped officer) {
         const CustodyEntry& e = g_custody[i];
         if (e.state == kCustFree || e.base != kCustArrested) continue;
         if (e.state == kCustSeated || e.state == kCustEntering ||
-            e.state == kCustTransport)
+            e.state == kCustTransport || e.state == kCustExiting)
             continue;
         if (ENTITY::DOES_ENTITY_EXIST(e.ped) &&
             Dist3(ENTITY::GET_ENTITY_COORDS(e.ped, false), cp) <= 3.5f)
@@ -1679,6 +2106,9 @@ void CustodyBookCellsStart(int32_t idx) {
         return;
     }
     ProbeCustodyNatives();
+    // Prep 7: posture clears at the start — the booking
+    // choreography owns him from here, standing.
+    CustodyPostureClear(e);
     CustodyDetachGrab(e); // a booking start ends any grab
     g_book.mode = 1;
     g_book.idx = idx;
@@ -2442,7 +2872,8 @@ void CustodyTransportRequest(Ped subject) {
         Notify("Remove ped from vehicle");
         return;
     }
-    if (e.state == kCustTackled || e.state == kCustReleasing) {
+    if (e.state == kCustTackled || e.state == kCustReleasing ||
+        e.state == kCustExiting) {
         Notify("Ped unavailable");
         return;
     }
@@ -2508,7 +2939,7 @@ void CustodyTransportRequest(Ped subject) {
                 continue;
             if (o.state == kCustTransport || o.state == kCustSeated ||
                 o.state == kCustEntering || o.state == kCustTackled ||
-                o.state == kCustReleasing)
+                o.state == kCustReleasing || o.state == kCustExiting)
                 continue;
             if (!o.ped || !ENTITY::DOES_ENTITY_EXIST(o.ped)) continue;
             CustodyEntryLink(o);
@@ -2558,6 +2989,9 @@ void CustodyTransportRequest(Ped subject) {
     } else {
         Notify("Transport will take this prisoner too");
     }
+    // Prep 7: posture clears at the commit — the transport
+    // machine owns him from here, standing.
+    CustodyPostureClear(e);
     CustodyDetachGrab(e); // committing a grabbed ped ends the grab
     CustodyBlipOff(e);
     e.state = kCustTransport;
@@ -3858,7 +4292,7 @@ void CustodyArrestLeg(CustodyEntry& e, Ped officer, int32_t now) {
 // maintains the standing holds (S1 watchdog + the arrest leg),
 // watches the movement states (attach / follow theft), confirms
 // seatings, and completes the timed states (entering, tackled,
-// releasing). The transport machine's entries are its own for
+// releasing, exiting). The transport machine's entries are its own for
 // TASKS — skipped below — but their cuffed presentation is
 // still maintained here (cuff round).
 void CustodySupervise(Ped officer, int32_t now) {
@@ -3892,6 +4326,14 @@ void CustodySupervise(Ped officer, int32_t now) {
         }
         switch (e.state) {
             case kCustDetained: {
+                if (e.posture != kPostureStanding) {
+                    // Prep 7: the posture leg owns the
+                    // presentation while he is down — the
+                    // watchdog / arrest leg below would
+                    // re-issue their holds over the pose.
+                    CustodyPostureLeg(e, now);
+                    break;
+                }
                 if (e.cuffed) {
                     // Cuffed by the Cuff verb (cuff round): the
                     // cuffed package is his hold now — the arrest
@@ -3942,6 +4384,12 @@ void CustodySupervise(Ped officer, int32_t now) {
                 break;
             }
             case kCustArrested: {
+                if (e.posture != kPostureStanding) {
+                    // Prep 7: the posture leg owns the
+                    // presentation while he is down.
+                    CustodyPostureLeg(e, now);
+                    break;
+                }
                 // No cadence calls at all: the arrest leg owns
                 // the arrested presentation (S3).
                 CustodyArrestLeg(e, officer, now);
@@ -4080,6 +4528,38 @@ void CustodySupervise(Ped officer, int32_t now) {
                 if (g_p2n.inAnyVeh &&
                     !PED::IS_PED_IN_ANY_VEHICLE(ped, false))
                     CustodyToStanding(e);
+                break;
+            }
+            case kCustExiting: {
+                // Take-out (prep 5): the leave task runs; the
+                // package rides the move, as in Entering. The
+                // completion read is the tree's honest one
+                // (IS_PED_IN_ANY_VEHICLE, never the sticky
+                // GET_VEHICLE_PED_IS_IN) — the kCustReleasing
+                // leg's own shape. A vehicle deleted mid-exit
+                // reads him out and settles the same way; if
+                // the read still holds him at the deadline and
+                // the car is gone, the deadline settles him
+                // with no teleport (nothing to stand beside).
+                if (CustodyCuffWanted(e)) CustodyPresent(e, false);
+                const bool out =
+                    g_p2n.inAnyVeh &&
+                    !PED::IS_PED_IN_ANY_VEHICLE(ped, false);
+                if (!out && now < e.at) break;
+                if (!out && e.veh &&
+                    ENTITY::DOES_ENTITY_EXIST(e.veh)) {
+                    // Still seated at the deadline: put him
+                    // beside the car (the kCustReleasing
+                    // leg's teleport), then settle — he
+                    // stays in custody, on foot.
+                    const Vector3 vp =
+                        ENTITY::GET_ENTITY_COORDS(e.veh, false);
+                    ENTITY::SET_ENTITY_COORDS(
+                        ped, MakeVec(vp.x + 2.0f, vp.y, vp.z),
+                        false, false, false, true);
+                }
+                CustodyToStanding(e);
+                CustodyLog("takeout-done", &e, ped);
                 break;
             }
             case kCustTackled: {
@@ -4503,5 +4983,55 @@ bool CustodyPresentSelfTest() {
     ok = ok && !CustodyCuffWanted(g_custody[0]);
     for (int32_t i = 0; i < kCustodyCap; ++i) g_custody[i] = save[i];
     return ok;
+}
+// Prep 7: the posture gate matrix over every custody state
+// (orders land on the two standing states only) and the
+// anim table's shape — both postures x both genders
+// resolve, the gendered rows differ, hold and get-up clips
+// differ, kneel and sit never share a dictionary, and a
+// zeroed entry stands. Pure: no natives, no live state.
+bool CustodyPostureSelfTest() {
+    if (CustodyPostureGate(0, kCustDetained) != kPostureGateNoEntry)
+        return false;
+    if (CustodyPostureGate(1, kCustDetained) != kPostureGateOk)
+        return false;
+    if (CustodyPostureGate(1, kCustArrested) != kPostureGateOk)
+        return false;
+    if (CustodyPostureGate(1, kCustSeated) != kPostureGateVehicle)
+        return false;
+    if (CustodyPostureGate(1, kCustEntering) != kPostureGateVehicle)
+        return false;
+    if (CustodyPostureGate(1, kCustTransport) != kPostureGateTransport)
+        return false;
+    if (CustodyPostureGate(1, kCustHeld) != kPostureGateBusy)
+        return false;
+    if (CustodyPostureGate(1, kCustFollow) != kPostureGateBusy)
+        return false;
+    if (CustodyPostureGate(1, kCustTackled) != kPostureGateBusy)
+        return false;
+    if (CustodyPostureGate(1, kCustReleasing) != kPostureGateBusy)
+        return false;
+    if (CustodyPostureGate(1, kCustExiting) != kPostureGateBusy)
+        return false;
+    const char *kd, *kc, *ku, *kx, *sd, *sc, *su, *sx;
+    const char *fd, *fc, *fu, *fx;
+    if (!CustodyPostureAnimSet(kPostureKneel, true, kd, kc, ku, kx))
+        return false;
+    if (!CustodyPostureAnimSet(kPostureKneel, false, fd, fc, fu, fx))
+        return false;
+    if (!CustodyPostureAnimSet(kPostureSit, true, sd, sc, su, sx))
+        return false;
+    if (XmlStrEq(kd, fd) || XmlStrEq(kc, fc)) return false;
+    if (XmlStrEq(kc, kx) || XmlStrEq(fc, fx)) return false;
+    if (XmlStrEq(kd, sd)) return false;
+    if (XmlStrEq(sc, sx)) return false;
+    const char *d, *c, *u, *x;
+    if (CustodyPostureAnimSet(kPostureStanding, true, d, c, u, x))
+        return false;
+    CustodyEntry z{};
+    if (z.posture != kPostureStanding || z.postureStage != 0 ||
+        z.postureAt != 0)
+        return false;
+    return true;
 }
 

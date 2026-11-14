@@ -55,8 +55,10 @@
 // + unmuted at drive-in, off at park / dismiss — which is the
 // model's own carcols sequencer, the same show the DLS engine
 // choreographs for the player (and exactly what the original
-// the original backup.sc shipped). Code 2 units and services run
-// dark.
+// the original backup.sc shipped). Code 2 units run the same show
+// with the sound muted (BACKUP MECHANICS #12, the Ultimate
+// Backup model UB-INI:55); services are requested at Code 1
+// and still run dark.
 //
 // PIPELINE per unit: request -> staged model load (one unit's
 // models at a time, polled — never a blocking wait) -> spawn at
@@ -80,7 +82,10 @@
 // build (next in the queue) may drive. Until it does, the page
 // reports "No active pursuit" and its pursuit rows refuse;
 // nothing here fakes a pursuit. Air support is live now (it
-// orbits the scene anchor = the player). Spike strip /
+// orbits the dispatch anchor stored at request; BACKUP
+// MECHANICS #7 took the player out of the anchor — a
+// pursuit-flagged air unit orbits the suspect vehicle).
+// Spike strip /
 // roadblock rows are the Pursuit build's machinery per the
 // preps; they sit dormant beside the seam. (Postscript: the
 // Pursuit build drives the seam, and section 2b's roadblock
@@ -141,7 +146,12 @@ struct BackupNatives {
     bool hasAnimDict = false; // HAS_ANIM_DICT_LOADED
     bool zoneName = false;   // GET_NAME_OF_ZONE
     bool nodeHead = false;   // GET_CLOSEST_VEHICLE_NODE_WITH_HEADING
+    bool occluded = false;   // WOULD_ENTITY_BE_OCCLUDED
     bool clockHours = false; // GET_CLOCK_HOURS
+    // Tactic-lite driver profile (BACKUP MECHANICS #10).
+    bool drvAbility = false; // SET_DRIVER_ABILITY
+    bool drvAggr = false;    // SET_DRIVER_AGGRESSIVENESS
+    bool drvAggrGet = false; // GET_DRIVER_AGGRESSIVENESS
     // Auto-panic detection (Deadly Weapons section 1): the
     // trigger may only fire when ALL THREE resolve — a missed
     // probe means no auto-panic, never a spurious one.
@@ -165,7 +175,11 @@ void ProbeBackupNatives() {
     g_bkn.hasAnimDict = has(0x6f940c2636c076adULL);
     g_bkn.zoneName = has(0x717dd0abf4a97737ULL);
     g_bkn.nodeHead = has(0x0fbea22dbe03ac23ULL);
+    g_bkn.occluded = has(0x91194f9ab8ba4e66ULL);
     g_bkn.clockHours = has(0x09fc827691dace59ULL);
+    g_bkn.drvAbility = has(0x7f3313f2f80dd857ULL);
+    g_bkn.drvAggr = has(0x99bb016876efec17ULL);
+    g_bkn.drvAggrGet = has(0xcde4e3726f4bd11dULL);
     g_bkn.dmgBy = has(0x6799f7dd0261990eULL);
     g_bkn.dmgTime = has(0x560e111ab28af995ULL);
     g_bkn.dmgClear = has(0xe095496a833d555cULL);
@@ -232,6 +246,34 @@ struct BackupUnit {
     int32_t emsRole;   // 0 none, 1 ambulance, 2 firetruck
     int32_t emsSerial; // the incident serial it belongs to
     int32_t emsBand;   // last enroute speed band issued (0 none)
+    int32_t arrBand;   // arrival ramp band last issued for a
+                       // non-EMS drive-in (0 cruise, 1 approach,
+                       // 2 final) — BACKUP MECHANICS #2
+    // Spawn placement (BACKUP MECHANICS #5): the accepted spawn
+    // point of this unit, recorded at spawn. While the unit
+    // lives, other units' spawn picks reject a node (or a raw
+    // fallback point) within 5 m of it — no two units ever
+    // materialise on the same spot. Cleared with the slot by
+    // BackupFreeUnit's struct reset.
+    float spawnX, spawnY;
+    bool spawnSet;
+    // Intercept-ahead join (BACKUP MECHANICS #9): set at
+    // spawn when this pursuit unit's 85% front roll won — it
+    // materialised on a node ahead of the suspect and runs
+    // the intercept course in supervision until it merges
+    // into the chase (the suspect reaches it, or it enters
+    // the follow's engage radius). Cleared with the slot by
+    // the struct resets.
+    bool intercept;
+    // Tactic-lite (BACKUP MECHANICS #10): the Hardcore
+    // boxing profile is latched on this unit's driver —
+    // tacticAggr holds the driver's pre-profile
+    // aggressiveness, restored when the profile comes off
+    // (the toggle flipped off mid-pursuit, or the pursuit
+    // ending under the unit). Cleared with the slot by
+    // the struct resets.
+    bool tacticBox;
+    float tacticAggr;
     // Departure control (Better EMS hospital run / slow
     // return), set on the unit before it is dismissed: mode 0 =
     // the stock wander home (18), 1 = drive to the dep point at
@@ -605,14 +647,110 @@ void BackupArmOfficer(Ped officer, int32_t agency, int32_t type) {
 // BEHIND the anchor heading first (units arrive from behind the
 // officer, never materialise in front of a scene). Fallback: the
 // raw offset point with a ground-Z probe (the service pattern).
+//
+// BACKUP MECHANICS #5 (spawn bearing rotation + node exclusivity:
+// PC's quadrant spreading, LSPDFR-BM:4087, and used-node rule,
+// :4543, approximated inside this bearing system). For a registry
+// unit (selfSlot >= 0) the bearing order is rotated by the number
+// of other active units, so simultaneous units do not all arrive
+// from the same sector, and a candidate node already used as a
+// live unit's spawn point is rejected for the next bearing. The
+// accepted point (node or fallback) is recorded on the unit; the
+// record lives and dies with the slot. selfSlot < 0 (the
+// partner's on-foot spawn — a single officer outside the unit
+// registry) keeps the pre-#5 behaviour exactly: unrotated order,
+// no exclusivity, no record.
+// Number of registry units other than selfSlot currently live
+// (used slots: staged, enroute, on scene, airborne, leaving).
+int32_t BackupActiveUnitCount(int32_t selfSlot) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        if (i == selfSlot) continue;
+        if (g_bk.units[i].used) ++n;
+    }
+    return n;
+}
+// Number of other live GROUND units (slots 0..kBkGroundCap-1
+// with used == true). BACKUP MECHANICS #6's count ("per active
+// ground unit"): the air slot is not a ground unit and never
+// counts here — #5's rotation count above deliberately differs
+// (it counts every live registry unit, air included).
+int32_t BackupActiveGroundUnitCount(int32_t selfSlot) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < kBkGroundCap; ++i) {
+        if (i == selfSlot) continue;
+        if (g_bk.units[i].used) ++n;
+    }
+    return n;
+}
+// True when the point (x, y) is a live unit's recorded spawn
+// point (within 5 m, 2D — a car length: the same spot).
+bool BackupSpawnPointClaimed(int32_t selfSlot, float x, float y) {
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        if (i == selfSlot) continue;
+        const BackupUnit& o = g_bk.units[i];
+        if (!o.used || !o.spawnSet) continue;
+        const float dx = x - o.spawnX, dy = y - o.spawnY;
+        if (dx * dx + dy * dy < 25.0f) return true;
+    }
+    return false;
+}
+// BACKUP MECHANICS #8 (spawn occlusion guard: PC's
+// occluded-node predicate, LSPDFR-BM:4614, whose PC-side probe
+// internals are UNVERIFIABLE; the port equivalent is the
+// purpose-built WOULD_ENTITY_BE_OCCLUDED — dev_ng
+// commands_entity.sch, registered in the game binary at the
+// same hash, SDK wrapper ENTITY::WOULD_ENTITY_BE_OCCLUDED. The
+// game implementation builds the vehicle model's bounding box
+// at the candidate point and returns !COcclusion::IsBoxVisible:
+// true only when the box is off the gameplay camera's screen or
+// hidden behind world geometry in the Hi-Z buffer — exactly
+// "the player cannot currently see this point". Synchronous
+// BOOL, so it runs inline at the pick; no async shape test and
+// no supervision state. Feasibility report:
+// docs/BACKUP-MECH-08-OCCLUSION-REPORT.md.) For a registry
+// unit, a node the
+// vehicle would be VISIBLE at is rejected for the next bearing.
+// If every valid node is visible, the first visible node in
+// rotated order is accepted anyway (a road node in view beats
+// the off-road raw point, and the guaranteed spawn stands —
+// LSPDFR's retry-forever model stays rejected per the Axis 1
+// ruling); the raw-point fallback below is unchanged and is
+// reached only when no node was valid at all. The partner
+// (selfSlot < 0) keeps pre-#8 behaviour exactly, like #5: his
+// spawn is beside the officer by design. If the native is not
+// available on the host, the guard is off and the pick is
+// byte-for-byte the pre-#8 pick.
 bool BackupFindSpawnNode(float ax, float ay, float az, float ah,
-                         float dist, Vector3& out, float& outH) {
+                         float dist, Vector3& out, float& outH,
+                         int32_t selfSlot) {
     ProbeBackupNatives();
     static const float kBearings[7] = {180.0f, 140.0f, 220.0f,
                                        100.0f, 260.0f, 60.0f, 300.0f};
+    const int32_t rot = selfSlot >= 0
+                            ? BackupActiveUnitCount(selfSlot) % 7
+                            : 0;
+    const bool occGuard = selfSlot >= 0 && g_bkn.occluded;
+    const uint32_t occModel =
+        selfSlot >= 0 ? g_bk.units[selfSlot].vehModel : 0;
+    auto acceptNode = [&](const Vector3& node, float h) {
+        out = node;
+        outH = h;
+        if (selfSlot >= 0) {
+            BackupUnit& self = g_bk.units[selfSlot];
+            self.spawnX = node.x;
+            self.spawnY = node.y;
+            self.spawnSet = true;
+        }
+        return true;
+    };
     if (g_bkn.nodeHead) {
+        bool haveVisible = false;
+        Vector3 visibleNode;
+        float visibleH = 0;
         for (int32_t t = 0; t < 7; ++t) {
-            const float ang = (ah + kBearings[t]) * 0.017453292f;
+            const float ang =
+                (ah + kBearings[(rot + t) % 7]) * 0.017453292f;
             const float tx = ax + DoorSin(ang) * dist;
             const float ty = ay + DoorCos(ang) * dist;
             Vector3 node;
@@ -623,56 +761,176 @@ bool BackupFindSpawnNode(float ax, float ay, float az, float ah,
             const float dx = node.x - ax, dy = node.y - ay;
             const float dd = DoorSqrt(dx * dx + dy * dy);
             if (dd < dist * 0.45f) continue; // too close to count
-            out = node;
-            outH = h;
-            return true;
+            if (selfSlot >= 0 &&
+                BackupSpawnPointClaimed(selfSlot, node.x, node.y))
+                continue; // a live unit spawned on this node
+            if (occGuard &&
+                !ENTITY::WOULD_ENTITY_BE_OCCLUDED(occModel, node,
+                                                  false)) {
+                // The unit would pop in in plain sight here:
+                // remember the first such node as the
+                // degradation and try the next bearing.
+                if (!haveVisible) {
+                    haveVisible = true;
+                    visibleNode = node;
+                    visibleH = h;
+                }
+                continue;
+            }
+            return acceptNode(node, h);
         }
+        // Every valid node was visible: take the first one in
+        // rotated order rather than degrade to the raw point.
+        if (haveVisible) return acceptNode(visibleNode, visibleH);
     }
-    const float ang = (ah + 180.0f) * 0.017453292f;
-    float x = ax + DoorSin(ang) * dist;
-    float y = ay + DoorCos(ang) * dist;
+    // Fallback: the raw offset point with a ground-Z probe. The
+    // point follows the same rotated order — the first bearing
+    // whose point is not a live unit's recorded spawn point. If
+    // every bearing is claimed (unreachable under the 4-ground
+    // cap: at most four records can exist), the first rotated
+    // bearing is used regardless — the guaranteed spawn stands
+    // (the comparison's Axis 1 ruling: the fallback is
+    // deliberate and kept).
+    float fx = 0, fy = 0;
+    for (int32_t t = 0; t < 7; ++t) {
+        const float ang =
+            (ah + kBearings[(rot + t) % 7]) * 0.017453292f;
+        const float x = ax + DoorSin(ang) * dist;
+        const float y = ay + DoorCos(ang) * dist;
+        if (t == 0) { fx = x; fy = y; }
+        if (selfSlot >= 0 &&
+            BackupSpawnPointClaimed(selfSlot, x, y))
+            continue;
+        fx = x;
+        fy = y;
+        break;
+    }
     float z = az;
     if (g_sn.groundZ) {
         float gz = 0;
-        if (MISC::GET_GROUND_Z_FOR_3D_COORD(MakeVec(x, y, az + 40.0f),
+        if (MISC::GET_GROUND_Z_FOR_3D_COORD(MakeVec(fx, fy, az + 40.0f),
                                             &gz, false, false))
             z = gz;
     }
-    out = MakeVec(x, y, z);
+    out = MakeVec(fx, fy, z);
     outH = ah;
+    if (selfSlot >= 0) {
+        BackupUnit& self = g_bk.units[selfSlot];
+        self.spawnX = fx;
+        self.spawnY = fy;
+        self.spawnSet = true;
+    }
     return true;
+}
+// Vehicle length from the model dimensions (the stop queue's
+// own source, with its 4.6 m fallback): the unit of every
+// queue step below.
+float BackupModelLength(uint32_t model) {
+    ProbeStopNatives();
+    float len = 4.6f;
+    if (g_p2n.modelDims) {
+        Vector3 mn{}, mx{};
+        MISC::GET_MODEL_DIMENSIONS(model, &mn, &mx);
+        if (mx.y - mn.y > 1.0f) len = mx.y - mn.y;
+    }
+    return len;
+}
+// True when the point (x, y) is another live unit's assigned
+// park point, or within a car length of its vehicle (2D,
+// 5 m: the spawn claim's distance, #5). Only units that hold
+// a park point can claim one — Enroute (assigned at spawn)
+// and OnScene (parked on it); a Loading unit has none yet and
+// a Leaving unit's point is stale history. The computing
+// unit's own slot never claims against itself (the
+// post-pursuit revert recomputes its point in place).
+bool BackupParkPointClaimed(int32_t selfSlot, float x, float y) {
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        if (i == selfSlot) continue;
+        const BackupUnit& o = g_bk.units[i];
+        if (!o.used) continue;
+        if (o.state != kBkEnroute && o.state != kBkOnScene)
+            continue;
+        const float pdx = x - o.parkX, pdy = y - o.parkY;
+        if (pdx * pdx + pdy * pdy < 25.0f) return true;
+        if (o.veh && ENTITY::DOES_ENTITY_EXIST(o.veh)) {
+            const Vector3 vp = ENTITY::GET_ENTITY_COORDS(o.veh,
+                                                          false);
+            const float vdx = x - vp.x, vdy = y - vp.y;
+            if (vdx * vdx + vdy * vdy < 25.0f) return true;
+        }
+    }
+    return false;
+}
+// The occupancy test the park picks share (BACKUP MECHANICS
+// #11): a registry claim (above), or any vehicle at all
+// within 2.5 m of the point — the stop queue's own test and
+// radius, which also keeps a park point off the scene's own
+// cars. Callers probe first (ProbeStopNatives for nearVeh).
+bool BackupParkOccupied(int32_t selfSlot, const Vector3& pt) {
+    if (BackupParkPointClaimed(selfSlot, pt.x, pt.y)) return true;
+    if (g_p2n.nearVeh &&
+        VEHICLE::IS_ANY_VEHICLE_NEAR_POINT(pt, 2.5f))
+        return true;
+    return false;
 }
 // Park point for a ground slot: an offset in the anchor frame
 // (behind + beside the officer), node-resolved when possible.
+// BACKUP MECHANICS #11 (generic-slot occupancy): the resolved
+// point now runs the stop queue's occupancy step-back — if
+// something already holds it (another unit's assigned park
+// point or vehicle, or any vehicle within 2.5 m), the unit
+// steps one full slot further back along the anchor frame
+// (its own length + 1.5 m, the queue's step), never sideways,
+// and the stepped point is node-resolved and tested again;
+// up to three step-backs, and the last candidate is accepted
+// regardless — the generic path has no fallback left to
+// refuse into, so a unit is never denied its park. An
+// unoccupied first candidate resolves exactly as before.
 void BackupParkPoint(const BackupUnit& u, int32_t slot, Vector3& out,
                      float& outH) {
     static const float kOff[4][2] = {
         {-7.0f, -9.0f}, {7.0f, -12.0f}, {-14.0f, -4.0f}, {14.0f, -6.0f}};
-    const float ox = kOff[slot & 3][0], oy = kOff[slot & 3][1];
+    const float ox = kOff[slot & 3][0];
+    float oy = kOff[slot & 3][1];
     const float rad = u.ah * 0.017453292f;
     const float s = DoorSin(rad), c = DoorCos(rad);
-    const float x = u.ax + s * oy + c * ox;
-    const float y = u.ay + c * oy - s * ox;
+    const float stepBack = BackupModelLength(u.vehModel) + 1.5f;
     ProbeBackupNatives();
-    if (g_bkn.nodeHead) {
-        Vector3 node;
-        float h = 0;
-        if (PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
-                MakeVec(x, y, u.az), &node, &h, 1, 3.0f, 0.0f)) {
-            out = node;
-            outH = h;
-            return;
+    ProbeStopNatives();
+    Vector3 pt = MakeVec(u.ax, u.ay, u.az);
+    float ph = u.ah;
+    for (int32_t step = 0; step < 4; ++step) {
+        const float x = u.ax + s * oy + c * ox;
+        const float y = u.ay + c * oy - s * ox;
+        bool snapped = false;
+        if (g_bkn.nodeHead) {
+            Vector3 node;
+            float h = 0;
+            if (PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+                    MakeVec(x, y, u.az), &node, &h, 1, 3.0f,
+                    0.0f)) {
+                pt = node;
+                ph = h;
+                snapped = true;
+            }
         }
+        if (!snapped) {
+            float z = u.az;
+            if (g_sn.groundZ) {
+                float gz = 0;
+                if (MISC::GET_GROUND_Z_FOR_3D_COORD(
+                        MakeVec(x, y, u.az + 40.0f), &gz, false,
+                        false))
+                    z = gz;
+            }
+            pt = MakeVec(x, y, z);
+            ph = u.ah;
+        }
+        if (step == 3 || !BackupParkOccupied(slot, pt)) break;
+        oy -= stepBack; // one slot further back, same line
     }
-    float z = u.az;
-    if (g_sn.groundZ) {
-        float gz = 0;
-        if (MISC::GET_GROUND_Z_FOR_3D_COORD(MakeVec(x, y, u.az + 40.0f),
-                                            &gz, false, false))
-            z = gz;
-    }
-    out = MakeVec(x, y, z);
-    outH = u.ah;
+    out = pt;
+    outH = ph;
 }
 // Stop-context park point: the queue behind the OFFICER'S
 // vehicle, computed in its own frame. Slot 0 sits directly
@@ -741,6 +999,13 @@ bool BackupStopParkPoint(const BackupUnit& u, Vector3& out,
     }
     return false;
 }
+// EMS-scene park point (BACKUP MECHANICS #11): defined with
+// the EMS section below, where g_ems lives; called from
+// BackupSpawnUnit's park pick. Returns false for any unit
+// that is not an EMS-scene unit (the caller falls through to
+// the generic park point).
+bool BackupEmsParkPoint(const BackupUnit& u, int32_t slot,
+                        Vector3& out, float& outH);
 
 // --- Unit lifecycle --------------------------------------------------
 void BackupFeedUnit(const BackupUnit& u, const char* what) {
@@ -991,6 +1256,31 @@ int32_t BackupRequestUnitAt(int32_t type, int32_t code, float ax,
     return BackupRequestUnitImpl(type, code, false, true, ax, ay,
                                  az, ah, false, 0, 0, 0, 0, false);
 }
+// BACKUP MECHANICS #9 lead point: the suspect vehicle's
+// position projected along its current course by the distance
+// it covers while the intercepting unit closes the present gap
+// head-on — the tree's approximation of PC's time-based
+// intercept (LSPDFR-CHASE:7902, :7962: the in-front unit's
+// drive speed is derived from timeToUs = gap / suspectSpeed,
+// so unit and suspect arrive together; no fixed lead distance
+// exists in the PC source to copy). The closing speed is the
+// hunt's own 32 m/s plus the suspect's speed (the head-on
+// sum), so a stationary suspect projects onto his own
+// position and the lead grows with his speed. Course = the
+// suspect vehicle's heading, in this file's sin/cos
+// convention (see BackupFindSpawnNode's bearing math).
+Vector3 BackupPursuitLeadPoint(const Vector3& tp, float suspectH,
+                               float suspectSpeed,
+                               const Vector3& vp) {
+    const float dx = tp.x - vp.x, dy = tp.y - vp.y;
+    const float gap = DoorSqrt(dx * dx + dy * dy);
+    const float close = 32.0f + suspectSpeed;
+    const float t = close > 0.0f ? gap / close : 0.0f;
+    const float lead = suspectSpeed * t;
+    const float rad = suspectH * 0.017453292f;
+    return MakeVec(tp.x + DoorSin(rad) * lead,
+                   tp.y + DoorCos(rad) * lead, tp.z);
+}
 // Create the unit's entities and set it rolling (called when the
 // staged models land).
 void BackupSpawnUnit(int32_t slot) {
@@ -1008,8 +1298,83 @@ void BackupSpawnUnit(int32_t slot) {
                         u.ay + DoorCos(ang) * 300.0f, u.az + 120.0f);
         spawnH = u.ah;
     } else {
-        BackupFindSpawnNode(u.ax, u.ay, u.az, u.ah,
-                            float(div.spawnDist), spawn, spawnH);
+        // BACKUP MECHANICS #6 (progressive spawn distance:
+        // PC's accumulator, LSPDFR-BM:4043, approximated):
+        // +50 m per other active ground unit over the table
+        // value, capped at 300 m. The count is read live at
+        // the pick, so the distance relaxes as units dismiss
+        // (no accumulator state). The grown distance feeds
+        // both the node search and the raw-point fallback
+        // inside BackupFindSpawnNode, and composes with #5's
+        // rotated bearings / absolute 5 m claim test
+        // unchanged.
+        float spawnDist = float(div.spawnDist) +
+            50.0f * float(BackupActiveGroundUnitCount(slot));
+        if (spawnDist > 300.0f) spawnDist = 300.0f;
+        // BACKUP MECHANICS #9 (intercept-ahead pursuit joins:
+        // PC's 85%-front mechanic, LSPDFR-BM:4354-4482). A
+        // pursuit response takes a different spawn in PC: the
+        // point is computed from the SUSPECT — his position
+        // and course — with two independent rolls made once
+        // per spawn computation in LSPDFR's pursuit spawn
+        // function (literals verified in the decompiled
+        // manager): spawnInFront = 85%, goAgainstTraffic =
+        // 10%. In front, the unit materialises ahead of the
+        // suspect's travel direction and meets the chase
+        // head-on; against traffic flips the computed spawn
+        // heading by +180° at the same position (the manager's
+        // own branch), so the unit faces back against the
+        // flow. Only a pursuit spawn that yields Zero falls
+        // back to the old ground system (LSPDFR-BM:2676).
+        // Here the same pick machinery (BackupFindSpawnNode)
+        // is re-anchored on the seam's suspect vehicle — the
+        // shared primary in the multi-suspect model — so
+        // #5's bearing rotation and node claims, #6's grown
+        // distance (now measured from the suspect) and #8's
+        // occlusion guard all compose unchanged; the guard is
+        // camera-based, anchor-independent, and is exactly
+        // what keeps an ahead spawn from popping in in front
+        // of the suspect in plain sight. Pointing the
+        // behind-first bearing table ahead is an anchor
+        // heading flip: bearing 180 against (suspect heading
+        // + 180) resolves straight ahead of the suspect, and
+        // the fan widens around his front. The not-in-front
+        // outcome (15%) uses the plain table against the
+        // suspect's heading — behind the suspect, still
+        // suspect-relative, NOT the old player anchor: PC's
+        // computation is suspect-relative in both outcomes
+        // and only the Zero result falls back. The fallback
+        // analogue here: the seam is dead, or the suspect
+        // vehicle is gone, at spawn time — the pick is then
+        // today's player-anchored pick byte-for-byte.
+        // Roadblock units never reach this branch (they are
+        // not pursuit-flagged by construction), air keeps its
+        // own fixed spawn (PC's pursuit spawn is a ground
+        // path computation; air is a separate system on both
+        // sides), and the rolls are per spawn, so an auto-join
+        // and a Pursuit-page request roll identically.
+        const bool seamLive = u.pursuit && g_bk.pursuitActive &&
+            g_bk.pursuitVeh &&
+            ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitVeh);
+        if (seamLive) {
+            Vector3 sp = ENTITY::GET_ENTITY_COORDS(
+                g_bk.pursuitVeh, true);
+            const float sh =
+                ENTITY::GET_ENTITY_HEADING(g_bk.pursuitVeh);
+            const bool front = CalloutRand(0, 100) < 85;
+            const bool against = CalloutRand(0, 100) < 10;
+            BackupFindSpawnNode(sp.x, sp.y, sp.z,
+                                front ? sh + 180.0f : sh,
+                                spawnDist, spawn, spawnH, slot);
+            u.intercept = front;
+            if (against) {
+                spawnH += 180.0f;
+                if (spawnH >= 360.0f) spawnH -= 360.0f;
+            }
+        } else {
+            BackupFindSpawnNode(u.ax, u.ay, u.az, u.ah, spawnDist,
+                                spawn, spawnH, slot);
+        }
     }
     Vehicle veh = VEHICLE::CREATE_VEHICLE(u.vehModel, spawn, spawnH,
                                           false, false, false);
@@ -1088,6 +1453,10 @@ void BackupSpawnUnit(int32_t slot) {
         parkH = u.cpH;
     } else if (u.stopCtx && BackupStopParkPoint(u, park, parkH)) {
         // The stop queue behind the officer's vehicle.
+    } else if (BackupEmsParkPoint(u, slot, park, parkH)) {
+        // BACKUP MECHANICS #11: an EMS-scene unit queues
+        // behind its incident anchor instead of taking a
+        // generic slot.
     } else {
         BackupParkPoint(u, slot, park, parkH);
     }
@@ -1102,10 +1471,46 @@ void BackupSpawnUnit(int32_t slot) {
         if (g_p2n.muteSirens)
             VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(veh, false);
         u.sirenOn = true;
+    } else if (u.code == 2 && g_p2n.setSiren && g_p2n.muteSirens) {
+        // BACKUP MECHANICS #12: Code 2 runs lights on, sound
+        // off — the Ultimate Backup model (UB-INI:55) — instead
+        // of fully dark: the siren engages, then the script
+        // mute (SET_VEHICLE_HAS_MUTED_SIRENS =
+        // bSirenMutedByScript, the same pin the player's DLS
+        // mute drives) holds the sound. Gated on BOTH probes:
+        // without the mute pin an engaged Code 2 would SOUND,
+        // the opposite of the model, so a mute-probe failure
+        // leaves the unit dark (the pre-#12 behaviour) rather
+        // than loud. u.sirenOn carries the state, so the
+        // deploy (park) and dismiss siren-off legs cover this
+        // unit exactly as they cover a Code 3 unit.
+        VEHICLE::SET_VEHICLE_SIREN(veh, true);
+        VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(veh, true);
+        u.sirenOn = true;
     }
-    if (g_sn.driveToCoord) {
-        const float speed = u.code == 3   ? 28.0f
-                            : u.code == 2 ? 15.0f
+    if (u.intercept && g_bk.pursuitActive && g_bk.pursuitVeh &&
+        ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitVeh) &&
+        g_sn.driveToCoord) {
+        // BACKUP MECHANICS #9: an intercept unit's first drive
+        // is the intercept course itself — the lead point at
+        // hunt speed, the supervision hunt's own call shape —
+        // not the park drive. The park point sits in the
+        // player anchor's frame behind the chase, and the
+        // supervision's 2 s re-task throttle would otherwise
+        // spend the unit's first seconds driving back through
+        // it. stageAt was stamped above, so the supervision
+        // cadence continues from this issue seamlessly.
+        Vector3 tp = ENTITY::GET_ENTITY_COORDS(g_bk.pursuitVeh,
+                                                true);
+        Vector3 lead = BackupPursuitLeadPoint(
+            tp, ENTITY::GET_ENTITY_HEADING(g_bk.pursuitVeh),
+            ENTITY::GET_ENTITY_SPEED(g_bk.pursuitVeh), spawn);
+        TASK::TASK_VEHICLE_DRIVE_TO_COORD(drv, veh, lead, 32.0f,
+                                          0, int32_t(u.vehModel),
+                                          786468, 8.0f, 1.0f);
+    } else if (g_sn.driveToCoord) {
+        const float speed = u.code == 3   ? 30.0f
+                            : u.code == 2 ? 20.0f
                                           : 13.0f;
         const int32_t mode = u.code == 3 ? 786468 : 786603;
         // A stop unit drives to a 1.0 m TargetRadius (dev_ng
@@ -1426,6 +1831,50 @@ void BackupOfficerGuard(BackupUnit& u, Ped officer, bool& issued,
         issued = false; // dragged off post: walk back next beat
     }
 }
+// --- Tactic-lite driver profile (BACKUP MECHANICS #10) ------------
+// LSPDFR+'s tactic handoff (PLUS-AI:138-178) applies, per cop:
+// SET_DRIVER_ABILITY 1.0, then by tactic a chase ideal distance
+// and SET_DRIVER_AGGRESSIVENESS (Safe: the stacked distance,
+// flag 32, 0.1 — SlightlyAggressive: distance 0, flag 8, 0.5).
+// This tree's joined units run no TASK_VEHICLE_CHASE — they
+// hunt with DRIVE_TO_COORD and contain with TASK_VEHICLE_FOLLOW
+// — and the game's own SET_TASK_VEHICLE_CHASE_* commands find
+// that task by type and bail without it (build 2699
+// commands_task.cpp:4524, :4544), so the behaviour-flag half
+// (32 stay-back / 8 boxing) has no surface here and is never
+// written. What does bind: the follow's own minimum-distance
+// argument — the stacked distance of #4 is the convoy
+// profile's ideal distance, 0 under boxing — and the two
+// ped-level driver overrides, which the driving tasks consult.
+// The profile is latched per unit: the driver's pre-profile
+// aggressiveness is read through GET_DRIVER_AGGRESSIVENESS
+// (the effective value — the override if one is set, else the
+// personality value; commands_ped.cpp:7891) before the write
+// and restored when the profile comes off. If any of the
+// three natives fails to probe, nothing is written at all —
+// no un-restorable override is ever left behind. The ability
+// override is written with the profile and deliberately not
+// restored: PC writes 1.0 under every tactic (the
+// tactic-independent preamble, PLUS-AI:138), so it is not
+// part of the profile delta that toggles.
+void BackupTacticApply(BackupUnit& u) {
+    if (u.tacticBox || !u.driver) return;
+    ProbeBackupNatives();
+    if (!g_bkn.drvAbility || !g_bkn.drvAggr || !g_bkn.drvAggrGet)
+        return;
+    u.tacticAggr = PED::GET_DRIVER_AGGRESSIVENESS(u.driver);
+    PED::SET_DRIVER_ABILITY(u.driver, 1.0f);
+    PED::SET_DRIVER_AGGRESSIVENESS(u.driver, 0.5f);
+    u.tacticBox = true;
+}
+void BackupTacticRestore(BackupUnit& u) {
+    if (!u.tacticBox) return;
+    u.tacticBox = false;
+    if (!u.driver || !ENTITY::DOES_ENTITY_EXIST(u.driver)) return;
+    ProbeBackupNatives();
+    if (g_bkn.drvAggr)
+        PED::SET_DRIVER_AGGRESSIVENESS(u.driver, u.tacticAggr);
+}
 // --- Supervision (250 ms cadence; the only place unit state
 // advances) -----------------------------------------------------------
 void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
@@ -1464,17 +1913,128 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 Vector3 vp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
                 const float dx = tp.x - vp.x, dy = tp.y - vp.y;
                 const float d2 = dx * dx + dy * dy;
-                if (d2 < 32.0f * 32.0f) {
+                // Tactic-lite (BACKUP MECHANICS #10): the
+                // Hardcore toggle — until now only the join
+                // type selector (BackupPursuitJoinTick) — also
+                // selects the joined units' chase profile.
+                // OFF is the stay-back convoy exactly as
+                // shipped: no driver writes at all, the follow
+                // below at its stacked distance. ON is the
+                // boxing profile: the follow's ideal distance
+                // goes to 0 (below) and the driver overrides
+                // latch on (BackupTacticApply). The toggle is
+                // read live every beat, so a mid-pursuit flip
+                // lands on the next beat in both directions —
+                // the restore half runs whenever the toggle
+                // reads OFF under a latched unit. Ground units
+                // only: the air slot is supervised airborne
+                // and never enters this branch, matching PC's
+                // ground-vehicle cop set (PLUS-AI:106-122).
+                const bool hardcore =
+                    g_backupStore && g_backupStore->data.hardcore != 0;
+                if (hardcore)
+                    BackupTacticApply(u);
+                else
+                    BackupTacticRestore(u);
+                // Chase-distance stacking (BACKUP MECHANICS #4;
+                // LSPDFR+ orders the cops in a pursuit by
+                // distance to the suspect and increments each
+                // cop's ideal chase distance by 15 m —
+                // PLUS-AI:128, :147). On this tree's follow
+                // surface the stack is per-unit indexed off the
+                // flat base the single unit holds today: the
+                // joined unit nearest the suspect follows at
+                // 12 m, the next at 27, the third at 42 — so
+                // joined units string out in convoy instead of
+                // bunching on the suspect's bumper. The rank is
+                // recomputed every beat from live positions
+                // over the joined ground pursuit set (the air
+                // slot never enters this branch; a unit still
+                // loading holds no rank), exact ties break to
+                // the lower slot, so a unit joining deepens the
+                // stack and a unit leaving contracts it back.
+                // The follow's engage radius is the unit's own
+                // stacked distance when that exceeds the flat
+                // 32 m containment radius — a 42 m follow
+                // distance can never be held inside a 32 m
+                // gate — and 32 m exactly for ranks 0/1, as
+                // before. Follow speed 30 and hunt speed 32
+                // are unchanged.
+                int32_t chaseRank = 0;
+                for (int32_t j = 0; j < kBkGroundCap; ++j) {
+                    if (j == slot) continue;
+                    const BackupUnit& o = g_bk.units[j];
+                    if (!o.used || !o.pursuit ||
+                        o.state != kBkEnroute || !o.veh ||
+                        !ENTITY::DOES_ENTITY_EXIST(o.veh))
+                        continue;
+                    Vector3 op = ENTITY::GET_ENTITY_COORDS(
+                        o.veh, true);
+                    const float odx = tp.x - op.x,
+                                ody = tp.y - op.y;
+                    const float od2 = odx * odx + ody * ody;
+                    if (od2 < d2 || (od2 == d2 && j < slot))
+                        ++chaseRank;
+                }
+                // Under the boxing profile the ideal distance
+                // is 0 whatever the rank (PLUS-AI:162-170);
+                // the engage radius below still resolves to
+                // 32 m, so the fold-in geometry is unchanged.
+                const int32_t followDist =
+                    hardcore ? 0 : 12 + 15 * chaseRank;
+                const float engage =
+                    followDist > 32 ? float(followDist) : 32.0f;
+                if (d2 < engage * engage) {
+                    // Merged (BACKUP MECHANICS #9 fold-in): the
+                    // follow owns the unit from here, at its
+                    // stacked distance — an intercept that
+                    // reaches the suspect ends exactly like any
+                    // other joiner's hunt.
+                    u.intercept = false;
                     if (g_sn.followTask)
                         TASK::TASK_VEHICLE_FOLLOW(
                             u.driver, u.veh, g_bk.pursuitVeh, 30.0f,
-                            786468, 12);
+                            786468, followDist);
                 } else if (now >= u.stageAt + 2000) {
                     u.stageAt = now;
-                    if (g_sn.driveToCoord)
+                    if (g_sn.driveToCoord) {
+                        Vector3 target = tp;
+                        if (u.intercept) {
+                            // The intercept course (BACKUP
+                            // MECHANICS #9): while the unit is
+                            // still ahead of the suspect along
+                            // his course, it drives the lead
+                            // point (BackupPursuitLeadPoint) —
+                            // the tree's shape of PC's in-front
+                            // drive (LSPDFR-CHASE:7902ff). Once
+                            // the suspect reaches or passes the
+                            // unit (the along-course term stops
+                            // being negative — a U-turn flips it
+                            // too), the intercept is over and
+                            // the plain hunt owns the unit.
+                            const float sh =
+                                ENTITY::GET_ENTITY_HEADING(
+                                    g_bk.pursuitVeh);
+                            const float rad =
+                                sh * 0.017453292f;
+                            const float along =
+                                dx * DoorSin(rad) +
+                                dy * DoorCos(rad);
+                            if (along >= 0.0f) {
+                                u.intercept = false;
+                            } else {
+                                target = BackupPursuitLeadPoint(
+                                    tp, sh,
+                                    ENTITY::GET_ENTITY_SPEED(
+                                        g_bk.pursuitVeh),
+                                    vp);
+                            }
+                        }
                         TASK::TASK_VEHICLE_DRIVE_TO_COORD(
-                            u.driver, u.veh, tp, 32.0f, 0,
-                            int32_t(u.vehModel), 786468, 8.0f, 1.0f);
+                            u.driver, u.veh, target, 32.0f, 0,
+                            int32_t(u.vehModel), 786468, 8.0f,
+                            1.0f);
+                    }
                 }
                 break;
             }
@@ -1482,6 +2042,8 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 // The pursuit ended under the unit: it becomes a
                 // normal unit answering to the player's position.
                 u.pursuit = false;
+                u.intercept = false; // no course outlives it (#9)
+                BackupTacticRestore(u); // nor the profile (#10)
                 Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed,
                                                         true);
                 u.ax = pp.x;
@@ -1499,6 +2061,7 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                     TASK::TASK_VEHICLE_DRIVE_TO_COORD(
                         u.driver, u.veh, park, 24.0f, 0,
                         int32_t(u.vehModel), 786468, 6.0f, 1.0f);
+                u.arrBand = 0; // fresh cruise leg (arrival ramp)
                 u.deadline = now + 90000;
             }
             Vector3 vp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
@@ -1539,6 +2102,52 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                         6.0f, 1.0f);
                 }
             }
+            // Arrival slowdown ramp (BACKUP MECHANICS #2,
+            // mirroring PC's approach / final floors —
+            // LSPDFR-DRIVE:1493-1498, :1976): a non-EMS unit
+            // cruises at its response speed until the arrival
+            // radii this supervision already uses — inside
+            // 30 m (the deadline-settle radius) the drive is
+            // re-issued capped at 20 m/s, inside 9 m (the
+            // generic arrival-test radius) at 12 m/s — so the
+            // unit eases off instead of running full response
+            // speed into the park point and settling by
+            // deadline. The issued speed is min(cruise, cap):
+            // Code 3 runs 30 / 20 / 12, Code 2 20 / 20 / 12,
+            // Code 1 13 / 13 / 12. Re-issued only on a band
+            // change (the EMS banding's shape, above),
+            // including a restore to full cruise if the unit
+            // is knocked back out past 30 m. Spawn, the
+            // post-pursuit revert and the deadline retry are
+            // fresh cruise legs and record band 0. EMS units
+            // keep their own banding (above); pursuit units
+            // never reach here (their branch breaks out) —
+            // a pursuit join is not slowed. The block sits
+            // before the stop creep: on a beat where both
+            // would fire, the creep's issue is the later one
+            // and stands, and the band recorded here means no
+            // later band issue stomps the creep.
+            if (!u.ems && g_sn.driveToCoord) {
+                const int32_t band = d2 <= 9.0f * 9.0f     ? 2
+                                     : d2 <= 30.0f * 30.0f ? 1
+                                                           : 0;
+                if (band != u.arrBand) {
+                    u.arrBand = band;
+                    const float cruise = u.code == 3   ? 30.0f
+                                         : u.code == 2 ? 20.0f
+                                                       : 13.0f;
+                    const float cap = band == 2   ? 12.0f
+                                      : band == 1 ? 20.0f
+                                                  : cruise;
+                    TASK::TASK_VEHICLE_DRIVE_TO_COORD(
+                        u.driver, u.veh,
+                        MakeVec(u.parkX, u.parkY, u.parkZ),
+                        cruise < cap ? cruise : cap, 0,
+                        int32_t(u.vehModel),
+                        u.code == 3 ? 786468 : 786603,
+                        u.stopCtx ? 1.0f : 6.0f, 1.0f);
+                }
+            }
             // Stop context settle: a stop unit is only
             // "arrived" within 3 m of its queue point (the
             // generic 9 m deployed units up to 9 m short, in
@@ -1575,11 +2184,15 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 } else if (u.retried == 0) {
                     u.retried = 1;
                     u.deadline = now + 60000;
+                    u.arrBand = 0; // fresh cruise leg (arrival ramp)
                     if (g_sn.driveToCoord)
                         TASK::TASK_VEHICLE_DRIVE_TO_COORD(
                             u.driver, u.veh,
                             MakeVec(u.parkX, u.parkY, u.parkZ),
-                            u.code == 3 ? 28.0f : 15.0f, 0,
+                            u.code == 3   ? 30.0f
+                            : u.code == 2 ? 20.0f
+                                          : 13.0f,
+                            0,
                             int32_t(u.vehModel),
                             u.code == 3 ? 786468 : 786603,
                             u.stopCtx ? 1.0f : 6.0f, 1.0f);
@@ -1689,20 +2302,37 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 BackupFreeUnit(slot);
                 break;
             }
-            // The orbit follows the scene (= the player): re-task
-            // when he has moved off the anchor.
-            Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed, true);
-            const float dx = pp.x - u.ax, dy = pp.y - u.ay;
-            if (dx * dx + dy * dy > 60.0f * 60.0f) {
-                u.ax = pp.x;
-                u.ay = pp.y;
-                u.az = pp.z;
-                ProbeBackupNatives();
-                if (g_bkn.heliMission)
-                    TASK::TASK_HELI_MISSION(
-                        u.driver, u.veh, 0, 0,
-                        MakeVec(u.ax, u.ay, u.az), 9, 40.0f, 55.0f,
-                        u.ah, 45, 30, -1.0f, 0);
+            // The orbit holds the scene anchor (BACKUP
+            // MECHANICS #7; the PC anchor model, LSPDFR-HELI:122,
+            // :555): u.ax..az is the dispatch position stored at
+            // request — the explicit scene point for an anchored
+            // request, the officer's position at request for a
+            // plain one — and it is never re-based to the
+            // player's live position, so the heli stays over the
+            // action when the officer walks or drives off. The
+            // one moving anchor is the pursuit's: a
+            // pursuit-flagged air unit (the escalation auto-join)
+            // anchors on the seam's suspect vehicle — PC's
+            // target-ped ctor — re-tasking the identical CIRCLE
+            // mission when the suspect has moved > 60 m off the
+            // stored anchor. When the pursuit ends, the anchor
+            // simply holds its last position.
+            if (u.pursuit && g_bk.pursuitActive && g_bk.pursuitVeh &&
+                ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitVeh)) {
+                Vector3 tp = ENTITY::GET_ENTITY_COORDS(
+                    g_bk.pursuitVeh, true);
+                const float dx = tp.x - u.ax, dy = tp.y - u.ay;
+                if (dx * dx + dy * dy > 60.0f * 60.0f) {
+                    u.ax = tp.x;
+                    u.ay = tp.y;
+                    u.az = tp.z;
+                    ProbeBackupNatives();
+                    if (g_bkn.heliMission)
+                        TASK::TASK_HELI_MISSION(
+                            u.driver, u.veh, 0, 0,
+                            MakeVec(u.ax, u.ay, u.az), 9, 40.0f,
+                            55.0f, u.ah, 45, 30, -1.0f, 0);
+                }
             }
             // Spotlight at night (prep section 2).
             ProbeBackupNatives();
@@ -1870,9 +2500,12 @@ void BackupPartnerTick(Ped playerPed, int32_t now) {
             Vector3 spawn;
             float sh = 0;
             Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed, true);
+            // selfSlot -1: the partner is outside the unit
+            // registry, so the #5 rotation/exclusivity do not
+            // apply to his spawn (pre-#5 behaviour exactly).
             BackupFindSpawnNode(pp.x, pp.y, pp.z,
                                 ENTITY::GET_ENTITY_HEADING(playerPed),
-                                55.0f, spawn, sh);
+                                55.0f, spawn, sh, -1);
             Ped p = PED::CREATE_PED(6, g_bk.partnerModel, spawn, sh,
                                     false, false);
             // The model request pairs at the spawn, success or
@@ -1994,6 +2627,25 @@ void BackupPartnerTick(Ped playerPed, int32_t now) {
         stopDist = 0.6f;
         hold = true;
     } else {
+        // Prisoner guard: the NEAREST custody ped within 20 m
+        // of the player (backup mechanics fix #3; FEATURES has
+        // always said "guards your nearest prisoner"). The old
+        // scan broke on the first live entry in slot order and
+        // guarded only if THAT entry was in range — a nearer
+        // prisoner in a later slot was never considered, and a
+        // far first entry vetoed nearer ones entirely. Now the
+        // whole array is scanned and the smallest 2D distance
+        // wins; the eligible set and the 20 m bound are exactly
+        // the old ones. Strict < keeps the earliest slot on an
+        // exact tie — the old pick. The pick re-runs on every
+        // supervision beat, as the old scan did; posted
+        // prisoners do not move, so the pick is stable while
+        // the player stands still, and the re-task deadband
+        // below (stopDist + 1.2 m around the current target)
+        // absorbs target changes between two prisoners standing
+        // close together instead of flapping the guard post.
+        Ped guardPed = 0;
+        float guardD2 = 20.0f * 20.0f;
         for (int32_t i = 0; i < kCustodyCap; ++i) {
             Ped cp = g_custody[i].ped;
             if (g_custody[i].state == kCustFree || !cp ||
@@ -2001,16 +2653,20 @@ void BackupPartnerTick(Ped playerPed, int32_t now) {
                 continue;
             Vector3 cp2 = ENTITY::GET_ENTITY_COORDS(cp, true);
             const float dx = cp2.x - pp.x, dy = cp2.y - pp.y;
-            if (dx * dx + dy * dy < 20.0f * 20.0f) {
+            const float d2 = dx * dx + dy * dy;
+            if (d2 < guardD2) {
+                guardD2 = d2;
+                guardPed = cp;
                 tx = cp2.x + 1.2f;
                 ty = cp2.y;
                 tz = cp2.z;
-                stopDist = 0.5f;
-                hold = true;
-                if (g_cun.turnFace)
-                    TASK::TASK_TURN_PED_TO_FACE_ENTITY(p, cp, 500);
             }
-            break;
+        }
+        if (guardPed) {
+            stopDist = 0.5f;
+            hold = true;
+            if (g_cun.turnFace)
+                TASK::TASK_TURN_PED_TO_FACE_ENTITY(p, guardPed, 500);
         }
     }
     g_bk.partnerGuarding = hold;
@@ -3212,6 +3868,110 @@ bool EmsUnitLive(int32_t slot, int32_t role) {
 bool EmsUnitDeployed(int32_t slot, int32_t role) {
     return EmsUnitLive(slot, role) &&
            g_bk.units[slot].state == kBkOnScene;
+}
+// BACKUP MECHANICS #11 — EMS queue-style parking (parity
+// E-10). An EMS-scene unit no longer parks on the generic
+// slot table (alternating sides of the anchor, wherever the
+// node snap lands): it queues BEHIND its incident anchor on
+// one line, in the stop queue's own arithmetic — a fixed
+// 1.0 m left lateral for every unit, the first unit's centre
+// its own half-length + 1.5 m behind the anchor point (the
+// queue's 1.5 m bumper clearance, measured from the point),
+// each further unit one full length + 1.5 m behind the
+// previous — under the same occupancy step-back as the
+// generic path (BackupParkOccupied; stepped candidates are
+// re-tested, the last is accepted regardless). The position
+// still node-resolves like the generic path (an incident
+// anchor is a scene point, not a vehicle on the road — the
+// stop queue can skip the snap only because its frame is
+// the officer's car); the heading follows the snap, or the
+// anchor heading on the raw fallback, as the generic path.
+//
+// Who queues: the incident machine's own units — the
+// EMS-stamped ambulance and firetruck (u.ems, roles 1/2),
+// and the incident coroner, which is deliberately NOT
+// EMS-stamped (the stamp would switch off the generic
+// service work cycle that clears it) and is identified by
+// the live incident's coronerSlot instead; the g_ems.active
+// term keeps the zero-initialised coronerSlot (0) from
+// naming slot 0 before the first incident. Menu-requested
+// services are unanchored player calls, not incident units,
+// and keep the generic park (with #11's step-back). The
+// coroner queues in its OWN anchor frame (the body point it
+// was requested at, heading e.ah) — where the lines converge,
+// the shared occupancy test keeps the vehicles apart.
+// E-05's accepted single-body coroner sequencing is NOT
+// touched: this is parking geometry only.
+// Queue index: the same-incident units that already hold a
+// park point (Enroute / OnScene) ahead of this one — the
+// stopSlot rule. A unit dismissed mid-incident frees its
+// place in the count, and the occupancy step-back separates
+// any pair the count reissues.
+int32_t BackupEmsQueueIndex(const BackupUnit& u, int32_t slot) {
+    const int32_t serial = u.ems ? u.emsSerial : g_ems.serial;
+    int32_t q = 0;
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        if (i == slot) continue;
+        const BackupUnit& o = g_bk.units[i];
+        if (!o.used) continue;
+        if (o.state != kBkEnroute && o.state != kBkOnScene)
+            continue;
+        const bool family =
+            (o.ems && o.emsSerial == serial) ||
+            (g_ems.active && g_ems.coronerSlot == i &&
+             g_ems.serial == serial);
+        if (family) ++q;
+    }
+    return q;
+}
+bool BackupEmsParkPoint(const BackupUnit& u, int32_t slot,
+                        Vector3& out, float& outH) {
+    const bool coroner =
+        !u.ems && g_ems.active && g_ems.coronerSlot == slot;
+    if (!u.ems && !coroner) return false;
+    const int32_t q = BackupEmsQueueIndex(u, slot);
+    const float lenU = BackupModelLength(u.vehModel);
+    const float rad = u.ah * 0.017453292f;
+    const float s = DoorSin(rad), c = DoorCos(rad);
+    const float ox = -1.0f; // the queue line: left, every unit
+    float oy = -(lenU * 0.5f + 1.5f + float(q) * (lenU + 1.5f));
+    ProbeBackupNatives();
+    ProbeStopNatives();
+    Vector3 pt = MakeVec(u.ax, u.ay, u.az);
+    float ph = u.ah;
+    for (int32_t step = 0; step < 4; ++step) {
+        const float x = u.ax + s * oy + c * ox;
+        const float y = u.ay + c * oy - s * ox;
+        bool snapped = false;
+        if (g_bkn.nodeHead) {
+            Vector3 node;
+            float h = 0;
+            if (PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+                    MakeVec(x, y, u.az), &node, &h, 1, 3.0f,
+                    0.0f)) {
+                pt = node;
+                ph = h;
+                snapped = true;
+            }
+        }
+        if (!snapped) {
+            float z = u.az;
+            if (g_sn.groundZ) {
+                float gz = 0;
+                if (MISC::GET_GROUND_Z_FOR_3D_COORD(
+                        MakeVec(x, y, u.az + 40.0f), &gz, false,
+                        false))
+                    z = gz;
+            }
+            pt = MakeVec(x, y, z);
+            ph = u.ah;
+        }
+        if (step == 3 || !BackupParkOccupied(slot, pt)) break;
+        oy -= lenU + 1.5f; // one slot further back, same line
+    }
+    out = pt;
+    outH = ph;
+    return true;
 }
 // The body the coroner works: an EMS-registered deceased
 // patient first (the hand-off), else the callout A3 body —

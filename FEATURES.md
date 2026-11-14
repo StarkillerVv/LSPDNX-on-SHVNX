@@ -1,39 +1,30 @@
 # LSPDNX — Feature list
 
 Single ScriptHookV-NX plugin: one all-C++ NRO, no external
-plugins. Current build (2026-10-25): **921,600 B**,
-SHA256 `71984a4bb6e444b034ef85d4d8c990c89fb38b8e15c6911caa3817134c1aa45c`,
-ModuleId `3220d858e638f4b60eac43175640479922ced22b`, built against
-the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). The v1.4.1
-migration package still carries the 1fd9d0d7 build it shipped
-with; the current line (the siren="off" runtime, the lag fix,
-the split, then this build) ships as the bare NRO.
+plugins. Current build (2026-11-14): **1,114,112 B**,
+SHA256 `fee4328d055d23512c033a1fb4ee6b3188a3295544156037f1433089da82c123`,
+ModuleId `5d3257b0bf4bda8c6b3ab1de8e29b15e9f837abc`, built against
+the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). This is the
+v0.9.4 same-version refresh of 2026-11-14: the 2026-11-13
+parity stack (PUR-14, CUS-11, Mimic Side re-wire, Parking
+Ticket, Speedgun, PUR-02) plus the SirenEditor bridge on both
+plugins, the `pullover=` / `yield=` retirements, Take Out of
+Vehicle, the Kneel / Sit / Get Up custody orders and the
+backup-mechanics programme, on top of the Phase 4 lighting
+line. The repository source at this pin rebuilds to this
+exact NRO, byte-identical.
 
-This build is the **duplicated-table fix** (docs/specs/TABLES.md) on top
-of the **main.cpp split** (docs/design/MAIN-CPP-SPLIT-PLAN.md): the former
-45,056-line monolith is now 15 units behind core.h (core, selftest,
-doorlock, tools, records_computelink, traffic_manager, custody,
-callouts, backup_pursuit, dls, dls_mem, duty, pullover, ped_menus,
-menu) — **pure code motion**, same behaviour, self-test counts
-identical (boot headline passed=8 / failed=0; 149 counted
-Check/Check1/Check2 call sites), Run() tick order unchanged.
-The split had left every header table as a per-TU copy
-(internal-linkage arrays); all table headers now declare their
-arrays `inline`, so the linker keeps exactly one copy of each —
-the final ELF contains zero duplicated table objects. All ten
-table generators emit the inline form, so regeneration cannot
-reintroduce copies. Linkage/structure only: no table content and
-no behaviour changed. 1,019,904 → 921,600 B; the remaining
-28,672 B over the pre-split 892,928 B is the split's cross-TU
-inlining/string cost, not duplication.
-
-> **Scope note.** This list is pinned to the hardware-documented
-> build above on purpose: a ✅ here means it ran on a Switch.
-> Everything shipped after this pin — v0.9.2, v0.9.3 and v0.9.4
-> (the Phase 4 SirenEditor-format lighting, the Megaphone, the
-> final siren sound model) — is documented in
-> [CHANGELOG.md](CHANGELOG.md) and the release notes, and joins
-> this list only when its hardware pass lands.
+> **Scope note.** This list is pinned to the build above:
+> a ✅ here means it ran on a Switch. The ✅ rows carried over
+> from the previous pin (`71984a4b`) were hardware-verified on
+> that build and their behaviour is unchanged in this one.
+> Everything that arrived after that pin — the Phase 4
+> SirenEditor-format lighting, the Megaphone, the final siren
+> sound model, the parity fixes, the SirenEditor bridge, the
+> retirements, the new custody orders and the backup
+> programme — is built and source-reviewed, with hardware
+> acceptance pending, and is marked 🔧. Nothing without a
+> hardware pass carries a ✅.
 
 Status key: ✅ working on hardware · 🔧 built, awaiting hardware verdict
 
@@ -155,105 +146,92 @@ on the `Duty` prompt. There is no range toggle and no quick key.
   already reads groups 0+2 for 189/190 — no DoorLock fix is
   outstanding; only a logged-toggle hardware retest remains)
 
-## DLS lighting ✅
+## DLS lighting 🔧
 
-- **Real DLS on stock cars**: at boot the engine scans memory for
-  the game's own siren-settings table (heap-first, early exit —
-  a few seconds, no boot hitch) and overwrites the flash sequences
-  in place, live, per beat. Stock bytes are snapshotted before the
-  first write and restored when a stage ends — fail-dark on any
-  verification miss
-- Per-model DLS v2 XML configs: embedded choreography, an SD
-  override per model (`lspdnx-dls-<model>.xml`), 10 universal
-  **extra slots** that apply to any car, and 10 per-model
-  **Livelights slots** after them (`lspdnx-Livelights-<model>.xml`,
-  `-2` … `-10` — the Livelights editor's exports renamed with this
-  plugin's prefix) — cycled from the Tools page, remembered per car
-- **D-pad Left**: tap cycles stages — **the cycle is always
-  0→1→2→3→0**, for every config, and the feed reads **"DLS: N"**;
-  **hold** toggles the siren
-  mute — including as a latent setting while the siren is off
-- **Four-stage model (0–3) + per-stage `<Mode>` attributes** — the
-  Livelights editor's export contract: stages are numbered, and
-  the cycle is the fixed 0-1-2-3 in number order for every
-  config (his ruling, 2026-10-24: "all 4 staged 0-1-2-3") —
-  **the cycle has no Off** (his earlier ruling the same day:
-  stages 0–3 only; the internal no-stage value survives only
-  for detached / no-config states). A file's declared Stages
-  group no longer governs membership or walk order; it is still
-  parsed (it gates which modes land in the slots). **Final stage
-  model: stages 0–2 are config-defined — and a stage a config
-  does NOT define stands as STOCK**: any undefined slot 0–2 is
-  canonicalized to the same stock mode as Stage 3, so applying
-  it is the full snapshot restore; the parser never synthesizes
-  a copy of another stage. **Stage 3 is a RESERVED name
-  for the vehicle's STOCK siren setting** — it stays in the cycle
-  (reachable, and still the pullover stage), but no config content
-  defines it: the parser IGNORES any Stage 3 mode a file carries
-  (older/third-party files keep parsing), and applying Stage 3 is
-  a full snapshot restore — sequences, BPM and head/tail words all
-  return to stock, exactly as the embedded configs have always
-  treated it. **The default (embedded) config's authored stages
-  sit at 0–2** (his rename, 2026-10-24): its first look is Stage 0,
-  its second Stage 1, its Stage 2 is authored stock — config
-  files keep their own numbering, untouched. **Stage 3 is also the default stage**: a car starts
-  at Stage 3 when the game launches and at every attach (the
-  Vehicle Selector's Siren audition starts there too, and a
-  config change re-presents the car at Stage 3) — so a freshly
-  entered DLS police car is at the stock full-emergency stage,
-  pullover-ready without cycling. Attributes on a
-  `<Mode>`: **`bpm="3520"`** — the stage's clock, written to the
-  setting header on entry and restored to stock when the stage has
-  none or the stage ends (load-bearing for steadylight: steady
-  sequences at the stock BPM still flash); **`tails="off"`** —
-  per-stage tail sequencer state (tri-state vocabulary: absent =
-  Auto, `off`, `on`, or an authored pattern; entry writes it,
-  exit restores the stock words; `heads=` is reserved, not built);
-  **`siren="off"`** — **parsed as data only in this build**: the
-  Siren=Off runtime function is held pending the Livelights v9
-  silent-burn verdict; the verdict landing releases the build.
-  First consumer: the embedded Stanier's Stage 0 is all-ones steady
-  sequences ×20 + `bpm="3520"` + `tails="off"` (plus `siren="off"`
-  as parsed data) — every siren lamp steady, tails dark.
-  **Lag fix (2026-10-25):** stations.txt saves are throttled to
-  one per second in the main loop (duty transitions and DLS
-  detach flush immediately, so no tail lines are lost), the
-  siren runtime logs its state line on transitions only instead
-  of every frame, and the pin driver caches its located
-  sequencer block per (vehicle, config, stage, setting) —
-  holding a `siren="off"` stage no longer costs a whole-log
-  compose + SD write on every frame. Siren behaviour itself is
-  unchanged (the natives still re-assert every frame).
-- **Headlights are completely independent of every config** — the
-  engine never writes a white lamp, in any setting, from any
-  source. Your own control rides D-pad Right in the car: **tap =
-  on/off, hold = high/low beam**. (Latch fixed 2026-10-19: the
-  control's press sample had been routed through the frontend
-  pad group, where id 74 has no binding, so no gesture ever
-  registered and the lamps froze in whatever state they held —
-  the sample is now a direct group-0 read, and every fire logs
-  one `hl` line to stations.txt. Known and expected until
-  Phase 4: the seated booking-confirm press also flips the
-  headlights once — audit G-02.) (Second latch fix
-  2026-10-20: with the sample alive, the ON write fired but
-  the toggle never reversed — the fires branched on the
-  port's GET_VEHICLE_LIGHTS_STATE read, whose on-out never
-  reflects our own write on this port (valid but not
-  truthful). The branch now runs on the tick's tracked
-  state — its own write history — with the read kept as
-  bind-seed and log evidence; see
-  the headlight investigation addendum
-  (docs/reports/HEADLIGHT-STANIER-INVESTIGATION.md).)
-- Honest scope note: a stage write is global to the siren setting
-  id (every car sharing it, AI included, shows the pattern);
-  there is no per-vehicle DLS on this port
+Phase 4 model (built and source-reviewed; hardware acceptance
+pending — the pre-Phase-4 engine below this pin was the one
+with the 16/16 fleet pass, and the fleet retest on this format
+is still owed):
+
+- **Real DLS on stock cars**: the engine locates the game's own
+  siren-settings table in memory and writes the flash sequences
+  in place, live, per beat. Stock bytes are snapshotted before
+  the first write and restored when a stage ends — fail-dark on
+  any verification miss. A stage write is global to the siren
+  setting id (every car sharing it, AI included, shows the
+  pattern); there is no per-vehicle DLS on this port
+- **SirenEditor config format**: stages are declared per config
+  and truly 1-based — there is no universal stage walk and no
+  imposed stock stage. Cars boot with the siren OFF. **Tap
+  D-pad Left** turns the siren on and cycles stages, always
+  entering at Stage 1 and wrapping at the last; **hold D-pad
+  Left** turns it off; **hold D-pad Down** toggles mute. A
+  stage's `mute=` is tri-state (forced on / forced off / auto —
+  auto leaves the manual mute state alone, and stage entry
+  never resets it). `brightness=` runs 0–1000 with the corona
+  compose above 1.00. The **Breathe forcer** holds a Breathe-Off
+  stage's lights while you are on foot. Per-stage head/tail is
+  a tri-state: Auto (also = channel absent) never writes the
+  word and the stock pattern stands; an explicitly authored
+  Off / On / Pattern is honoured. **Headlights are completely
+  independent of every config** — no config may touch them, and
+  the engine never writes a lamp whose stock colour is white
+  (in settings 2 and 12, light ids 10/11 keep their stock
+  words). Your own headlight control rides D-pad Right in the
+  car: tap = on/off, hold = high/low beam
+- **Fourteen embedded defaults** cover the fleet. An SD
+  override per model lives at `settings/lspdnx/dls-<model>.xml`
+  and wins over the embedded default for that model. The DLS
+  On/Off menu setting is kept: Off mode runs the stock siren
+  machine with no config writes
+- **`pullover=` is retired**: the attribute is legacy-accepted
+  when an old file carries it, ignored, and never emitted.
+  Traffic-stop initiation is gated on the siren *sounding*
+  instead (see Traffic stops). **`yield=` is retired** the same
+  way: legacy-accepted, ignored, never emitted — LSPDNX's
+  internal effective-state consumer is removed and the stop
+  logic reads the plain siren state. (Traffic yielding was
+  never governable by the flag: the game's act-as-if bit is
+  additive-only and cannot cancel a real siren)
+- **Siren sound — the game's own machine**: LSPDNX plays no
+  tones itself; it drives the stock siren machine (OFF / SLOW /
+  FAST / WARNING) through the audio-entity horn bit and the
+  sequential-press counter. While driving an emergency vehicle,
+  **tap D-pad Down** escalates Wail → Yelp → Priority → Wail,
+  with Yelp and Priority as auto-reverting bursts; **hold
+  D-pad Down** is mute only; a muted tap unmutes back at Wail.
+  D-pad Down is blocked from the game in the driver's seat, and
+  while any menu is open (or LB is held) the Left/Down
+  classifiers see nothing
 - **Fleet Test** (Tools page): walks all 16 emergency models
-  through their stages automatically — **16/16 on hardware, twice**
+  through their stages automatically
+
+## SirenEditor bridge 🔧
+
+With both plugins loaded, **SirenEditor saves straight into
+LSPDNX** (protocol v1.1): the editor's *Save to LSPDNX* writes
+the config's declared setting, expanded per bound model as
+`settings/lspdnx/dls-<model>.xml` — the exact files LSPDNX
+reads as SD overrides. If any target file already exists, the
+first press writes nothing and asks (press again to
+overwrite); a confirmed overwrite first keeps a rolling backup
+of each replaced file as `dls-<model>.xml.bak` in the same
+folder. Refusals are reported in plain words (provider not
+loaded, config over the 60 KiB cap, write failure). Manual
+copy + rename from `settings/SirenEditor/` remains the
+fallback. The live cross-NRO save is hardware-only proof
+(SE-F03 leg K) — host suites grade both sides' decision logic
+against fakes. Reports: `docs/reports/SIRENEDITOR-BRIDGE-REPORT.md`,
+`docs/design/SIRENEDITOR-BRIDGE-BRIEF.md`,
+`docs/specs/SIRENEDITOR-BRIDGE-AMENDMENT-1.md`.
 
 ## Traffic stops ✅ core · 🔧 layers
 
 - LSPDFR-faithful core: closest car in a ±45° cone within 15 m,
-  initiated by horn tap or siren blip, **DLS stage 3 only**. The
+  initiated by horn tap or siren blip, **only while your siren
+  is sounding** 🔧 — engaged and not muted, one rule in DLS-On
+  and DLS-Off alike (the old per-stage `pullover=` gate is
+  retired; a muted siren never starts a stop). The
   driver parks himself; the white arrow marker rides over the car;
   **the stop never touches your lights, ever** — only a deliberate
   siren-off (after a short arming delay) ends it that way
@@ -271,9 +249,10 @@ on the `Duty` prompt. There is no range toggle and no quick key.
   movement at a 2.5 m/s crawl cap: you creep forward, it crawls
   forward holding the gap; you stop, it stops with you; it never
   cruises at traffic speed, and it stays put while you're on
-  foot at the window. (The old **Mimic Side** row still cycles
-  and persists, but the mirror no longer reads it — the
-  captured formation replaced the beside point it used to pick.)
+  foot at the window. **Mimic Side re-wire (2026-11-13)** 🔧:
+  the row is live again — it flips the mirror's formation side
+  mid-stop, matching the PC originals' live behaviour (before
+  the re-wire the row cycled and persisted but nothing read it)
 - **Scenario roll** once per stopped arrival: ~90% comply,
   7% flee by car (a pursuit latches — see Pursuit), 3% flee on foot
 - Every stop counts on the driver's record (times stopped, before
@@ -383,6 +362,10 @@ the stop as *towed*, search feeds the stop):
   beside the car) instead of the car ever vanishing on a timer
 - **Vehicle Insurance** — flatbed pickup; the car's record
   resolves through its plate, same as the computer reads it
+- **Parking Ticket** 🔧 (2026-11-13): a Vehicle menu action on
+  any car, filing through the shared citation path and
+  CompuTeLink's 15 parking offences ($65–$825) — the PC
+  original's notepad/animation dressing is not in this version
 
 ## Custody 🔧
 
@@ -396,6 +379,17 @@ hardware). From the Ped menu's **Custody** page, up to 4 prisoners:
   · **Request Transport** · **Cancel Transport** (conditional —
   only while a unit is coming for the selected prisoner and
   nobody has boarded yet)
+- **Take Out of Vehicle** 🔧 (2026-11-13): when the subject is
+  seated, the Place row becomes **Take Out of Vehicle** — the
+  ped leaves the seat and custody is kept (before this, a
+  seated prisoner could only leave via booking or a full
+  Release, and the movement verbs just refused him)
+- **Kneel / Sit / Get Up orders** 🔧 (2026-11-13): Custody rows
+  9–11 — **Kneel Down**, **Sit Down**, **Get Up** — hold the
+  subject in the pose (gender-correct clips, proven from the
+  port's own data) until a movement verb or Get Up releases
+  it; the cuff decision is untouched by the posture, and the
+  Subject row shows the standing posture
 - **Presentation fix (2026-10-19)**: a detained ped's hands go up
   and **stay up** (a task watchdog replaced the 2 s re-issue that
   pumped his arms); **Arrest ends cuffed** — the cuffing pair plays,
@@ -444,7 +438,10 @@ hardware). From the Ped menu's **Custody** page, up to 4 prisoners:
   booking stations while a prisoner rides with you
 - **Booking**, two ways: hand the prisoner to a **guard** at the
   dropoff (your car is fixed and washed under the fade) or walk him
-  into the **MRPD cells**. Booking writes **Arrests +1** to his
+  into the **MRPD cells**. **CUS-11 fix (2026-11-13)** 🔧: both
+  booking sites now run the full release sequence and the pair
+  walks away at fade-in — the prison-guard handover no longer
+  strands the prisoner at the seam Booking writes **Arrests +1** to his
   CompuTeLink record; charges are never auto-filed — the feed tells
   you to file them from the computer
 - **Prisoner transport**: a unit (city POLICET / county SHERIFF2)
@@ -525,8 +522,8 @@ Main-menu **Tools** page (the DLS section lives here too):
   (threshold, the captured speed in red, model, colour), its own
   red 60 s blip — and every speeder captures, no lock: a second
   speeder gets its own card + blip while the first stands. The
-  newest capture is **flagged** — horn/blip at stage 3 and the
-  pullover takes that car. Vehicle names in the card and
+  newest capture is **flagged** — the pullover takes that car
+  once your siren is sounding. Vehicle names in the card and
   CompuTeLink's vehicle list/card are the **game's own model
   names** (fleet table, then "unlisted", as fallbacks)
 - **Radius** (Tools row): one shared range for the radar sweep
@@ -544,6 +541,10 @@ Main-menu **Tools** page (the DLS section lives here too):
   0.24 (2026-10-19) so it reads at a glance; fit-proven against
   the longest reason string. Reads are stable per plate:
   the same plate always gives the same answer, everywhere
+- **Speedgun** 🔧 (2026-11-13): the on-foot variant on the
+  Tools page — a 30° cone / 100 m sweep sharing the radar's
+  readout and capture machinery, for checking speeds out of
+  the car
 - **Emergency vehicles are exempt from both systems**
   (2026-10-19): a police / sheriff / ambulance / fire vehicle is
   never a radar target or capture and is never ALPR-scanned — no
@@ -678,7 +679,9 @@ sets the urgency): **Assist · Pursuit · Tactical · Services ·
 Units**. Units are composed from the region matrix (11 unit types
 × 6 regions): right agency, right car, one or two officers, armed
 from the agency loadout. Caps: 4 ground + 1 air. Code 3 units run
-the stock siren show; Code 2 and services run dark. Officers
+lights + sound through the stock siren show; **Code 2 units
+run lights on, sound off** 🔧 (the Ultimate Backup model,
+2026-11-13) and services requested at Code 1 still run dark. Officers
 spawn in their model's **stock uniform dress, pinned at
 creation** — freemode character models never roll as backup
 (they spawn in randomized civilian clothes).
@@ -708,6 +711,16 @@ creation** — freemode character models never roll as backup
   coroner's autopsy report posts ~40 s after the unit clears
 - **Units**: dismiss one or all — Dismiss all sweeps Backup only;
   a running tow or prisoner transport is never touched
+- **Backup mechanics programme** 🔧 (2026-11-13/14, items
+  1–12 + a docs-corrections pass): response speeds by code
+  (30 / 20 / 13 m/s), an arrival ramp instead of a hard stop at
+  the scene, partner guard behaviour, chase stacking order,
+  spawn placement and spawn distance rules, the air unit's
+  anchor and dismiss fly-out (600 m out, released at 250 m or
+  90 s), occlusion-aware respawn, intercept driving, a lite
+  tactic set, and slot/EMS composition rules — each item has
+  its own report (`docs/reports/BACKUP-MECH-*.md`) and the
+  living reference is `docs/reports/BACKUP.md`
 - **Auto-dispatch**: robbery and armed-threat callouts can roll
   patrol automatically — off by default; instead the Dispatch page
   offers a 30 s **Backup suggested** row you accept with A
@@ -752,6 +765,16 @@ take **gunfire damage**, backup dispatches itself: no menu, no key.
 No ambient pursuits — a chase starts only from a stop's flee-by-car
 roll or a Tier 2 callout.
 
+- **Multi-suspect pursuits (PUR-02)** 🔧 (2026-11-13): up to 4
+  suspects, each with his own state inside one shared pursuit
+  shell; the primary is the first suspect latched, charges are
+  filed once when the final suspect ends, and only same-scene
+  flee joins are in this version
+- **PUR-14 guard** 🔧 (2026-11-13): a callout scene ending can
+  no longer terminate a live pursuit — the pursuit-end path
+  carries an origin guard, so a pursuit is only ended by its
+  own outcomes
+
 - **Three phases** by time: 0–30 s at 26 m/s, 30–90 s at 33
   reckless, 90 s+ at 40 — and **levels 1–5** on top (clock,
   shots fired, officer down, a bypassed roadblock all raise it)
@@ -759,8 +782,9 @@ roll or a Tier 2 callout.
   services never join; air joins once, on escalation); the panel
   shows suspect, plate, time, phase, level, units, PIT status —
   since 2026-10-21 the live box is a **dispatch box** in the
-  same unified construction as the callout's (one box family
-  serves offers, live callouts and pursuits), standing for the
+  same drawn family as the callout's live box (offers
+  themselves arrive as the game's feed-post dispatch card),
+  standing for the
   whole pursuit: 0.300 wide, rows at 0.27, in the same
   right-of-minimap band as the callout's box — left edge
   0.218, bottom anchored at 0.940 (stacking directly above
@@ -790,6 +814,19 @@ roll or a Tier 2 callout.
   wrecked / given up. Lifetime stats persist
 
 ## Menus & input
+
+- **Megaphone page** 🔧: the last page of the main menu — eight
+  spoken lines (pull over, warnings, clear the area, arrival
+  announce) played through the game's own speech with megaphone
+  treatment, on duty. Report:
+  `docs/reports/MEGAPHONE-PAGE-REPORT.md`
+- **Menu gates + prompt suppression** 🔧: while any menu is open
+  (LSPDNX's or the MG menu), D-pad Left/Down never reach the
+  car's systems — no stage cycle, no tone or mute change,
+  including presses already in flight when the menu opened and
+  the LB combos; the character-selector prompt pair that leaked
+  while holding D-pad Down in the driver's seat is suppressed
+  through the game's own script flag
 
 - **Corner hints** 🔧: the standing top-left control prompts
   (Duty · Vehicle selection · Speak with driver · Scene
@@ -849,9 +886,11 @@ roll or a Tier 2 callout.
   audit. Auto-Panic (above) is its other half and *is* in
 - **Audio probe / dispatch scanner audio** — on hold; dispatch is
   text cards + frontend beeps until he calls it
-- **Siren editor** — a separate dev-tool NRO (`Livelights`), not
-  part of this mod; the mod only consumes its exported configs
-- **Megaphone speech** — saved for the end-of-mod polish pass
+- **SirenEditor** — a separate NRO, not part of this mod; it
+  ships as its own release asset and authors the configs this
+  mod reads (and, with both plugins loaded, saves straight
+  into LSPDNX — see the bridge section above). Livelights is
+  retired
 - **Freemode duty character / EUP locker** — parked
   2026-10-21 at StarkillerVv's order (see the parked note in
   the locker section above); the code, catalog and generator

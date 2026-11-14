@@ -62,9 +62,12 @@ struct DlsMode {
                        // toggle. (Basis corrected 2026-11-07: the
                        // ACT_AS_IF write is the LEGACY bundle's only —
                        // it never gated game AI, which yields to any
-                       // engaged siren; the declared format's yield=
-                       // leg writes nothing and governs the mod's
-                       // internal effective state alone.)
+                       // engaged siren; the declared format's yield
+                       // demand writes nothing either — and since
+                       // the yield= leg's retirement (2026-11-13)
+                       // it steers nothing: the effective-state
+                       // mask that read it is deleted, and every
+                       // mod consumer reads the plain state.)
     int8_t tails = 0;  // tails=: 0 = Auto (absent; stock word stands),
                        // 1 = Off (tail sequencer words written 0),
                        // 2 = On (written all-ones). Tri-state
@@ -98,15 +101,31 @@ struct DlsMode {
     bool pinClock = true;     // true = Clock, false = Fresh
     bool pinNamed = false;    // any pin attribute was present
     // Phase 4 (the SirenEditor format, spec §3/§6): the split
-    // siren legs and the pullover gate, tri-state each —
-    // -1 = absent (no stage opinion), 0 = Off, 1 = On. siren=
-    // above stays the legacy bundle: it is the DEFAULT SOURCE
-    // for both legs (siren="off" -> mute 1 / yield 0 defaults);
-    // an explicit leg overrides its own leg only (DlsSirenDemand
-    // resolves). pullover= absent reads eligible ONLY on the
-    // config's stock stage (DlsStagePulloverAllowed).
+    // siren legs, tri-state each — -1 = absent (no stage
+    // opinion), 0 = Off, 1 = On. siren= above stays the legacy
+    // bundle: it is the DEFAULT SOURCE for the mute leg
+    // (siren="off" -> mute 1) and for the yield demand
+    // (siren="off" -> yield 0) that DlsSirenDemand resolves;
+    // the explicit mute= leg overrides the mute leg only.
+    // yield= was the second leg until 2026-11-13: his order
+    // ("REMOVE yield= from everywhere") retired it whole —
+    // the field is GONE, the parser never looks the attribute
+    // up, and no demand resolution reads it, so a file
+    // carrying yield= loads exactly as the same file with the
+    // attribute deleted. The yield demand that remains is
+    // the bundle's alone; it feeds the legacy siren leg (the
+    // ACT_AS_IF presentation in DlsSirenStep) and the
+    // runtime's own state lines, and since the same order it
+    // steers no mod consumer: the effective-state mask is
+    // deleted and every reader reads the plain native state.
+    // pullover= was the third leg until 2026-11-13: his order
+    // deleted the per-stage pullover permission whole, so the
+    // attribute is now legacy-accepted and IGNORED — still
+    // parsed into the field below (a file carrying it loads
+    // exactly as before, and the value still rides the stage
+    // log as data) but with no consumer: stop initiation is
+    // the universal sounding rule in PulloverTick.
     int8_t muteLeg = -1;
-    int8_t yieldLeg = -1;
     int8_t pullover = -1;
     // breathe= (spec §5.4): absent = On; only the exact
     // spelling "0" turns it off. A Breathe-Off stage's pattern
@@ -251,7 +270,9 @@ struct DlsStageLog {
     int32_t siren = 0;    // the stage's siren= (runtime, §2)
     int32_t pin = 0;      // the stage's pin= slot (v23)
     int32_t mute = -1;    // Phase 4: the resolved mute demand
-    int32_t yield = -1;   // Phase 4: the resolved yield demand
+    int32_t yield = -1;   // the resolved yield demand (the
+                          // bundle's alone since the yield=
+                          // leg's 2026-11-13 retirement)
     int32_t pull = -1;    // Phase 4: the stage's pullover= leg
     int32_t breathe = 1;  // Phase 4: the stage's breathe= (1 = On)
 };
@@ -286,7 +307,6 @@ int32_t DlsSettingIdForModel(const char* name);
 void DlsRtLogPush(const char* text);
 void DlsTick();
 void DlsShutdownInstance(DlsInstance& in);
-bool DlsSirenEffectiveOn(Vehicle veh, bool nativeOn);
 // The DLS master switch (2026-11-01, his spec): a persisted
 // tools-store setting, default On. Off, the player's car runs
 // the stock siren only — the DLS runtime restores the table
@@ -294,19 +314,23 @@ bool DlsSirenEffectiveOn(Vehicle veh, bool nativeOn);
 // inert, and only the D-pad Left hold mute toggle still acts.
 bool DlsEnabled();
 // The siren state the traffic stop's initiation gate and its
-// blip baseline read on the officer's vehicle: DLS On, the
-// EFFECTIVE state (the long-standing read, unchanged); DLS
-// Off, the raw SOUNDING state — stock system on AND audio on,
-// so lights burning muted never initiate a stop (his rule:
-// off-mode stops initiate only while the siren sounds).
+// blip baseline read on the officer's vehicle: the SOUNDING
+// state in both DLS modes — system on AND audio on, so lights
+// burning muted never initiate a stop (his DLS-Off rule of
+// 2026-11-01, made universal 2026-11-13 with the per-stage
+// pullover= permission's removal; before, DLS On read the
+// yield-masked EFFECTIVE state here instead).
 bool DlsSirenGateState(Vehicle veh, bool nativeOn,
                        bool nativeAudioOn);
 void BuildEmbeddedDls(const DlsFleetModel& fm, DlsCfg& out);
-// Phase 4 siren legs: resolve a stage's (mute, yield) demand
-// from its legs + the siren= bundle default source. stockStage
-// forces the mute demand to Auto (his settled precedence: a
-// Stock stage is Auto for mute; its yield/pullover legs stay
-// live per spec §6.2). Pins are -1 (Auto), 0 or 1.
+// Phase 4 siren legs: resolve a stage's (mute, yield)
+// demand. The mute demand comes from the mute= leg over the
+// siren= bundle default source; the yield demand comes from
+// the bundle alone (the yield= leg is retired, 2026-11-13 —
+// no field, no parse, no leg resolution). stockStage forces
+// the mute demand to Auto (his settled precedence: a Stock
+// stage is Auto for mute; its bundle yield demand stays as
+// resolved). Pins are -1 (Auto), 0 or 1.
 void DlsSirenDemand(const DlsMode* mode, bool stockStage,
                     int32_t& mutePin, int32_t& yieldPin);
 // The per-leg step (pure): while a leg is pinned AND its
@@ -317,10 +341,14 @@ void DlsSirenDemand(const DlsMode* mode, bool stockStage,
 // (fail-dark per leg, spec §3.4) and does not pin.
 // Amendment (2026-11-07): on a DECLARED-format config
 // (declaredFormat) the yield leg is mod-internal ONLY — it
-// pins the effective state (yieldPinned drives
-// DlsSirenEffectiveOn) and NEVER writes ACT_AS_IF, whatever
-// the native's availability; the game yields to any engaged
-// siren and no write can change that while the lights run.
+// pins the runtime's yield state and NEVER writes
+// ACT_AS_IF, whatever the native's availability; the game
+// yields to any engaged siren and no write can change that
+// while the lights run. (Retirement, 2026-11-13: the pin's
+// one behavioural reader — the effective-state mask,
+// DlsSirenEffectiveOn — is deleted; every mod consumer
+// reads the plain native state, so a declared yield pin
+// now shows only in the runtime's own state lines.)
 // actAsIfOwed carries a legacy pin's outstanding write into
 // the step: the plan restores it exactly once (value = the
 // live engagement) on the first frame it is seen, in either
@@ -433,10 +461,6 @@ struct DlsToneReenterPlan {
 DlsToneReenterPlan DlsToneReenterTick(DlsToneReenter w,
                                       uint32_t state,
                                       int32_t elapsedMs);
-// Whether a traffic stop may START on this stage of this
-// config (Phase 4): the OFF sentinel never; an explicit
-// pullover= decides; absent = only the config's stock stage.
-bool DlsStagePulloverAllowed(const DlsCfg* cfg, int32_t stage);
 // The stage a fresh instance starts at: OFF for a declared
 // config (Phase 4), the legacy default stage otherwise.
 int32_t DlsInitialStage(const DlsCfg* cfg);

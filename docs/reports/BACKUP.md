@@ -72,7 +72,9 @@ the decompiled `backup.xml` + `regions.xml` and PR's
   LocalPatrol agency (sapr) at generation time. NY + Cayo
   columns are data-exact but unreachable on this map.
 - **Matrix v2 (B4)**: per (type, region) — spawn distance
-  (150 / 200 / 250 as PR writes them), a weighted vehicle
+  (150 / 200 / 250 as PR writes them; the air types' table
+  distances are never used — air spawn is a fixed 300 m
+  at +120 m, see Air support), a weighted vehicle
   pool (division chance × vehicle chance) with **pax_chance**
   per vehicle (a unit may arrive with a second officer), and
   a weighted ped pool. PR has no MountChiliad region; its
@@ -129,8 +131,10 @@ siren show through natives** — `SET_VEHICLE_SIREN` +
 unmuted at drive-in, off at park / dismiss — which is the
 model's own carcols sequencer: the same data DLS
 choreographs for the player. This is also exactly what the
-original script the original shipped. Code 2 units and
-services run dark. **First-use watch**: an AI car's stock
+original `backup.sc` shipped. Code 2 units run
+the same show with the sound muted — lights on, sound off,
+the Ultimate Backup model (BACKUP MECHANICS #12) — and
+services, requested at Code 1, still run dark. **First-use watch**: an AI car's stock
 sequencer under the DLS engine's standing writes to that
 setting id (13 = police/sheriff, …) shows the DLS pattern,
 not the vanilla one — expected, and arguably desirable; the
@@ -141,14 +145,35 @@ siren SOUND is native-driven either way.
 request → **staged load** (models polled at the 250 ms
 supervision cadence — never a blocking wait; 6 s deadline →
 "unavailable" stand-down) → spawn at a road node at the
-matrix distance (bearings behind the anchor first; fallback
+matrix distance grown by 50 m per other active ground
+unit, capped at 300 m (bearings behind the anchor first, the
+order rotated by the number of other active units, a
+node a live unit already spawned on is skipped, and a node
+the unit would be visible at from the player's camera is
+skipped — if every node is visible the first is used
+anyway, the spawn is guaranteed; fallback
 = offset point + ground-Z, the service pattern) → **drive
-in**: Code 3 = 28 m/s assertive + siren; Code 2 = 15 m/s
-cautious, dark; Code 1 = 13 m/s cautious, dark → park at a
+in**: Code 3 = 30 m/s assertive + siren; Code 2 = 20 m/s
+cautious, lights on with the sound muted; Code 1 = 13 m/s cautious, dark; every
+drive-in eases off on arrival — capped at 20 m/s inside
+30 m of the park point and 12 m/s inside 9 m (EMS units
+keep their own banding) → park at a
 slot offset from the anchor (the player's position + heading
-at request), node-resolved → **deploy**: siren off, crew
+at request), node-resolved — with an occupancy step-back
+(#11): a point another live unit already holds (its assigned
+park point or its vehicle), or any vehicle within 2.5 m,
+steps the unit one full slot further back along the anchor
+frame, never sideways, up to three step-backs, the last
+candidate accepted regardless; EMS-scene units (the
+incident's ambulance, firetruck and coroner) skip the slot
+table entirely and queue behind their incident anchor on
+one line — 1.0 m left, first unit a half-length + 1.5 m
+behind the anchor point, each further unit a length +
+1.5 m behind the previous, under the same step-back →
+**deploy**: siren off, crew
 exits, guard points taken (halfway car→anchor, spread by
-slot) with `TASK_GUARD_CURRENT_POSITION` + a defensive area —
+slot parity — ±3.0 m: slots 0/2 to one side, 1/3 to the
+other) with `TASK_GUARD_CURRENT_POSITION` + a defensive area —
 the engine's assist behaviour (COP group) — plus this
 section's two targeted rules, checked per unit every 2 s:
 
@@ -159,7 +184,9 @@ section's two targeted rules, checked per unit every 2 s:
 
 → **dismiss**: crew re-boards (enter task, 5 s warp
 fallback — the custody place pattern), drive-wander off,
-released to the game at 130 m (air: 250 m) or 90 s. Drive-in
+released to the game at 130 m (air: 250 m; EMS units:
+200 m) or 90 s — a hospital run is exempt from both limits
+until it arrives (Better EMS, below). Drive-in
 failure: one re-task, then settle-in-place inside 30 m, else
 stand-down + dismiss. Crew all dead → the unit retires and
 releases. Vehicle destroyed on scene → the crew carries on
@@ -227,12 +254,17 @@ construction** — the generic park points (which alternate
 sides of the anchor and snap to the nearest road node,
 landing units across the road) are not used. A point
 something already occupies steps the unit one slot further
-back along the line, never sideways. The point is the raw
+back along the line, never sideways — up to three
+step-backs; the fourth candidate is taken as it stands.
+The point is the raw
 offset point: **no road-node snap exists anywhere on the
 stop path** (verified in source for this build — the snap
 lives only in the generic `BackupParkPoint` /
-`BackupFindSpawnNode`, which a stop unit's park point never
-passes through).
+`BackupFindSpawnNode`). One exception: if the officer's
+vehicle no longer exists when the point resolves,
+`BackupStopParkPoint` fails and the unit falls back to
+the generic park point, snap and all — the only case a
+stop unit's point passes through the generic path.
 
 **Settling — the unit drives the last metres.** The shipped
 drive-in let a stop unit stop short mid-lane (StarkillerVv's
@@ -280,10 +312,19 @@ stamp and are never the stop's to dismiss.
 §0 — it lives on the Pursuit page and works with or without
 a pursuit): spawns 300 m out at +120 m, `TASK_HELI_MISSION`
 MISSION_CIRCLE over the anchor, hover distance 55, flight
-height 45 / min terrain 30; the orbit re-tasks when the
-player moves 60 m off the anchor. **Spotlight at night**
+height 45 / min terrain 30; the orbit anchor is the dispatch
+position stored at request and never follows the player
+(BACKUP MECHANICS #7) — a pursuit-flagged air unit (the
+escalation join) re-tasks onto the seam's suspect vehicle
+when it moves 60 m off the anchor instead. **Spotlight at night**
 (20:00–06:00, `SET_VEHICLE_SEARCHLIGHT`). A on the row
-dismisses it while it's up. No weapons — the heli never
+dismisses it while it's up: dismissal tasks a GOTO
+fly-out to a point 600 m in +x (world east, not along its
+heading) and 80 m up from the heli's position, and the
+unit is released at 250 m from the player or 90 s — long
+before it reaches the point. (No "~800 m" figure exists
+anywhere in the docs or the code; the target offset is
+600 m.) No weapons — the heli never
 fires.
 
 ## Denial reasons — every refusal names its gate (2026-10-19)
@@ -446,8 +487,11 @@ directly).
 
 ## K9 (B6)
 
-The dog (a_c_shepherd, PEDTYPE_ANIMAL) rides in the unit
-car and comes out at deploy. He **heels** at his officer
+The dog (a_c_shepherd, PEDTYPE_ANIMAL) is created beside
+the unit car at deploy — he never rides in a seat on the
+way in. At dismissal he is tasked back into seat 1, with
+the crew's 5 s warp fallback; if the warp misses he is
+released with the crew. He **heels** at his officer
 (go-to refresh beyond 3.5 m). **Attack — only** a custody
 ped fleeing within 20 m, or a callout ped in combat with
 the player within 20 m (`TASK_COMBAT_PED`). Never ambient.
@@ -743,9 +787,10 @@ queue) will call. Nothing in this build sets it.
 | Piece | State |
 |---|---|
 | Pursuit page itself, status rows | **Live** |
-| Air support row | **Live** (orbits the player; with a pursuit it orbits the scene the same way) |
-| Pursuit-unit request machinery | **Built** — a pursuit-flagged unit spawns Code 3, drives to the suspect, and `TASK_VEHICLE_FOLLOW`s inside 32 m; while the seam is inactive the row refuses "No active pursuit" |
+| Air support row | **Live** (orbits the dispatch anchor stored at request — BACKUP MECHANICS #7; the pursuit auto-join heli orbits the suspect vehicle) |
+| Pursuit-unit request machinery | **Built** — a pursuit-flagged unit spawns Code 3, drives to the suspect, and `TASK_VEHICLE_FOLLOW`s inside its chase distance; joined units stack LSPDFR+-style (BACKUP MECHANICS #4): ranked nearest-first by distance to the suspect, the follow distance is 12 m + 15 m per joined cop ahead in the order (12 / 27 / 42), and a unit whose stacked distance exceeds 32 m engages its follow at that distance instead of 32 m; pursuit joins spawn suspect-relative with the 85%-front intercept roll (BACKUP MECHANICS #9): the node pick re-anchors on the suspect vehicle, 85% ahead of his course (the unit then drives the intercept lead point until it merges), 15% behind him, an independent 10% flips the spawn heading +180° (against traffic), and a dead seam at spawn time falls back to the player-anchored pick; while the seam is inactive the row refuses "No active pursuit" |
 | Auto-join (15–20 s interval, ≤ 3 joined ground units; Hardcore = SWAT-only) | **Built**, dormant until the seam is driven |
+| Tactic-lite (BACKUP MECHANICS #10; the Hardcore toggle also selects the joined units' chase profile) | **Built** — Hardcore OFF: the stay-back convoy exactly as shipped (stacked follow distance, no driver writes). Hardcore ON: the boxing profile — follow ideal distance 0 and the driver overrides latched per unit (ability 1.0, aggressiveness 0.5, LSPDFR+ PLUS-AI:138/:162-170), the pre-profile aggressiveness restored when the profile comes off (toggle flipped off mid-pursuit, or the pursuit ending under the unit). PC's chase behaviour flags (32/8) have no surface here — no joined unit runs TASK_VEHICLE_CHASE — and are not written |
 | Air join on escalation | **Built**, dormant (once per pursuit, when `escalated` is raised) |
 | Pursuit units when the pursuit ends | **Built** — they revert to normal units at the player's position |
 | Spike strip ahead / Roadblock ahead | **Live since the Pursuit build** — the strip is the Pursuit section's TM prop; the roadblock is §2b's deployment engine, which fields its units through THIS registry (roadblock flag, above) |
@@ -825,9 +870,11 @@ dispatchable → no "escalating" line.
   route does not chase a fast-moving player (it parks where
   the officer was). Pursuit-tagged units are the exception:
   they hunt the suspect.
-- The dog spawns at deploy beside the car ("rides in the
-  back") rather than exiting a seat — animals in vehicle
-  seats are not reliable on this port.
+- The dog spawns at deploy beside the car rather than
+  exiting a seat — animals in vehicle seats are not
+  reliable on this port. Dismissal still attempts the
+  seat (enter task into seat 1 + the 5 s warp); a miss
+  releases him with the crew.
 - NOOSE SWAT has no menu row of its own (§0 enumerates
   Tactical as SWAT / Felony / Panic / Group): it joins via
   Hardcore pursuit joins. The Bike type is fully tabled

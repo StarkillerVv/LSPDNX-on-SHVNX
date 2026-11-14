@@ -37,6 +37,33 @@ constexpr uint64_t GET_SNAPSHOT_STATE = 0x4C5350444E583133ULL; // "LSPDNX13" -> 
 // API v2 (phase 3: persona hookup) — appended, everything above frozen
 constexpr uint64_t PERSONA_SET_PULLABLE = 0x4C5350444E583134ULL; // "LSPDNX14" (ped, pullable) -> previous pullable 0/1, -1 no record
 
+// SirenEditor bridge (protocol v1, settled 2026-10-30, brief
+// 2026-11-13; amendment 1, 2026-11-13, makes it v1.1) —
+// appended, everything above frozen. These two hashes are NOT
+// the ASCII-tag pattern above: they are FNV-1a-64 of the
+// native's name, full-entropy literals pre-checked clear of
+// every dev_ng by-hash literal. They are frozen by the
+// protocol and must stay byte-identical in SirenEditor (the
+// client); see SIRENEDITOR-BRIDGE-BRIEF.md and
+// SIRENEDITOR-BRIDGE-AMENDMENT-1.md.
+constexpr int32_t BRIDGE_VERSION = 1;
+constexpr uint64_t BRIDGE_PING = 0xed6caf865927315fULL; // "LSPDNX_BRIDGE_PING" () -> int (BRIDGE_VERSION; no answer / 0 = not loaded)
+// "LSPDNX_BRIDGE_SAVE_CONFIG" (setting, configText[, force]) -> int:
+//   > 0  files written (the setting's expansion, all writes ok)
+//   0    refused: unknown setting or empty text
+//   -1   refused: text too large (hard cap 60 KiB)
+//   -2   a write failed mid-expansion (the failed model is logged)
+//   -3   confirmation needed (amendment 1): at least one target
+//        file already exists and force was 0 — nothing was
+//        written; the editor asks, then re-sends with force 1.
+// A two-argument call behaves as force = 0. With force set, an
+// existing target's old bytes are first copied verbatim to
+// dls-<model>.xml.bak (one rolling backup per model); if that
+// backup write fails the file is NOT overwritten and the call
+// returns -2 — the only copy is never destroyed on a failed
+// backup.
+constexpr uint64_t BRIDGE_SAVE_CONFIG = 0x85c7615c41847b29ULL;
+
 // PERSONA_GET/SET fields
 enum PersonaField {
     PF_READY = 0,       // record generated and readable

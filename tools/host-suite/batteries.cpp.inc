@@ -42,10 +42,13 @@
                 // The embedded Stage 3 is the declared stock
                 // stage: the canonical stock mode (apply-default,
                 // zero items — its authored sequences are
-                // dormant) carrying its live pullover="1".
+                // dormant). The defaults no longer author
+                // pullover= at all (stripped 2026-11-13, after
+                // the gate's removal): the field parses absent
+                // (-1), inert as it was when authored.
                 HS_CHECK(embPolice.stages[3].applyDefaultSiren &&
                        embPolice.stages[3].itemCount == 0 &&
-                       embPolice.stages[3].pullover == 1);
+                       embPolice.stages[3].pullover == -1);
                 static const char kDlsTestXml[] =
                     "<DLS><Model vehicles=\"police\">"
                     "<Audio><AudioModes /></Audio>"
@@ -1132,24 +1135,35 @@
                            !sp.mutePinned && sp.setActAsIf &&
                            !sp.actAsIfValue && !sp.yieldPinned &&
                            !sp.actAsIfOwed);
-                    // The effective state the mod's own
-                    // consumers read: native state masked by
-                    // the yield-off pin, nothing else.
+                    // The state line's hasSirenOn
+                    // arithmetic: the native state masked by
+                    // the yield-off pin, nothing else — the
+                    // runtime's presentation state. (Since
+                    // the yield= retirement, 2026-11-13, no
+                    // mod consumer reads a masked state: the
+                    // helper that masked reads,
+                    // DlsSirenEffectiveOn, is deleted.)
                     HS_CHECK(DlsSirenApplyLatch(true, false) &&
                            !DlsSirenApplyLatch(true, true) &&
                            !DlsSirenApplyLatch(false, false) &&
                            !DlsSirenApplyLatch(false, true));
                     // AMENDMENT (2026-11-07): a DECLARED
-                    // stage with yield=0 — the demand the new
-                    // police default's Stage 1 carries. The
-                    // act-as-if native is even MISSING here:
-                    // the leg never consults it. No act-as-if
-                    // write, in either direction; the internal
-                    // hold stands and the effective state the
-                    // mod's consumers read is OFF. (The Auto
-                    // mute leg asserts the manual latent —
-                    // unmuted here — as it does on every
-                    // unforced stage since 2026-11-08.)
+                    // yield pin at 0 with the mute leg Auto —
+                    // the row a declared stock stage's bundle
+                    // produces (the stock rule forces the
+                    // mute demand Auto; the bundle's yield
+                    // demand stands). The act-as-if native is
+                    // even MISSING here: the leg never
+                    // consults it. No act-as-if write, in
+                    // either direction; the internal hold
+                    // stands. (The Auto mute leg asserts the
+                    // manual latent — unmuted here — as it
+                    // does on every unforced stage since
+                    // 2026-11-08.) The authored yield= leg
+                    // that once fed this row from the police
+                    // default's Stage 1 was retired
+                    // 2026-11-13; the bundle is the demand's
+                    // only yield source now.
                     sp = DlsSirenStep(-1, 0, false, false,
                                       false, true, true, false,
                                       true, false);
@@ -1162,11 +1176,14 @@
                            !sp.actAsIfOwed &&
                            !DlsSirenApplyLatch(
                                true, sp.yieldPinned));
-                    // A DECLARED yield=1 likewise pins
-                    // nothing and owes nothing — and masks
-                    // nothing: the shell's yieldOff needs the
-                    // pin at 0, so the effective state reads
-                    // ON by the same derivation.
+                    // A DECLARED yield pin at 1 likewise
+                    // writes nothing and owes nothing — and
+                    // masks nothing: the shell's yieldOff
+                    // needs the pin at 0. (The demand no
+                    // longer produces +1 since the yield=
+                    // leg's retirement — the bundle resolves
+                    // 0 or Auto only; the row pins the step's
+                    // contract for the value.)
                     sp = DlsSirenStep(-1, 1, false, false,
                                       false, true, true, true,
                                       true, false);
@@ -1205,30 +1222,35 @@
                 }
                 // Phase 4: the demand resolution
                 // (DlsSirenDemand, pure): the bundle is the
-                // legs' default source, an explicit leg
-                // overrides its own leg only, and a stock
-                // stage's mute demand is Auto (his settled
-                // precedence) while its yield leg stands.
+                // mute leg's default source and the explicit
+                // mute= leg overrides it; a stock stage's
+                // mute demand is Auto (his settled
+                // precedence) while its bundle yield demand
+                // stands. The yield demand is the bundle's
+                // alone since the yield= leg's retirement
+                // (2026-11-13) — no leg remains to override
+                // it, so the old leg-override row is
+                // deleted here, not converted.
                 {
                     int32_t mp = -2, yp = -2;
                     DlsMode dm;
-                    dm.siren = 1; // bundle Off, legs absent
+                    dm.siren = 1; // bundle Off, leg absent
                     DlsSirenDemand(&dm, false, mp, yp);
                     HS_CHECK(mp == 1 && yp == 0);
                     dm.muteLeg = 0; // explicit overrides its leg
                     DlsSirenDemand(&dm, false, mp, yp);
                     HS_CHECK(mp == 0 && yp == 0);
-                    dm.yieldLeg = 1;
-                    DlsSirenDemand(&dm, false, mp, yp);
-                    HS_CHECK(mp == 0 && yp == 1);
-                    DlsMode dm2; // legs only, no bundle
+                    DlsMode dm2; // leg only, no bundle
                     dm2.muteLeg = 1;
                     DlsSirenDemand(&dm2, false, mp, yp);
                     HS_CHECK(mp == 1 && yp == -1);
                     DlsSirenDemand(&dm2, true, mp, yp);
                     HS_CHECK(mp == -1 && yp == -1);
-                    DlsMode dm3;
-                    dm3.yieldLeg = 0;
+                    DlsMode dm3; // bundle Off on a stock
+                                 // stage: mute forced Auto,
+                                 // the bundle's yield
+                                 // demand stands
+                    dm3.siren = 1;
                     DlsSirenDemand(&dm3, true, mp, yp);
                     HS_CHECK(mp == -1 && yp == 0);
                     DlsSirenDemand(nullptr, false, mp, yp);
@@ -1333,11 +1355,21 @@
                 // Stage 1 phase/colour counts baked below are
                 // that agreed reading. Shape per file: three
                 // declared stages, Stage 3 the declared stock
-                // stage; Stage 1 = muted / no-yield / no-stop /
-                // Breathe off / brightness 110 / 24 items;
+                // stage; Stage 1 = muted / Breathe off /
+                // brightness 110 / 24 items;
                 // Stage 2 = steady master on / brightness 110
-                // / no-stop / 24 items; Stage 3 = canonical
-                // stock + pullover allowed.
+                // / 24 items; Stage 3 = canonical stock.
+                // (pullover= was authored 0/0/1 on the three
+                // stages until its 2026-11-13 strip from the
+                // defaults; the checks below now pin its
+                // absence, -1, on every stage. yield= was
+                // authored 0 on Stage 1 of every default
+                // until its 2026-11-13 strip the same day;
+                // the leg's field was removed whole, so no
+                // struct reading remains to pin — the texts
+                // carry no yield= at all, and the "yield
+                // legacy attribute" battery below pins what
+                // a file still carrying it does.)
                 {
                     // EXPECTATION TABLE CORRECTED at the port
                     // (2026-11-08): as baked into the 6be8ac43
@@ -1387,19 +1419,18 @@
                                cc.cycleStage[0] == 1 &&
                                cc.cycleStage[2] == 3 &&
                                cc.stages[1].muteLeg == 1 &&
-                               cc.stages[1].yieldLeg == 0 &&
-                               cc.stages[1].pullover == 0 &&
+                               cc.stages[1].pullover == -1 &&
                                !cc.stages[1].breatheOn &&
                                cc.stages[1].brightness == 110 &&
                                !cc.stages[1].steadyOn &&
                                cc.stages[1].itemCount == 24 &&
                                cc.stages[2].steadyOn &&
                                cc.stages[2].brightness == 110 &&
-                               cc.stages[2].pullover == 0 &&
+                               cc.stages[2].pullover == -1 &&
                                cc.stages[2].breatheOn &&
                                cc.stages[2].itemCount == 24 &&
                                cc.stages[3].applyDefaultSiren &&
-                               cc.stages[3].pullover == 1 &&
+                               cc.stages[3].pullover == -1 &&
                                cc.stages[3].itemCount == 0);
                         int32_t ph = 0, col = 0;
                         for (int32_t ii = 0;
@@ -1429,19 +1460,95 @@
                     if (ftFm) BuildEmbeddedDls(*ftFm, noCfg2);
                     HS_CHECK(!noCfg.valid && !noCfg2.valid);
                 }
-                HS_BATTERY("pullover truth table");
-                // Phase 4: the pullover truth table — the
-                // per-stage pullover= rule replaces the
-                // hardcoded stage-3 gate; absent = allowed
-                // only on the stock stage; OFF never allows.
-                HS_CHECK(!DlsStagePulloverAllowed(&embPolice, 1) &&
-                       !DlsStagePulloverAllowed(&embPolice, 2) &&
-                       DlsStagePulloverAllowed(&embPolice, 3) &&
-                       !DlsStagePulloverAllowed(&embPolice,
-                                                kDlsStageOff) &&
-                       DlsStagePulloverAllowed(&parsedDls4, 3) &&
-                       !DlsStagePulloverAllowed(&parsedDls4, 1) &&
-                       !DlsStagePulloverAllowed(nullptr, 3));
+                HS_BATTERY("pullover legacy attribute");
+                // 2026-11-13 (his order): the per-stage
+                // pullover= permission (DlsStagePulloverAllowed)
+                // is DELETED — initiation is the runtime's
+                // universal sounding rule, not a parse-time
+                // property, so the old truth-table battery has
+                // nothing left to assert and is replaced by
+                // this one. What remains is the legacy
+                // contract: a file carrying pullover= parses
+                // whole, the values land as inert data (the
+                // stock-stage canonicalization carry included)
+                // and the stage walk never reads them.
+                {
+                    static const char kPullLegacy[] =
+                        "<DLS><Model vehicles=\"police\">"
+                        "<Stages><Stage index=\"1\"/>"
+                        "<Stage index=\"2\" stock=\"1\"/></Stages>"
+                        "<Modes>"
+                        "<Mode name=\"Stage 1\" pullover=\"0\">"
+                        "<Sequences><Item id=\"1\" "
+                        "sequence=\"11111111111111111111111111111111\" />"
+                        "</Sequences></Mode>"
+                        "<Mode name=\"Stage 2\" pullover=\"1\">"
+                        "</Mode></Modes>"
+                        "</Model></DLS>";
+                    DlsCfg pullCfg;
+                    HS_CHECK(ParseDlsText(kPullLegacy,
+                                        sizeof(kPullLegacy) - 1,
+                                        "police", pullCfg) &&
+                           pullCfg.hasDecl &&
+                           pullCfg.stockStageNum == 2 &&
+                           pullCfg.stages[1].pullover == 0 &&
+                           pullCfg.stages[2].pullover == 1 &&
+                           pullCfg.stages[2].applyDefaultSiren &&
+                           DlsStageStep(&pullCfg, 2, 1) == 1 &&
+                           DlsStageStep(&pullCfg, 1, 1) == 2);
+                }
+                HS_BATTERY("yield legacy attribute");
+                // 2026-11-13 (his order): yield= is RETIRED
+                // whole — the stage-model field, the parse
+                // and the demand's leg resolution are all
+                // removed, so a file carrying the attribute
+                // parses exactly as the same file with it
+                // deleted: the values land NOWHERE (no field
+                // stores them), a mode carrying only yield=
+                // does not count present, the stock-stage
+                // canonicalization has nothing to carry, and
+                // DlsSirenDemand resolves the yield demand
+                // from the siren= bundle alone (absent in
+                // this fixture, so Auto on every stage, the
+                // stock stage included). The stage walk
+                // steps over the stages unread, as it does
+                // over any ignored text.
+                {
+                    static const char kYieldLegacy[] =
+                        "<DLS><Model vehicles=\"police\">"
+                        "<Stages><Stage index=\"1\"/>"
+                        "<Stage index=\"2\" stock=\"1\"/>"
+                        "<Stage index=\"3\"/></Stages>"
+                        "<Modes>"
+                        "<Mode name=\"Stage 1\" yield=\"0\">"
+                        "<Sequences><Item id=\"1\" "
+                        "sequence=\"11111111111111111111111111111111\" />"
+                        "</Sequences></Mode>"
+                        "<Mode name=\"Stage 2\" yield=\"1\">"
+                        "</Mode>"
+                        "<Mode name=\"Stage 3\" yield=\"1\">"
+                        "</Mode></Modes>"
+                        "</Model></DLS>";
+                    DlsCfg yieldCfg;
+                    int32_t mp = -2, yp = -2;
+                    HS_CHECK(ParseDlsText(kYieldLegacy,
+                                        sizeof(kYieldLegacy) - 1,
+                                        "police", yieldCfg) &&
+                           yieldCfg.hasDecl &&
+                           yieldCfg.stockStageNum == 2 &&
+                           yieldCfg.stages[1].present &&
+                           !yieldCfg.stages[3].present &&
+                           yieldCfg.stages[2].applyDefaultSiren &&
+                           DlsStageStep(&yieldCfg, 1, 1) == 2 &&
+                           DlsStageStep(&yieldCfg, 2, 1) == 3 &&
+                           DlsStageStep(&yieldCfg, 3, 1) == 1);
+                    DlsSirenDemand(&yieldCfg.stages[1], false,
+                                   mp, yp);
+                    HS_CHECK(mp == -1 && yp == -1);
+                    DlsSirenDemand(&yieldCfg.stages[2], true,
+                                   mp, yp);
+                    HS_CHECK(mp == -1 && yp == -1);
+                }
                 HS_BATTERY("declaration edge forms");
                 // Phase 4: declaration edge forms. A gapped
                 // declaration reads as ABSENT (the file falls
@@ -1508,8 +1615,7 @@
                            zeroCfg.stages[0].itemCount == 0 &&
                            zeroCfg.stages[1].itemCount == 1 &&
                            !zeroCfg.stages[1].breatheOn &&
-                           !zeroCfg.stages[2].present &&
-                           !DlsStagePulloverAllowed(&zeroCfg, 1));
+                           !zeroCfg.stages[2].present);
                     static const char kDeclFive[] =
                         "<DLS><Model vehicles=\"police\">"
                         "<Stages><Stage index=\"1\"/>"
@@ -1539,13 +1645,16 @@
                            DlsStageStep(&fiveCfg, 1, -1) == 5 &&
                            fiveCfg.stages[5].applyDefaultSiren &&
                            fiveCfg.stages[5].pullover == 0 &&
-                           !DlsStagePulloverAllowed(&fiveCfg, 5) &&
                            fiveCfg.stages[1].breatheOn &&
                            DlsInitialStage(&fiveCfg) ==
                                kDlsStageOff);
-                    // Absent pullover= on a stock stage with
-                    // no stock Mode at all: allowed there,
-                    // nowhere else.
+                    // A stock stage with no stock Mode at
+                    // all still canonicalizes, and its absent
+                    // pullover= stays absent as data (the
+                    // attribute has had no reader since the
+                    // permission's 2026-11-13 removal — this
+                    // check asserted the deleted permission's
+                    // stock-stage row before).
                     static const char kDeclStockAbsent[] =
                         "<DLS><Model vehicles=\"police\">"
                         "<Stages><Stage index=\"1\"/>"
@@ -1560,8 +1669,7 @@
                                         sizeof(kDeclStockAbsent) - 1,
                                         "police", saCfg) &&
                            saCfg.stages[2].applyDefaultSiren &&
-                           DlsStagePulloverAllowed(&saCfg, 2) &&
-                           !DlsStagePulloverAllowed(&saCfg, 1));
+                           saCfg.stages[2].pullover == -1);
                 }
                 HS_BATTERY("declared compose V2");
                 // Phase 4: the declared-format compose (§4

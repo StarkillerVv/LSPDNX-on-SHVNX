@@ -1064,13 +1064,23 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
             char ext[24];
             if (XmlAttr(mb, me, "siren", ext, sizeof ext))
                 mode.siren = XmlStrEq(ext, "off") ? 1 : 0;
-            // Phase 4 legs (§3): mute= / yield= / pullover= are
+            // Phase 4 legs (§3): mute= / pullover= are
             // tri-state with exact-match discipline; breathe=
             // turns off only on the exact spelling "0". Parsed
             // in both formats (the editor parses them
             // unconditionally; legacy files carry none).
+            // pullover= keeps parsing into its field as legacy
+            // data only — its one consumer, the per-stage
+            // initiation permission, was deleted 2026-11-13
+            // (his order; initiation is the sounding rule now),
+            // so the stored value decides nothing. yield= is
+            // NOT parsed at all (retired the same day, his
+            // order: the field, the leg resolution and the
+            // effective-state mask are all removed) — no code
+            // path looks the attribute up, so a file carrying
+            // it loads exactly as the same file with it
+            // deleted, and no stored value can resurrect it.
             mode.muteLeg = DlsParseLegAttr(mb, me, "mute");
-            mode.yieldLeg = DlsParseLegAttr(mb, me, "yield");
             mode.pullover = DlsParseLegAttr(mb, me, "pullover");
             if (XmlAttr(mb, me, "breathe", ext, sizeof ext))
                 mode.breatheOn = !XmlStrEq(ext, "0");
@@ -1183,12 +1193,14 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
             // Presence: legacy keeps its rule verbatim (incl.
             // the boost / pin terms); declared files use the
             // unified §5.4.1 rule (items, apply-default, any
-            // steady attribute, brightness, or any leg).
+            // steady attribute, brightness, or any leg —
+            // mute= / pullover=; yield= counts for nothing
+            // since its retirement, so a mode carrying only
+            // yield= reads as the same mode with it deleted).
             if (declared) {
                 if (mode.itemCount > 0 || mode.applyDefaultSiren ||
                     mode.steadyNamed || mode.brightness >= 0 ||
-                    mode.muteLeg >= 0 || mode.yieldLeg >= 0 ||
-                    mode.pullover >= 0)
+                    mode.muteLeg >= 0 || mode.pullover >= 0)
                     mode.present = true;
             } else {
                 if (mode.itemCount > 0 || mode.applyDefaultSiren ||
@@ -1217,17 +1229,20 @@ bool ParseDlsText(const char* xml, size_t len, const char* model,
         // The stock stage canonicalizes like the legacy
         // reserved slot — full snapshot restore on apply — but
         // its parsed BEHAVIOUR fields survive (§6.2 amendment:
-        // pullover=, the legs and breathe= on the stock stage
-        // are live, not dormant; only its light content is).
+        // the mute leg and breathe= on the stock stage are
+        // live, not dormant; only its light content is.
+        // pullover= rides the same carry as parsed legacy
+        // data — since 2026-11-13 it has no reader to be live
+        // for. yield= rode it too until the same day; its
+        // field is gone, so there is nothing left to carry.)
         if (out.stockStageNum >= 0) {
             DlsMode& sm = out.stages[out.stockStageNum];
             const int8_t siren = sm.siren, mute = sm.muteLeg,
-                         yield = sm.yieldLeg, pull = sm.pullover;
+                         pull = sm.pullover;
             const bool breathe = sm.breatheOn;
             DlsSetStockMode(sm);
             sm.siren = siren;
             sm.muteLeg = mute;
-            sm.yieldLeg = yield;
             sm.pullover = pull;
             sm.breatheOn = breathe;
         }
@@ -1370,11 +1385,16 @@ const DlsCfg* DlsResolve(uint32_t model, int32_t& sourceOut,
 // ----- Phase 4 model helpers ------------------------------------------------------
 // The siren legs' demand resolution (format spec §3, mirrored
 // from the editor's DlsSirenDemand, with his stock-stage mute
-// ruling applied): an explicit leg wins its own leg; the siren=
-// bundle is the default source for both (Off -> mute 1, yield
-// 0); a stock stage's mute demand is Auto regardless (his
-// settled precedence, 2026-11-07 — the manual mute applies on
-// the stock stage; its yield leg stays as resolved).
+// ruling applied): the explicit mute= leg wins the mute leg;
+// the siren= bundle is the mute leg's default source (Off ->
+// mute 1) and the ONLY source of the yield demand (Off ->
+// yield 0) since the yield= leg's retirement (2026-11-13:
+// field, parse and leg resolution removed — the bundle's
+// yield half survives as the legacy siren leg's input and
+// the runtime's state-line data). A stock stage's mute
+// demand is Auto regardless (his settled precedence,
+// 2026-11-07 — the manual mute applies on the stock stage;
+// its bundle yield demand stays as resolved).
 void DlsSirenDemand(const DlsMode* mode, bool stockStage,
                     int32_t& mutePin, int32_t& yieldPin) {
     if (!mode) {
@@ -1384,19 +1404,8 @@ void DlsSirenDemand(const DlsMode* mode, bool stockStage,
     }
     mutePin = mode->muteLeg >= 0 ? mode->muteLeg
               : mode->siren ? 1 : -1;
-    yieldPin = mode->yieldLeg >= 0 ? mode->yieldLeg
-               : mode->siren ? 0 : -1;
+    yieldPin = mode->siren ? 0 : -1;
     if (stockStage) mutePin = -1;
-}
-// Whether a traffic stop may START on this stage (§6.3): the
-// OFF sentinel never; an explicit pullover= decides for its
-// stage; absent reads eligible ONLY on the config's stock
-// stage (legacy: stage 3 — the pre-Phase-4 gate exactly).
-bool DlsStagePulloverAllowed(const DlsCfg* cfg, int32_t stage) {
-    if (!cfg || stage < 0 || stage > 8) return false;
-    const DlsMode& mode = cfg->stages[stage];
-    if (mode.pullover >= 0) return mode.pullover == 1;
-    return cfg->stockStageNum >= 0 && stage == cfg->stockStageNum;
 }
 // The stage a fresh instance starts at: OFF for a declared
 // config (Phase 4 — a car starts OFF at boot, on vehicle entry

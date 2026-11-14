@@ -40,6 +40,7 @@
 #include "backup_tables.h"
 #include "dw_tables.h"
 #include "door_models.h"
+#include "bridge_tables.h"
 #include "core.h"
 #include "dls.h"
 #include "menu.h"
@@ -737,6 +738,278 @@ void H_EventGet(void* raw) {
     SetRes(c, uint64_t(int64_t(v)));
 }
 
+// ---------- SirenEditor bridge (protocol v1.1) --------------------------
+// Provider half of the SirenEditor -> LSPDNX bridge (design
+// settled 2026-10-30; SIRENEDITOR-BRIDGE-BRIEF.md; amendment 1
+// — SIRENEDITOR-BRIDGE-AMENDMENT-1.md — adds the overwrite
+// confirmation + backup below). SirenEditor calls these two
+// custom natives to save the config it is editing straight
+// into LSPDNX's settings folder, expanded BY SETTING: the text
+// lands once per bound model as dls-<model>.xml — the exact
+// file DlsResolve reads as that model's SD override. Unlike
+// the LxApi handlers above (state only, work queued to the
+// tick), SAVE_CONFIG's return contract — the files-written
+// count, and -2 for a mid-expansion write failure — can only
+// be answered truthfully by writing synchronously, and the
+// brief sanctions exactly that: thin handlers, script context,
+// no WAIT, no I/O beyond these scriptSaveFile / scriptReadFile
+// calls. The save keys off the setting ARGUMENT (the config's
+// declared setting), never off any car or preview state.
+//
+// Amendment 1 (his order: "ask do you want to overwrite if a
+// file is already found and add a backup of the old file"):
+// before anything is written, every target file of the
+// setting is probed; if ANY exists and the caller did not
+// confirm (the optional third argument, force), the call
+// writes nothing and returns -3 — the ask itself lives in the
+// editor, this handler never prompts. On a confirmed
+// overwrite, each existing target's old bytes are first
+// written verbatim to dls-<model>.xml.bak (one rolling backup
+// per model), then the new file replaces it; if a backup
+// read or write fails, that file is NOT overwritten and the
+// call returns -2.
+constexpr size_t kBridgeMaxText = 60u * 1024u; // protocol hard cap
+
+uint64_t BridgeFnv1a64(const char* s) {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (; *s; ++s) {
+        h ^= uint64_t(uint8_t(*s));
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+// The setting's bound models, in table order; a count of 0
+// means the setting is unknown to the table.
+int32_t BridgeModelsFor(int32_t setting, const char* out[], int32_t cap) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < kBridgeBindingCount; ++i)
+        if (kBridgeBindings[i].setting == setting) {
+            if (out && n < cap) out[n] = kBridgeBindings[i].model;
+            ++n;
+        }
+    return n;
+}
+// Protocol verdict for a measured text length: 0 = refuse
+// (empty), -1 = refuse (over the 60 KiB hard cap), 1 = proceed.
+int32_t BridgeVerdictForLength(size_t len) {
+    if (len == 0) return 0;
+    if (len > kBridgeMaxText) return -1;
+    return 1;
+}
+// Bounded measure: scans at most cap+1 chars, so an oversize
+// text is convicted (returns cap+1) without walking the whole
+// caller string.
+size_t BridgeMeasureText(const char* text) {
+    size_t i = 0;
+    while (i <= kBridgeMaxText && text[i]) ++i;
+    return i;
+}
+void BridgeFileName(const char* model, char* out, int32_t cap) {
+    int32_t len = 0;
+    out[0] = '\0';
+    LogCat(out, len, cap, "dls-");
+    LogCat(out, len, cap, model);
+    LogCat(out, len, cap, ".xml");
+}
+void BridgeBackupName(const char* model, char* out, int32_t cap) {
+    int32_t len = 0;
+    out[0] = '\0';
+    LogCat(out, len, cap, "dls-");
+    LogCat(out, len, cap, model);
+    LogCat(out, len, cap, ".xml.bak");
+}
+// Amendment 1: probe + backup scratch. The SDK file API has
+// no stat: scriptReadFile succeeding is exactly "the file
+// exists" (the same signal DlsTryFile treats as an SD
+// override being present; a zero-byte file reads back as
+// success with 0 bytes and counts as existing). The buffer
+// mirrors the resolver's own read size (DlsTryFile's
+// g_xmlWork convention), so any config the resolver could
+// read can be backed up whole. A probe also leaves the
+// file's current bytes in this buffer.
+char g_bridgeOld[64 * 1024];
+bool BridgeProbe(const char* name, size_t& bytesOut) {
+    bytesOut = 0;
+    return scriptReadFile(name, g_bridgeOld, sizeof(g_bridgeOld) - 1,
+                          &bytesOut);
+}
+// The confirmation decision, pure so the boot battery can pin
+// its truth table: a save that would replace at least one
+// existing file needs an explicit force; anything else
+// proceeds.
+bool BridgeNeedsConfirm(bool anyExists, bool force) {
+    return anyExists && !force;
+}
+// One stations-ring line per save call (the brief: on -2 LSPDNX
+// logs which model failed; the saved/refused lines give the
+// client build its hardware-verification trail).
+void BridgeLog(const char* what, int32_t setting, const char* model,
+               int32_t files) {
+    char line[kStopLogLineCap] = {};
+    int32_t len = 0;
+    LogCat(line, len, kStopLogLineCap, "bridge save ");
+    LogCat(line, len, kStopLogLineCap, what);
+    LogCat(line, len, kStopLogLineCap, " setting=");
+    LogNum(line, len, kStopLogLineCap, setting);
+    if (model) {
+        LogCat(line, len, kStopLogLineCap, " model=");
+        LogCat(line, len, kStopLogLineCap, model);
+    }
+    if (files >= 0) {
+        LogCat(line, len, kStopLogLineCap, " files=");
+        LogNum(line, len, kStopLogLineCap, files);
+    }
+    StopLogCp(line);
+}
+int32_t BridgeSaveConfig(int32_t setting, const char* text, bool force) {
+    if (!text) {
+        BridgeLog("refused (no text)", setting, nullptr, -1);
+        return 0;
+    }
+    const size_t len = BridgeMeasureText(text);
+    const int32_t verdict = BridgeVerdictForLength(len);
+    if (verdict != 1) {
+        BridgeLog(verdict == 0 ? "refused (empty text)"
+                               : "refused (text too large)",
+                  setting, nullptr, -1);
+        return verdict;
+    }
+    const char* models[kBridgeBindingCount];
+    const int32_t count = BridgeModelsFor(setting, models,
+                                          kBridgeBindingCount);
+    if (count == 0) {
+        BridgeLog("refused (unknown setting)", setting, nullptr, -1);
+        return 0;
+    }
+    // Amendment 1: probe EVERY target before anything is
+    // written (reads only). The -3 verdict is all-or-nothing
+    // across the setting's models: an unconfirmed call that
+    // would replace any existing file writes nothing at all.
+    char names[kBridgeBindingCount][32];
+    bool exists[kBridgeBindingCount];
+    bool anyExists = false;
+    for (int32_t i = 0; i < count; ++i) {
+        BridgeFileName(models[i], names[i], int32_t(sizeof(names[i])));
+        size_t oldBytes = 0;
+        exists[i] = BridgeProbe(names[i], oldBytes);
+        anyExists = anyExists || exists[i];
+    }
+    if (BridgeNeedsConfirm(anyExists, force)) {
+        BridgeLog("refused (exists - confirmation needed)", setting,
+                  nullptr, -1);
+        return -3;
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        if (exists[i]) {
+            // Confirmed overwrite: preserve the old bytes as
+            // dls-<model>.xml.bak BEFORE replacing the file.
+            // A failed re-read or a failed backup write leaves
+            // this file untouched and fails the call with -2
+            // on the spot (the protocol's established -2
+            // shape: earlier models of the expansion keep
+            // their completed backup + overwrite, later ones
+            // are untouched, no rollback) — the only copy is
+            // never destroyed on a failed backup.
+            size_t oldBytes = 0;
+            if (!BridgeProbe(names[i], oldBytes)) {
+                BridgeLog("FAILED backup-read", setting, models[i], -1);
+                return -2;
+            }
+            char bak[32];
+            BridgeBackupName(models[i], bak, int32_t(sizeof(bak)));
+            if (!scriptSaveFile(bak, g_bridgeOld, oldBytes)) {
+                BridgeLog("FAILED backup", setting, models[i], -1);
+                return -2;
+            }
+        }
+        if (!scriptSaveFile(names[i], text, len)) {
+            BridgeLog("FAILED", setting, models[i], -1);
+            return -2;
+        }
+    }
+    BridgeLog("saved", setting, nullptr, count);
+    return count;
+}
+void H_BridgePing(void* raw) {
+    SetRes(*static_cast<Ctx*>(raw), uint64_t(LxApi::BRIDGE_VERSION));
+}
+void H_BridgeSaveConfig(void* raw) {
+    auto& c = *static_cast<Ctx*>(raw);
+    SetRes(c, 0);
+    if (c.count < 2) return;
+    const int32_t setting = int32_t(c.args[0]);
+    const char* text = reinterpret_cast<const char*>(c.args[1]);
+    // Amendment 1: the optional third argument is the
+    // overwrite confirmation (any nonzero value = confirmed);
+    // a two-argument call behaves as force = 0.
+    const bool force = c.count >= 3 && c.args[2] != 0;
+    SetRes(c, uint64_t(int64_t(BridgeSaveConfig(setting, text, force))));
+}
+// Boot battery for the bridge (pure: no file is written at boot
+// — a boot write would clobber the user's real overrides; the
+// live PING + refusal paths are counted by the call site in
+// selftest.cpp instead). Proves: the api.h literals are the
+// FNV-1a-64 of the protocol names; the generated expansion
+// table is the CSV's shape (16 bindings, unique models,
+// setting 13 -> exactly police + sheriff, setting 1 -> five
+// files, unknown settings expand to nothing); the filename
+// form; and the text-verdict boundaries (empty / exactly
+// 60 KiB / 60 KiB + 1). Amendment 1 adds, still write-free:
+// the backup filename form and the confirmation decision's
+// truth table. The -3 path itself is NOT exercised at boot:
+// convicting it needs a real pre-existing override on the
+// card, and a boot-time probe of the user's real targets
+// could only assert a card-dependent answer — it is
+// hardware-proof only, with the SirenEditor client build.
+bool BridgeSelfTest() {
+    bool ok = BridgeFnv1a64("LSPDNX_BRIDGE_PING") == LxApi::BRIDGE_PING &&
+              BridgeFnv1a64("LSPDNX_BRIDGE_SAVE_CONFIG") ==
+                  LxApi::BRIDGE_SAVE_CONFIG &&
+              kBridgeBindingCount == 16;
+    const char* models[kBridgeBindingCount];
+    const int32_t n13 = BridgeModelsFor(13, models, kBridgeBindingCount);
+    ok = ok && n13 == 2 && XmlStrEq(models[0], "police") &&
+         XmlStrEq(models[1], "sheriff");
+    ok = ok && BridgeModelsFor(1, models, kBridgeBindingCount) == 5;
+    ok = ok && BridgeModelsFor(0, models, kBridgeBindingCount) == 0 &&
+         BridgeModelsFor(3, models, kBridgeBindingCount) == 0 &&
+         BridgeModelsFor(9, models, kBridgeBindingCount) == 0 &&
+         BridgeModelsFor(99, models, kBridgeBindingCount) == 0 &&
+         BridgeModelsFor(-1, models, kBridgeBindingCount) == 0;
+    for (int32_t i = 0; i < kBridgeBindingCount && ok; ++i) {
+        const BridgeBinding& b = kBridgeBindings[i];
+        if (!b.model || !b.model[0]) ok = false;
+        if (b.setting != 1 && b.setting != 2 && b.setting != 4 &&
+            b.setting != 5 && b.setting != 6 && b.setting != 7 &&
+            b.setting != 8 && b.setting != 12 && b.setting != 13)
+            ok = false;
+        for (int32_t j = i + 1; j < kBridgeBindingCount; ++j)
+            if (b.model && kBridgeBindings[j].model &&
+                XmlStrEq(b.model, kBridgeBindings[j].model))
+                ok = false;
+    }
+    char name[32];
+    BridgeFileName("police", name, int32_t(sizeof(name)));
+    ok = ok && XmlStrEq(name, "dls-police.xml");
+    ok = ok && BridgeVerdictForLength(0) == 0 &&
+         BridgeVerdictForLength(1) == 1 &&
+         BridgeVerdictForLength(kBridgeMaxText) == 1 &&
+         BridgeVerdictForLength(kBridgeMaxText + 1) == -1 &&
+         BridgeMeasureText("") == 0 && BridgeMeasureText("x") == 1;
+    // Amendment 1 (pure seams only): the backup filename form
+    // and the confirmation decision's truth table — an
+    // existing target blocks an unconfirmed save, and nothing
+    // else does.
+    char bak[32];
+    BridgeBackupName("police", bak, int32_t(sizeof(bak)));
+    ok = ok && XmlStrEq(bak, "dls-police.xml.bak");
+    ok = ok && BridgeNeedsConfirm(true, false) &&
+         !BridgeNeedsConfirm(true, true) &&
+         !BridgeNeedsConfirm(false, false) &&
+         !BridgeNeedsConfirm(false, true);
+    return ok;
+}
+
 bool Initialize(const ShvNxApi* api) {
     if (!shvBindApi(api)) return false;
     struct {
@@ -751,6 +1024,8 @@ bool Initialize(const ShvNxApi* api) {
         {LxApi::SET_AGENCY, H_SetAgency},     {LxApi::GET_LOADOUT, H_GetLoadout},
         {LxApi::GET_SNAPSHOT_STATE, H_GetSnapshotState},
         {LxApi::PERSONA_SET_PULLABLE, H_PersonaSetPullable},
+        {LxApi::BRIDGE_PING, H_BridgePing},
+        {LxApi::BRIDGE_SAVE_CONFIG, H_BridgeSaveConfig},
     };
     for (const auto& n : kNatives)
         if (!registerCustomNative(n.hash, n.fn)) return false;

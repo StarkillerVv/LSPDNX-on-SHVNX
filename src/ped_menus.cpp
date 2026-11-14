@@ -1293,17 +1293,18 @@ void PulloverTick() {
         // gesture, the original's AUTO_PULLOVER). Context gates, as
         // before: on duty, the player driving, in a DLS-configured
         // (police) vehicle, no fleet test, menu closed, LB free (LB
-        // chords belong to the menu) — and the stage must ALLOW a
-        // stop to start (Phase 4: the per-stage pullover= rule,
-        // DlsStagePulloverAllowed — in the new defaults only the
-        // stock stage, Stage 3, carries pullover="1"; a legacy
-        // config keeps its old shape, eligible on Stage 3 only).
-        // The gate is
-        // sampled here and nowhere else: on a stage that does not
-        // allow it a horn tap or siren blip opens no window and
+        // chords belong to the menu) — and the siren must be
+        // SOUNDING (the universal gate, 2026-11-13, his order: the
+        // per-stage pullover= permission is deleted whole; the
+        // rule he settled for DLS-Off — a stop starts only while
+        // the siren sounds, muted never starts one — now governs
+        // both DLS modes; the stage a config authors pullover=
+        // on or off changes nothing). The gate is
+        // sampled here and nowhere else: while the siren is not
+        // sounding a horn tap or siren blip opens no window and
         // latches nothing (the
         // gesture is consumed by the edge tracking above, so it
-        // cannot carry over when he cycles up), and nothing in the
+        // cannot carry over when the sound comes up), and nothing in the
         // running stop ever reads the stage — cycling mid-stop,
         // even to 0, cannot end or degrade it (section 13).
         if (!ready) {
@@ -1318,12 +1319,12 @@ void PulloverTick() {
                 driving =
                     VEHICLE::GET_PED_IN_VEHICLE_SEAT(cur, -1, false) == ped;
         }
-        // The gate's siren state (DLS on/off option,
-        // 2026-11-01): On, the EFFECTIVE state, as always;
-        // Off, the raw SOUNDING state — system on AND audio
-        // on (DlsSirenGateState). In Off the blip edge is the
-        // sounding rising edge, and a muted car never raises
-        // one.
+        // The gate's siren state (DlsSirenGateState): the
+        // SOUNDING state in both DLS modes — system on AND
+        // audio on (2026-11-13: the DLS-Off read universal;
+        // before, On read the yield-masked effective state).
+        // The blip edge is the sounding rising edge, and a
+        // muted car never raises one.
         const bool sirenNow =
             driving && g_sn.sirenOn &&
             DlsSirenGateState(cur,
@@ -1337,24 +1338,19 @@ void PulloverTick() {
                          !FleetTestActive() && !g_menu.open &&
                          !CtrlDown(kCtrlLb) &&
                          g_dls.veh == cur && g_dls.cfg &&
-                         (DlsEnabled()
-                              ? DlsStagePulloverAllowed(g_dls.cfg,
-                                                        g_dls.stage)
-                              : sirenNow) && // per-stage pullover=
-                                             // initiation (Phase 4;
-                                             // legacy configs read
-                                             // Stage 3 only, as
-                                             // before); DLS Off
-                                             // instead gates
-                                             // on the siren SOUNDING
-                                             // (his rule, 2026-11-01):
-                                             // the term is the state
-                                             // itself, so a window
-                                             // cannot outlive the
-                                             // sound, and a muted car
-                                             // fails here silently —
-                                             // the stage gate's own
-                                             // refusal shape.
+                         sirenNow && // the universal sounding
+                                     // gate (2026-11-13, his
+                                     // order): a stop starts only
+                                     // while the siren SOUNDS —
+                                     // engaged and not muted —
+                                     // in both DLS modes; the
+                                     // per-stage pullover=
+                                     // permission that stood here
+                                     // is deleted. The term is the
+                                     // state itself, so a window
+                                     // cannot outlive the sound,
+                                     // and a muted car fails here
+                                     // silently.
                          g_sn.park && g_sn.closestVeh; // fail closed
         if (!ctx) {
             s.windowUntil = 0; // a gesture never outlives its context
@@ -1375,7 +1371,7 @@ void PulloverTick() {
             // flagged for overspeed is preferred as this sweep's
             // target when it passes the ordinary candidate test —
             // the stop itself is unchanged (same latch, same
-            // stage-3 gate); the radar only nominates.
+            // sounding gate); the radar only nominates.
             Vehicle found = 0;
             const Vehicle flagV = ToolsFlaggedVehicle();
             if (flagV) {
@@ -1484,25 +1480,26 @@ void PulloverTick() {
     // flicker never fires. This reads the siren STATE only:
     // cycling the DLS stage, even to 0, never ends a stop
     // (stage != siren — his report distinguishes them). The
-    // read is the EFFECTIVE state (2026-10-25, corrected §2
-    // semantics): under a siren="off" stage latch the stage
-    // itself declares has_siren_on off, so the sample reads
-    // off — that is the stage's own declared state, not a
-    // stage-cycle side effect.
+    // read is the PLAIN native state in both DLS modes (DLS
+    // Off since 2026-11-01; DLS On since the yield=
+    // retirement, 2026-11-13): the yield-masked EFFECTIVE
+    // state that used to sit here (2026-10-25, corrected §2
+    // semantics — under a siren="off" stage latch the stage
+    // declared has_siren_on off, so the sample read off) is
+    // deleted with DlsSirenEffectiveOn. A stage's mute or
+    // its bundle yield presentation no longer reads as off
+    // at this sample, so cycling onto an Off stage mid-stop
+    // no longer ends the stop — only the siren system
+    // actually switching off does.
     if (now - s.sirenCheckAt >= 0) {
         s.sirenCheckAt = now + kStopSuperviseMs;
-        // DLS Off reads the RAW stock state (2026-11-01): the
-        // sample is the system on/off, nothing else — lights
-        // switched off ends the stop; a mute (audio off, the
-        // system still on) does not. On, the sample is the
-        // effective state exactly as before.
+        // The sample is the system on/off, nothing else —
+        // lights switched off ends the stop; a mute (audio
+        // off, the system still on) does not.
         const bool sirenNative = officerOk && g_sn.sirenOn &&
                                  VEHICLE::IS_VEHICLE_SIREN_ON(
                                      s.officerVeh);
-        const bool sirenOn =
-            DlsEnabled()
-                ? DlsSirenEffectiveOn(s.officerVeh, sirenNative)
-                : sirenNative;
+        const bool sirenOn = sirenNative;
         if (sirenOn) {
             s.sirenSeenOn = true;
             s.sirenOffChecks = 0;

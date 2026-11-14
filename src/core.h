@@ -52,6 +52,12 @@ bool PlacementActive();                     // placement input gate
                                             // (the Garage section's
                                             // vehicle selector)
 bool SvcPinsSelfTest();                     // section 20 watchdog constants
+bool BridgeSelfTest();                      // SirenEditor bridge: hash literals
+                                            // + expansion table + text verdicts
+                                            // + amendment 1's backup name form
+                                            // and confirmation truth table
+                                            // (pure; defined in core.cpp with the
+                                            // bridge handlers)
 // Radar + ALPR (Tools section, near Run()): the self-test's three
 // counted checks, the CompuLite vehicle card's flag text, and the
 // pullover tick's flagged-speeder preference (the radar stop link).
@@ -209,7 +215,7 @@ inline constexpr const char* kStpQuestionNames[3] = {"Licence", "Destination",
 // controls: on this pad the secondary start/stop control reads
 // held while D-pad Down is held, so holding Down to scroll a
 // menu surfaced the prompt with no menu input involved (his
-// photo, 2026-10-19 22:12). The original build's own menu
+// photo, 2026-10-19 22:12). The the original build's own menu
 // capture disabled exactly 288 / 289 / 302 against the same
 // leak (lspdnx/globals.sc, LSPDNX_MENU_CAPTURE_INPUT); the
 // rewrite's capture never carried them. The whole family is

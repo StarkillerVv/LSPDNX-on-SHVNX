@@ -1974,21 +1974,28 @@ bool g_ddownSwallow = false;
 bool g_dlsDutyPrev = false;
 // The siren stage legs' runtime state (the runtime shell,
 // DlsSirenTick, lives in the pin/siren section below; the
-// state sits here because the key machinery and the mod's
-// siren consumers read the pins through the effective-state
-// helpers). Phase 4 split the old single Off-stage latch into
-// PER-LEG pins (format spec §3.4): mutePinned / yieldPinned
-// say a stage leg currently holds this vehicle; a stage NEVER
-// disengages the siren — the pins hold the vehicle audio-muted
-// (per the mute pin) and/or the mod-internal effective
+// state sits here because the key machinery reads it — the
+// runtime's own state lines are composed from it). Phase 4
+// split the old single Off-stage latch into PER-LEG pins
+// (format spec §3.4): mutePinned / yieldPinned say a stage
+// leg currently holds this vehicle; a stage NEVER disengages
+// the siren — the pins hold the vehicle audio-muted (per the
+// mute pin) and/or the runtime's presentation state
 // has_siren_on masked off (the yield pin at 0) while the
 // system stays engaged and the lights burn. On LEGACY configs
 // the yield pin ALSO writes that presentation to the game via
 // ACT_AS_IF (the pre-Phase-4 mechanism, kept bit-for-bit);
 // on DECLARED configs it writes nothing (amendment,
 // 2026-11-07: ACT_AS_IF is additive-only in the game and
-// cannot stop traffic yielding to an engaged siren — the
-// yield leg's truthful reach is the mod's own state).
+// cannot stop traffic yielding to an engaged siren). The
+// yield leg's truthful reach was the mod's own state — and
+// since the yield= retirement (2026-11-13) even that reach
+// is gone: the effective-state helper is deleted, every mod
+// consumer reads the plain native state, and a declared
+// yield pin shows only in these state lines. The yield
+// demand itself now comes from the siren= bundle alone —
+// the authored yield= leg (field, parse, resolution) is
+// removed whole.
 struct DlsSirenRt {
     bool mutePinned = false;   // the mute leg holds this vehicle
     bool muteValue = false;    // the pinned mute value
@@ -2016,24 +2023,21 @@ struct DlsSirenRt {
                                // pushes its first line
 };
 DlsSirenRt g_dlsSirenRt;
-// The mod-internal EFFECTIVE siren state (§2, corrected
-// semantics): under a yield pin at OFF the player's DLS vehicle
-// reads has_siren_on = OFF even though the siren system is
-// engaged (native sirenOn stays 1, the lights burn). Consumers
-// reading the player's staged vehicle route their native read
-// through DlsSirenEffectiveOn; reads of OTHER vehicles stay
-// native (the helper only bites on the pinned vehicle). This
-// state is the MOD's alone (2026-11-07 basis): the game's AI
-// reads GetIsSirenOn() itself and yields to any engaged
-// siren — the yield leg steers LSPDNX's own logic (stop
-// initiation and every other internal reader), nothing else.
+// The latch arithmetic for the siren runtime's own state
+// line: hasSirenOn there is the runtime's presentation
+// state — the native state masked by the yield pin at OFF
+// (the legacy pin's ACT_AS_IF presentation, made visible
+// in the log). The mod-internal EFFECTIVE siren state that
+// used to consume this — DlsSirenEffectiveOn, which masked
+// a native read by the yield pin for the player's staged
+// vehicle — is DELETED (2026-11-13, the yield= retirement):
+// its last reader, the traffic stop's siren-off ending
+// sample, reads the plain native state now, in both DLS
+// modes. No mod consumer masks a siren read by the yield
+// pin anymore; the pin's remaining life is the legacy
+// ACT_AS_IF write itself and these state lines.
 bool DlsSirenApplyLatch(bool nativeOn, bool latch) {
     return nativeOn && !latch;
-}
-bool DlsSirenEffectiveOn(Vehicle veh, bool nativeOn) {
-    return DlsSirenApplyLatch(
-        nativeOn, g_dlsSirenRt.yieldOff &&
-                      g_dlsSirenRt.veh == veh);
 }
 // The DLS master switch (2026-11-01, his spec): the persisted
 // tools-store field, Off the marked state — no store yet (the
@@ -2045,13 +2049,28 @@ bool DlsEnabled() { return !g_toolsStore || !g_toolsStore->dlsOff; }
 // release in DlsOffEnterInstance), not a per-frame state.
 bool g_dlsEnabledPrev = true;
 // The traffic stop's gate/baseline siren read (declared in
-// dls.h): On, the effective state exactly as before; Off, the
-// raw sounding state — native on AND native audio on. Off has
+// dls.h): the SOUNDING state — native on AND native audio on —
+// in BOTH DLS modes (2026-11-13, his order: the DLS-Off rule
+// universal; before, On read the yield-masked effective state
+// here and Off read this). The audio read is the mute test
+// both mute sources land in: DlsSirenTick's one write carries
+// the resolved value (the mute pin's value while a stage's
+// mute= leg holds the car, the manual latent otherwise) to
+// SET_VEHICLE_HAS_MUTED_SIRENS, so the game's own audio state
+// already knows the manual mute and a stage's forced mute
+// alike; no parallel mute read exists or is needed. Off has
 // no latch (DlsSirenTick never runs there), so the raw reads
-// are the whole truth the gate needs.
+// are the whole truth the gate needs. The yield leg masks
+// NO read anymore: the gate stopped reading the masked
+// state on 2026-11-13 (above), and the effective-state
+// helper that carried the mask — whose last reader was the
+// siren-off cancel's sample — was deleted with the yield=
+// leg's retirement the same day; the cancel's sample reads
+// the plain native state too.
 bool DlsSirenGateState(Vehicle veh, bool nativeOn,
                        bool nativeAudioOn) {
-    if (DlsEnabled()) return DlsSirenEffectiveOn(veh, nativeOn);
+    (void)veh;  // both modes now read the same state; the
+                // vehicle selected the yield-masked read once
     return nativeOn && nativeAudioOn;
 }
 void DlsDleftCycleTap(DlsInstance& in) {
@@ -2075,7 +2094,7 @@ void DlsDleftCycleTap(DlsInstance& in) {
     // mod"): the tap IS the siren's on switch (PC DLS
     // CYCLE_STAGES engages). One write at the tap's single
     // firing, only when the siren reads off; an already-on
-    // siren is left alone. The stage's mute=/yield= legs keep
+    // siren is left alone. The stage's mute= leg keeps
     // governing on top — a muted stage engages with its audio
     // muted and its lights burning, exactly as authored.
     if (g_p2n.setSiren && g_p2n.sirenState &&
@@ -2209,18 +2228,22 @@ void DlsDleftFireHold(Vehicle veh) {
 // before/during the Off stage is honoured; the Off latch
 // never leaks forward as a permanent mute.
 //
-// Phase 4 (2026-11-07): the single bundle latch is split into
-// the two per-stage legs the format declares — mute= and
-// yield=, resolved by DlsSirenDemand (the siren= bundle is
-// their default source; an explicit leg overrides its own).
-// The mute pin writes SET_VEHICLE_HAS_MUTED_SIRENS and fails
-// dark on its missing native, exactly as above. The yield
-// pin's write is FORMAT-SPLIT (amendment, 2026-11-07): on a
-// legacy config it writes the ACT_AS_IF presentation as
-// above (kept bit-for-bit); on a DECLARED config it writes
-// NOTHING — the leg holds the mod-internal effective state
-// only, because the game yields to any engaged siren and no
-// presentation write can change that while the lights run.
+// Phase 4 (2026-11-07): the single bundle latch is split
+// into per-stage legs resolved by DlsSirenDemand — the
+// mute= leg (the siren= bundle is its default source; an
+// explicit leg overrides its own) and the bundle's yield
+// half. The mute pin writes SET_VEHICLE_HAS_MUTED_SIRENS
+// and fails dark on its missing native, exactly as above.
+// The yield pin's write is FORMAT-SPLIT (amendment,
+// 2026-11-07): on a legacy config it writes the ACT_AS_IF
+// presentation as above (kept bit-for-bit); on a DECLARED
+// config it writes NOTHING — the leg held the mod-internal
+// effective state only, because the game yields to any
+// engaged siren and no presentation write can change that
+// while the lights run. (The authored yield= leg itself
+// was retired 2026-11-13 — field, parse and leg resolution
+// removed, and the effective-state mask deleted with it;
+// the bundle is the yield demand's only remaining source.)
 // Engagement is never written by either leg. His settled
 // mute precedence: a stock stage's mute demand is Auto
 // whatever the file says; Auto means the manual latent

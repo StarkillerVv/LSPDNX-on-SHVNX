@@ -15,6 +15,11 @@ Start with these; the rest is the working record behind them.
   the SirenEditor config format, the new siren controls and the
   14 embedded defaults, as shipped in v0.9.4 (prep:
   [design/PHASE4-NEW-DLS-MIGRATION-PREP.md](design/PHASE4-NEW-DLS-MIGRATION-PREP.md))
+- [SirenEditor bridge report](reports/SIRENEDITOR-BRIDGE-REPORT.md) —
+  Save to LSPDNX between the two plugins (protocol v1.1: overwrite
+  ask + `.bak` backups); contract:
+  [amendment 1](specs/SIRENEDITOR-BRIDGE-AMENDMENT-1.md), and the
+  hardware sheet is [SE-F03](testing/SE-F03-78d7569f-CONSOLIDATED.md)
 - [Menu gate and prompts report](reports/MENU-GATE-AND-PROMPTS-REPORT.md) —
   menu-open input gating and the D-pad Down prompt suppression
 - [Consolidated gameplay audit](audits/AUDIT-CONSOLIDATED.md) —

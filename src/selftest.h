@@ -86,6 +86,10 @@ struct TestReport {
     bool puLatchOk = false, puPhaseOk = false, puT2Ok = false;
     bool puLevelOk = false, puDeployOk = false;
     int32_t puT2 = 0;
+    // SirenEditor bridge (protocol v1): the hash literals, the
+    // setting expansion table, the text verdicts, and the live
+    // PING / refusal-path verdicts from the counted call site.
+    bool bridgeOk = false;
     // Welcome screen (PHASE0 family): the prebuilt panel's
     // element count and the dismiss census' size, from the
     // panel builder itself.
