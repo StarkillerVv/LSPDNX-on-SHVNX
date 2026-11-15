@@ -1,18 +1,20 @@
 # LSPDNX — Feature list
 
 Single ScriptHookV-NX plugin: one all-C++ NRO, no external
-plugins. Current build (2026-11-14): **1,114,112 B**,
-SHA256 `fee4328d055d23512c033a1fb4ee6b3188a3295544156037f1433089da82c123`,
-ModuleId `5d3257b0bf4bda8c6b3ab1de8e29b15e9f837abc`, built against
-the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). This is the
-v0.9.4 same-version refresh of 2026-11-14: the 2026-11-13
-parity stack (PUR-14, CUS-11, Mimic Side re-wire, Parking
-Ticket, Speedgun, PUR-02) plus the SirenEditor bridge on both
-plugins, the `pullover=` / `yield=` retirements, Take Out of
-Vehicle, the Kneel / Sit / Get Up custody orders and the
-backup-mechanics programme, on top of the Phase 4 lighting
-line. The repository source at this pin rebuilds to this
-exact NRO, byte-identical.
+plugins. Current build (2026-11-14): **1,216,512 B**,
+SHA256 `e8c56d0edd33e07a5423baed738b25bdb31bc7a7c49327ddca8d2baa6b5ca56d`,
+ModuleId `dd6d8b401a9c97857fb4f6543cf701389b8e7e96`, built against
+the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). This is
+**v0.9.5** (2026-11-14): the callout-behaviour fixes 1–14 — the
+whole callout scene layer reworked so scenes play out like PC
+(scenes engage on arrival, fights and robberies are already
+happening, loitering peds move, cruising spawns patrol, the
+pursuit and stop-subject lifecycles run to PC shape) — on top
+of the 2026-11-14 refresh line (parity stack, SirenEditor
+bridge, `pullover=` / `yield=` retirements, Take Out of Vehicle,
+Kneel / Sit / Get Up, backup-mechanics programme) and the
+Phase 4 lighting line. The repository source at this pin
+rebuilds to this exact NRO, byte-identical.
 
 > **Scope note.** This list is pinned to the build above:
 > a ✅ here means it ran on a Switch. The ✅ rows carried over
@@ -21,10 +23,10 @@ exact NRO, byte-identical.
 > Everything that arrived after that pin — the Phase 4
 > SirenEditor-format lighting, the Megaphone, the final siren
 > sound model, the parity fixes, the SirenEditor bridge, the
-> retirements, the new custody orders and the backup
-> programme — is built and source-reviewed, with hardware
-> acceptance pending, and is marked 🔧. Nothing without a
-> hardware pass carries a ✅.
+> retirements, the new custody orders, the backup programme and
+> the callout-behaviour fixes 1–14 — is built and source-reviewed,
+> with hardware acceptance pending, and is marked 🔧. Nothing
+> without a hardware pass carries a ✅.
 
 Status key: ✅ working on hardware · 🔧 built, awaiting hardware verdict
 
@@ -663,6 +665,21 @@ flag, separate from on-duty) and a frequency (Low / Normal / High).
   warrant / suspicious, robbery, false alarm — including all 14
   Tier 2 chase callouts (stolen vehicles, manhunt, high-speed
   pursuit, hit and run…); 48 more are listed locked
+- **Callout-behaviour fixes 1–14 (v0.9.5)** — the scenes now play
+  out instead of standing staged: engagement starts on arrival
+  (A2 core); robbers aim at the clerk from spawn; fights, bar
+  fights and shots-fired are already in progress when you arrive;
+  loitering peds move rather than standing as statues; the
+  presentation layer and roadside placement are reworked; cruising
+  spawns patrol instead of parking; the three leftover scene types
+  are finished; and the pursuit lifecycle (passengers latch,
+  surrender waits for a walk-up, the post-bail run ends tired or
+  fighting), the stop subjects (rolls on walk-up, passengers
+  ordered out one at a time), the driver orders, the EMS/coroner
+  flow (heal in place, re-scan every 5 s), backup on scene, and
+  custody/transport NPCs all run to PC shape. Scene blips: the A6
+  orange callout blip is the wanted star (sprite 58) and your
+  on-duty car marks sprite 56
 - One callout at a time; every exit path (Code 4, officer down,
   timeout, abandon, off duty) cleans the scene registry completely
 - **Callout Manager** (Dispatch page, last row): the full

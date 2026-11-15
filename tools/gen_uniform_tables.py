@@ -2,7 +2,7 @@
 """Generate src/uniform_tables.h — the ORIGINAL LSPDNX uniform
 selection, converted from the original-era sources.
 
-Source of truth (StarkillerVv's working tree, final original
+Source of truth (StarkillerVv's working tree, final the original
 build): ~/workspace/lspdfr-nx/upstream/source/ — byte-identical
 to this project's reference/last-sc-build/ snapshot. NOT the
 LSPDFR outfits.xml catalog (that stays parked, his correction

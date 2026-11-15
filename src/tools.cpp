@@ -225,6 +225,12 @@ const char* ToolsAlprFlagText(int32_t flag) {
     default: return "Clear";
     }
 }
+// The one stolen test in the flag's own code space
+// (extended scan X-2, 2026-11-14): 5 is "Stolen vehicle";
+// 1 is "Registration expired" and must never read as
+// stolen — a caller comparing against 1 (Run Plate did)
+// announces an expired car STOLEN and a stolen car clean.
+bool ToolsAlprFlagIsStolen(int32_t flag) { return flag == 5; }
 // Deterministic stream off the plate hash (xorshift32) — a
 // plate's roll is a pure function of the plate, so it is stable
 // across sessions and identical wherever it is consulted.
@@ -284,6 +290,25 @@ int32_t ToolsAlprFlagFromTruth(bool insValid, bool regValid, bool stolen,
     }
     return 0;
 }
+// The ALPR owner-flag stamp's field set (extended scan
+// X-10, 2026-11-14): what a flag >= 6 writes onto the owner
+// — flag 6 wanted; flags 7–10 a licence state (7 -> 1,
+// 8 -> 2, 9/10 -> 4; flag 10's truth source is licence 5
+// but the shipped stamp writes 4 — preserved verbatim).
+// One pure source for BOTH the durable stamp in the consult
+// below and its live-persona mirror, so the two can never
+// diverge in what they carry. (The G-D1 migration carries
+// licence + suspension months on the bind path; the stamp
+// writes no months and the live record has no such field,
+// so months are not part of this set.)
+bool ToolsAlprStampValues(int32_t flag, bool& stampsWanted,
+                          int32_t& license) {
+    stampsWanted = flag == 6;
+    license = -1;
+    if (flag >= 7 && flag <= 10)
+        license = flag == 7 ? 1 : flag == 8 ? 2 : 4;
+    return stampsWanted || license >= 0;
+}
 // The consult: fills the record's remembered flag on first
 // sight and returns it. A fresh record takes the BejoIjo roll
 // and the roll WRITES the record (paperwork/stolen booleans, and
@@ -301,22 +326,52 @@ int32_t ToolsAlprFlagFor(int32_t slot, bool existed) {
         r.stolen = false;
         if (flag == 1 || flag == 2) r.regValid = false;
         else if (flag == 3 || flag == 4) r.insValid = false;
-        else if (flag == 5) r.stolen = true;
+        else if (flag == 5) {
+            r.stolen = true;
+            r.borrowed = false; // the ALPR's stolen verdict
+                                // supersedes the borrowed roll
+        }
         else if (flag >= 6) {
-            const int32_t gender = int32_t((r.ownerSeed >> 9) & 1u);
-            const int32_t pr = RecEnsure(r.ownerSeed, gender);
+            // The owner's gender comes from his persona, not
+            // the seed bit (G-D1 Trap 1): after a creation
+            // binding the owner IS the driver in the seat.
+            const int32_t pr = RecEnsure(r.ownerSeed,
+                                         VehOwnerGender(r));
             if (pr >= 0) {
-                if (flag == 6) g_recPersons[pr].wanted = 1;
-                else g_recPersons[pr].license =
-                         flag == 7 ? 1 : flag == 8 ? 2 : 4;
+                bool sw = false;
+                int32_t sl = -1;
+                ToolsAlprStampValues(flag, sw, sl);
+                if (sw) g_recPersons[pr].wanted = 1;
+                if (sl >= 0) g_recPersons[pr].license = sl;
                 RecPersonsSave();
                 RecSyncLog();
+                // X-10 (P4 F-3): mirror the stamp into the
+                // owner's LIVE persona when one is already
+                // resolved — the stamp used to write the
+                // durable record only, so a driver whose
+                // persona predated it disagreed with himself
+                // for the rest of the session (the stop gate
+                // reads the live record; the computer reads
+                // durable-first). Same field set as the
+                // stamp, from the same helper, so the mirror
+                // can never carry more or less than the
+                // stamp wrote.
+                if (PersonaRec* live =
+                        RecLivePersona(r.ownerSeed)) {
+                    if (sw) live->wanted = 1;
+                    if (sl >= 0) live->license = sl;
+                    g_core.dirty = true;
+                }
             }
         }
     } else {
         int32_t ow = -1, ol = -1;
         const int32_t pr = RecFind(r.ownerSeed);
         if (pr >= 0) {
+            // Decision 2: the flag derives from the owner's
+            // licence as it stands NOW — a served term reads
+            // restored, never as a live suspension.
+            RecEvaluateSuspension(pr);
             ow = g_recPersons[pr].wanted;
             ol = g_recPersons[pr].license;
         }
@@ -361,6 +416,34 @@ bool ToolsAlprSelfTest() {
         return false;
     if (ToolsAlprFlagFromTruth(true, true, false, 1, 3, "81TST422") != 6)
         return false;
+    // X-2: the stolen decision in the flag's own code
+    // space — stolen iff 5; expired registration (1) and
+    // every other flag are not stolen.
+    if (!ToolsAlprFlagIsStolen(5)) return false;
+    if (ToolsAlprFlagIsStolen(1)) return false;
+    if (ToolsAlprFlagIsStolen(0)) return false;
+    if (ToolsAlprFlagIsStolen(2)) return false;
+    if (ToolsAlprFlagIsStolen(10)) return false;
+    // X-10 stamp field set (the durable stamp and its live
+    // mirror share this one source): 6 stamps wanted only;
+    // 7/8/9/10 stamp licences 1/2/4/4; flags below 6 stamp
+    // no person field.
+    {
+        bool sw = false;
+        int32_t sl = -2;
+        if (!ToolsAlprStampValues(6, sw, sl) || !sw || sl != -1)
+            return false;
+        if (!ToolsAlprStampValues(7, sw, sl) || sw || sl != 1)
+            return false;
+        if (!ToolsAlprStampValues(8, sw, sl) || sw || sl != 2)
+            return false;
+        if (!ToolsAlprStampValues(9, sw, sl) || sw || sl != 4)
+            return false;
+        if (!ToolsAlprStampValues(10, sw, sl) || sw || sl != 4)
+            return false;
+        if (ToolsAlprStampValues(0, sw, sl)) return false;
+        if (ToolsAlprStampValues(5, sw, sl)) return false;
+    }
     return true;
 }
 
@@ -543,6 +626,15 @@ constexpr int32_t kToolsAlprMinScanMs = 2000; // ALPR scans
 // never run closer together than the old fixed cadence.
 constexpr int32_t kToolsAlprBackstopMs = 15000; // a parked
 // cruiser still re-scans on this backstop.
+constexpr int32_t kToolsAlprCardMs = 10000; // a plate card's
+// total on-screen life from its read (StarkillerVv,
+// 2026-11-14: "Leave it 10s.. now its like never going"). The
+// pinned alert arms for exactly this long and the ticker
+// stops drawing a read at this age. It is a hard cap: the
+// 60 s dedupe means the same plate cannot be re-read — and
+// so cannot re-push or re-pin — inside a card's life, so no
+// refresh path can stretch a card past 10 s from its first
+// display.
 // (The CR-03 draws-off test switch, kToolsDrawsOffForCr03Test,
 // is declared with the early constants — the stations.txt
 // stamp reads it long before this section.)
@@ -565,16 +657,29 @@ int32_t g_toolVehBuf[258]; // GET_ALL_VEHICLES scratch (cap word 0;
 // wrote past the handles it was offered.
 
 bool ToolsSuspended() {
-    // The PC plugins suspend for stops, pursuits and callouts.
-    // All three states are real now: the stop state, the callout
-    // state (CalloutBusy) and — with the Pursuit build — the
-    // pursuit state, which joins the predicate here exactly as
-    // RADAR-ALPR.md named the seam. Menus, the computer shell
-    // and the placement/scene contexts suspend both systems
-    // too — their widgets never fight another UI.
+    // The PC plugins suspend for stops and pursuits. Both
+    // states are real: the stop state and — with the Pursuit
+    // build — the pursuit state, which joins the predicate
+    // here exactly as RADAR-ALPR.md named the seam. Menus, the
+    // computer shell and the placement/scene contexts suspend
+    // both systems too — their widgets never fight another UI.
+    // The callout state NO LONGER suspends (2026-11-14, his
+    // report "When a dispatch call accepted. Alpr and radar
+    // turned off."): the CalloutBusy term stood here until
+    // this build, so accepting a callout killed the tools
+    // context — polls and readouts — for the callout's whole
+    // duration, while the persisted alprOn/radarOn settings
+    // were never written (they are written only by the Tools
+    // menu toggles). The term is removed, exactly that term:
+    // the officer keeps ALPR and radar through a callout
+    // exactly as on patrol. CalloutBusy() itself survives —
+    // the DUI checkpoint's named refusal still reads it.
+    // Remaining terms: the stop, the menu, the computer
+    // shell, TM placing, the scene builder, prop placement,
+    // the fleet test and the pursuit.
     return StopActive() || g_menu.open || CompShellOpen() ||
            g_tm.placing || g_scene.active || g_place.active ||
-           FleetTestActive() || CalloutBusy() || PursuitActive();
+           FleetTestActive() || PursuitActive();
 }
 // The shared activity gate: on duty, in a DLS-fleet police
 // vehicle (CompuLite's exact test), not suspended.
@@ -608,8 +713,13 @@ Blip ToolsAddBlip(Vehicle veh) {
     Blip b = HUD::ADD_BLIP_FOR_ENTITY(veh);
     if (b) {
         BlipGraveyardForget(b);
+        // Blip variety (2026-11-14): a flagged car is a wanted
+        // star (58), steady — the pursuit primary flashes the
+        // same star, and the flash is the distinction. The
+        // dot's 0.6 scale becomes the glyph's full scale.
+        BlipSetSprite(b, 58); // RADAR_TRACE_CRIM_WANTED
         if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(b, 1); // red
-        if (g_sn.blipScale) HUD::SET_BLIP_SCALE(b, 0.6f);
+        if (g_sn.blipScale) HUD::SET_BLIP_SCALE(b, 1.0f);
     }
     return b;
 }
@@ -1122,10 +1232,21 @@ void ToolsAlprScan(Vehicle cruiser, int32_t now, Vector3 cp) {
         char plate[16];
         if (!VehPlateOf(v, plate, 16) || !plate[0]) continue;
         if (ToolsPlateRecentlyRead(plate, now)) continue;
-        const int32_t existed = VehRecFind(plate);
         const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(v));
+        // G-D4: "existed" names THIS car's record (plate +
+        // model): a same-plate record for a different model
+        // is a different car, so this read creates (and
+        // creation-binds) a record of its own below.
+        const int32_t existed = VehRecFindFor(plate, model);
         const int32_t slot = VehRecSlotFor(plate, model);
         if (slot < 0) continue;
+        // G-D1 creation binding: a record first created by this
+        // read for a driven car belongs to its driver, BEFORE
+        // the flag roll stamps an owner state — the roll then
+        // writes onto a person who can actually be met. An
+        // existing record is not rebound here (the stop's
+        // binding, with migration, is the rebind point).
+        if (existed < 0) VehRecBindSlotVehicleDriver(slot, v, false);
         const int32_t flag = ToolsAlprFlagFor(slot, existed >= 0);
         g_vehRecs[slot].alprReadAt = now; // the dedupe stamp
         ++g_toolsLog.reads;
@@ -1159,7 +1280,12 @@ void ToolsAlprScan(Vehicle cruiser, int32_t now, Vector3 cp) {
         g_tools.alertFlag = flag;
         g_tools.alertVeh = v;
         g_tools.alertBlip = ToolsAddBlip(v);
-        g_tools.alertUntil = now + 60000;
+        // The pinned card lives kToolsAlprCardMs from this
+        // read (was 60 s — StarkillerVv, 2026-11-14: plate
+        // cards took too long to disappear). The blip on the
+        // car is engine state, not the card, and keeps its
+        // own life.
+        g_tools.alertUntil = now + kToolsAlprCardMs;
     }
 }
 
@@ -1244,12 +1370,20 @@ void ToolsDrawAlpr() {
         y += h + 0.008f;
     }
     // The ticker: newest read on top, plate-style cards with a
-    // status chip (green clear, amber expired, red hit).
+    // status chip (green clear, amber expired, red hit). A
+    // read draws only inside its kToolsAlprCardMs life from
+    // the read that pushed it: the ring used to retire a card
+    // only when six newer flagged reads evicted it, so in
+    // light traffic a card stood forever (StarkillerVv,
+    // 2026-11-14). Ages run newest -> oldest down the stack,
+    // and an expired read draws nothing and takes no slot.
+    const int32_t now = MISC::GET_GAME_TIMER();
     const char* qName[4] = {"FL", "FR", "RL", "RR"};
     for (int32_t n = 0; n < g_tools.readCount; ++n) {
         const int32_t idx =
             (g_tools.readHead + 6 - 1 - n) % 6; // newest first
         const ToolsRead& r = g_tools.reads[idx];
+        if (now - r.at >= kToolsAlprCardMs) continue;
         const float h = 0.040f;
         const float cy = y + h * 0.5f;
         GRAPHICS::DRAW_RECT(x + w * 0.5f, cy, w, h, 205, 205, 198, 225,

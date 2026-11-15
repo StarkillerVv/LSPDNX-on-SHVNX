@@ -97,3 +97,11 @@ void LockerConfirm();
 void LockerMenuAdjustRow(int32_t row, int32_t dir);
 void LockerMenuRow(int32_t row, const char*& label, StrBuf& value);
 void DutyPhoneTick();
+void DutyTaxiHailTick();
+void DutyCarLockTick();
+void DutyCarBlipTick();
+// Blip variety N3 (2026-11-14): the duty car's own map mark —
+// defined in menu.cpp beside the lock tick that tracks the
+// car, declared here so BlipHandleIsLiveOther (the graveyard's
+// live set) can see the handle.
+extern Blip g_dutyCarBlip;

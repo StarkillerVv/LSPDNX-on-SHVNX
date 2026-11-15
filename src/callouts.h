@@ -208,11 +208,38 @@ struct CalloutScene {
                       // ctor, and a Vector3 in a global struct
                       // would emit a dynamic initializer)
     float heading;
+    // Behaviour fix 6 (2026-11-14, D2): when edge is set,
+    // ax/ay/az hold the resolved road-EDGE anchor (beside
+    // the road node, where the people stand) and nx/ny/nz
+    // keep the raw node the spot picker chose — a mixed
+    // scene's vehicle steps still anchor on the node (the
+    // car stays in the lane). No edge: nx/ny/nz mirror the
+    // anchor and carry no meaning.
+    float nx, ny, nz; // the raw road node (edge scenes)
+    bool edge;        // ax/ay/az are the road-edge anchor
+    // Behaviour fix 8 (2026-11-14): live world-object
+    // discovery (bench / ATM) — the found world's own
+    // object handle (a borrowed world entity, never
+    // registered/owned), the discovery state (0 pending,
+    // 1 found, 2 concluded missed), and the retry band
+    // already spent (0 none, 1 the 220 m band, 2 the
+    // final 120 m band). Plain members, like every other
+    // scene field: the funnel's struct reset clears them.
+    int32_t objHandle;
+    int32_t objState;
+    int32_t objBand;
     int32_t stage;   // builder-defined progress
     uint32_t stageAt;
     uint32_t startedAt;
     uint32_t deadline; // 12-minute hard timeout
     Blip blip;
+    bool blipProven; // the keeper's once-per-scene sprite
+                     // readback latch (2026-11-14 hardening);
+                     // the funnel's struct reset clears it
+    Blip fleeBlip; // blip variety N2 (2026-11-14): the fleeing
+                   // car's own mark while a chase scene stands
+                   // pre-latch (stages 21/22); retires at the
+                   // pursuit latch or with the scene
     Ped peds[4];
     int32_t roles[4];
     Vehicle vehs[2];
@@ -230,7 +257,36 @@ struct CalloutScene {
     bool overspeedSeen;    // A5 speed trap
     int32_t stopsSeen;     // A5 speed trap
     bool arrived;
+    int32_t a2Sit;   // A2 armed single (behaviour fix 1,
+                     // 2026-11-14): the situation rolled at
+                     // plan time (kA2Sit*) — its execution
+                     // waits for the on-foot rings
+                     // (CalloutA2SingleTick), and the arrest
+                     // gate reads it with stage
+                     // (CalloutA2ArrestGated). Behaviour fix 4
+                     // (2026-11-14): the A6 borrowers —
+                     // Poaching and Warrant For Arrest —
+                     // store their borrowed situation here
+                     // too (CalloutA6EngageTick executes it).
+                     // 0 for every other scene.
+    int32_t a2PairSit; // A2 pair (behaviour fix 3,
+                     // 2026-11-14): the Fight / Shots Fired
+                     // situation rolled at plan time
+                     // (kA2PairSit*) — the violence branches
+                     // execute at spawn (kCoFxCombatAt), the
+                     // rest at arrival (CalloutA2Engage).
+                     // 0 for every other scene.
     uint32_t awayAt; // abandon tracking (0 = in range)
+    bool cruise;     // behaviour fix 7 (2026-11-14): the
+                     // scene's vehicle spawned already
+                     // driving (kCoFxCruise) and the cruise
+                     // still stands — the tick measures
+                     // arrival/abandon to the vehicle and
+                     // the flee mark's keeper supervises the
+                     // car. Cleared when the encounter
+                     // resolves the motion: the chase latch
+                     // (stage leaves 0) or the cruising
+                     // pair's pull-up at arrival.
     // Scene Director state (Tier 4 choreography, prep section
     // 3.1): rides this struct exactly like the tow block; the
     // funnel's struct reset clears it with everything else.
@@ -283,6 +339,23 @@ struct CalloutsState {
     // posts the offer card.
     char offerDetail[112];
     uint32_t offerExpiresAt;
+    // The offer card's feed handle (his amendment,
+    // 2026-11-14): the mode-0 post's returned script ID,
+    // captured at stage time so a decline can retire the
+    // card in the same frame the offer clears
+    // (THEFEED_REMOVE_ITEM — the single-instance feed
+    // family's proven pattern in core.cpp). The posted
+    // flag mirrors those helpers' discipline: presence is
+    // its own bool, never a test on the ID's value.
+    int32_t offerCardHandle;
+    bool offerCardPosted;
+    // The staged offer's A/B box rect, computed at stage
+    // time from the card's own composed lines (see
+    // CalloutOfferBoxRect) — the per-frame draw reads
+    // these, never fixed constants.
+    float offerBoxX;
+    float offerBoxW;
+    float offerBoxTop;
     bool offerBtnBlock; // A/B swallow latch: set while a
     // competing UI context owns A/B, cleared only once both
     // buttons are seen released with no UI up — the press that
@@ -316,6 +389,9 @@ struct CalloutsState {
     bool probed;
     bool hasMsgText;  // END_TEXT_COMMAND_THEFEED_POST_
                               // MESSAGETEXT registered
+    bool hasMsgTextTu; // END_TEXT_COMMAND_THEFEED_POST_
+                              // MESSAGETEXT_TU registered (the
+                              // timeMultiplier variant)
     bool hasZoneName; // GET_NAME_OF_ZONE registered
     // Panel (prebuilt by the 500 ms tick; drawn per-frame).
     char panelTitle[96];
@@ -332,6 +408,9 @@ struct CalloutsState {
 struct CalloutNatives {
     bool msgText;  // END_TEXT_COMMAND_THEFEED_POST_
                            // MESSAGETEXT (advanced feed card)
+    bool msgTextTu; // END_TEXT_COMMAND_THEFEED_POST_
+                           // MESSAGETEXT_TU (timeMultiplier)
+    bool feedRemove; // THEFEED_REMOVE_ITEM
     bool zoneName; // GET_NAME_OF_ZONE
     bool nodeHead; // GET_CLOSEST_VEHICLE_NODE_WITH_HEADING
     bool combat;   // TASK_COMBAT_PED
@@ -341,7 +420,15 @@ struct CalloutNatives {
     bool engineHealth; // SET_VEHICLE_ENGINE_HEALTH
     bool doorOpen;     // SET_VEHICLE_DOOR_OPEN
     bool combatHated;  // SET_PED_RELATIONSHIP_GROUP_HASH
+    bool wanderArea;   // TASK_WANDER_IN_AREA
     bool clockHours;   // GET_CLOCK_HOURS (Tier B time windows)
+    bool safeCoord;    // GET_SAFE_COORD_FOR_PED (behaviour
+                       // fix 6: the road-edge resolution)
+    bool groundZ;      // GET_GROUND_Z_FOR_3D_COORD (fix 6's
+                       // shoulder fallback snap)
+    bool closestObj;   // GET_CLOSEST_OBJECT_OF_TYPE
+                       // (behaviour fix 8: the live bench /
+                       // ATM discovery)
     // Tier 4 choreography (prep section 7's census): the
     // synchronized-scene family's SECURE core (each verified in
     // the SDK header + the host native index, registered =
@@ -406,9 +493,67 @@ enum CoFxKind : int32_t {
     kCoFxFlagStolen = 9,   // CalloutFlagStolen(target veh)
     kCoFxHandsUp = 10,     // TASK_HANDS_UP(target, 60 s, officer)
     kCoFxWander21 = 11,    // TASK_VEHICLE_DRIVE_WANDER + stage 21
-    kCoFxLightsOff = 12    // SET_VEHICLE_LIGHTS FORCE_OFF (the
+    kCoFxLightsOff = 12,   // SET_VEHICLE_LIGHTS FORCE_OFF (the
                            // headlight system's probed pair)
+    kCoFxWanderPed = 13,   // TASK_WANDER_IN_AREA(target, the
+                           // scene anchor, fparam = radius)
+    kCoFxAimAt = 14,       // TASK_AIM_GUN_AT_ENTITY(target,
+                           // buildHandles[iparam], -1): the
+                           // target step's ped aims at the
+                           // iparam step's ped, indefinitely
+    kCoFxCombatAt = 15,    // CalloutCombatPed(target,
+                           // buildHandles[iparam]): the
+                           // target step's ped fights the
+                           // iparam step's ped (a pair
+                           // fighting each other from spawn)
+    kCoFxWanderFwd = 16,   // TASK_WANDER_IN_AREA(target, a
+                           // point iparam metres ahead of
+                           // the target's own spawn along the
+                           // scene heading, fparam = radius):
+                           // the stalking victim walks ahead
+    kCoFxVandalAnim = 17,  // the vandal works his car over:
+                           // face buildHandles[iparam] (the
+                           // vehicle step) + a looping
+                           // TASK_PLAY_ANIM at it
+    kCoFxArgueAnim = 18,   // behaviour fix 5: a looping
+                           // argue / gesture TASK_PLAY_ANIM
+                           // (iparam picks the clip: 0 the
+                           // talker, 1 the arguer)
+    kCoFxDrunkAnim = 19,   // behaviour fix 5: a looping
+                           // drunk idle TASK_PLAY_ANIM over
+                           // the ped's loiter
+    kCoFxSleepAnim = 20,   // behaviour fix 5: a looping
+                           // lying TASK_PLAY_ANIM (the Park
+                           // Bench Sleeper, flat on his back)
+    kCoFxWoundedAnim = 21, // behaviour fix 5: a looping
+                           // wounded sitting idle
+                           // TASK_PLAY_ANIM (the Injured Cop)
+    kCoFxWorkAnim = 22,    // behaviour fix 5: a looping work
+                           // TASK_PLAY_ANIM (iparam picks the
+                           // job: 0 clipboard, 1 direct
+                           // traffic)
+    kCoFxCruise = 23,      // behaviour fix 7: TASK_VEHICLE_
+                           // DRIVE_WANDER on the target step's
+                           // vehicle at fparam speed (traffic
+                           // style) + s.cruise — the scene's
+                           // car is already moving at spawn.
+                           // Deliberately NOT kCoFxWander21:
+                           // no stage is set, so the scene
+                           // keeps stage 0 and its shipped
+                           // arrival triggers.
+    kCoFxFleeFrom = 24     // behaviour fix 8: TASK_SMART_
+                           // FLEE_PED(target, the iparam
+                           // step's ped, 10 m, -1) — the
+                           // target step's ped flees its
+                           // attacker (the knife victim,
+                           // PC's AttackOtherPed).
 };
+
+// Behaviour fix 8 (2026-11-14): the kCoFxAimAt sentinel —
+// iparam == kCoAimSceneObject aims at the scene's discovered
+// world object (s.objHandle) instead of a build step's ped
+// (the ATM robber working the real machine).
+constexpr int32_t kCoAimSceneObject = -1;
 
 extern CalloutStore* g_calloutStore;
 extern CalloutsState g_co;
@@ -437,6 +582,199 @@ void CalloutStrCpy(char* dst, int32_t cap, const char* src);
 int32_t CalloutRand(int32_t lo, int32_t hi);
 Ped CalloutRolePed(int32_t role);
 bool CalloutNameHas(const char* name, const char* needle);
+bool CalloutOpenCarryHitClause(bool carries, bool licensed,
+                               bool wanted);
+// BF1 (B-12): the callout's combat helper, reused by the
+// pursuit's on-foot fight branch (callouts.cpp).
+void CalloutCombatPed(Ped p, Ped officer);
+// A2 behaviour fix 1 (2026-11-14): the armed single's
+// situation, rolled once at plan time with the shipped
+// arrival odds (45 surrender / 30 flee / 25 combat) and
+// executed on PC's on-foot rings instead of at the
+// arrival latch.
+enum A2Situation : int32_t {
+    kA2SitNone = 0,
+    kA2SitSurrender = 1,
+    kA2SitFlee = 2,
+    kA2SitCombat = 3,
+};
+enum A2RingAction : int32_t {
+    kA2RingNone = 0,
+    kA2RingFlee = 1,
+    kA2RingCombat = 2,
+    kA2RingSurrender = 3,
+};
+// The pure ring decision: situation + officer-to-subject
+// distance + on-foot in, action out. PC's geometry
+// (Assorted Callouts' PersonWithKnife.cs): the flee
+// situation fires inside 15 m; combat inside 8.5 m;
+// surrender inside 10 m — every ring on foot only.
+int32_t CalloutA2RingAction(int32_t sit, float dist,
+                            bool onFoot);
+// The pure arrest gate (PC's SetPedCantBeArrestedByPlayer
+// in stage terms): it stands while a rolled situation is
+// unresolved — and resolution IS the stage leaving 0
+// (1 surrender / 2 flee / 3 combat, the Drop verb's
+// outcomes included).
+bool CalloutA2ArrestGated(int32_t sit, int32_t stage);
+// A6 behaviour fix 4 (2026-11-14): Warrant For Arrest
+// borrows the A2 engage with StarkillerVv's flee-heavy
+// weights (D7: 55 run / 25 give up / 20 fight) — the pure
+// roll table. Poaching borrows A2's own table instead
+// (CalloutA2PickSituation).
+int32_t CalloutA6WarrantSituationFor(int32_t roll);
+// The warrant gate (D1 applied by the machinery's shape):
+// only the flee / combat draws are gated, and only while
+// the borrowed engage stands unresolved — stage 0 (the
+// guarantee has not landed yet) or stage 1 (its resting
+// state). The surrender draw IS the comply path and is
+// never gated; once Check ID lands (stage 2 comply /
+// stage 3 fled) the scene's own instrument has resolved
+// the approach and the gate is open whatever the roll was.
+bool CalloutA6WarrantGated(int32_t sit, int32_t stage);
+// Behaviour fix 5 (2026-11-14): the presentation Fx
+// kinds' anim table — kind (+ iparam variant) in,
+// dict / clip / ANIMATION_FLAGS out; false for any kind
+// that is not a presentation anim. Every pair is cited
+// from the game's own script code (the report's
+// provenance table); no clip name is ever guessed.
+bool CalloutFxAnimFor(int32_t kind, int32_t iparam,
+                      const char*& dict, const char*& clip,
+                      int32_t& flags);
+// Behaviour fix 6 (2026-11-14): spawn placement (D2 —
+// "Beside the road — PC way"). The spot picker's road node
+// is a live traffic lane; on-foot scenes resolve their
+// anchor to the road's EDGE beside the node instead. The
+// classes mirror CalloutPlanScene's own branches:
+//   kCoSpotKeep  — the anchor stays on the node: vehicle
+//                  scenes (the subject's home is the car),
+//                  the stop tableaux, sheet scenes, and the
+//                  archetypes the placement audit did not
+//                  flag (A3/A4/A5/A8).
+//   kCoSpotFoot  — a pure on-foot scene: the anchor itself
+//                  resolves to the edge; every consumer
+//                  (blip, arrival, wander, rings) follows it.
+//   kCoSpotMixed — subjects on foot beside a scene vehicle:
+//                  the anchor resolves to the edge for the
+//                  peds; the planner's vehicle steps keep
+//                  the raw node (CalloutNodeAnchor).
+// The classifier is pure and sees only the RESOLVED
+// archetype/variant (StageOffer's rolls already landed in
+// offerArch/offerVariant) plus the descriptor index (the
+// planner's own descIdx seams) and the sheet index.
+enum CoSpotClass : int32_t {
+    kCoSpotKeep = 0,
+    kCoSpotFoot = 1,
+    kCoSpotMixed = 2,
+};
+int32_t CalloutSpotEdgeClass(int32_t arch, int32_t variant,
+                             int32_t descIdx, int32_t sheetIdx);
+// The resolved-edge acceptance window, pure: a candidate
+// point (dx, dy, dz) metres from the road node is a road
+// edge only at 2–14 m horizontal — nearer is still the
+// lane, farther is a different place — and within 4 m of
+// the node's height (no rooftop / underpass snaps).
+bool CalloutEdgeAccept(float dx, float dy, float dz);
+// Behaviour fix 7 (2026-11-14, StarkillerVv's D3 + D4):
+// which resolved scenes spawn already driving, and at what
+// speed — the chase family (A6 v9–16 stolen skins, A4
+// v9–11 chase skins) cruises at PC's cited 18 m/s
+// (StolenPoliceVehicle.cs:148); the parked pair (A4 v4
+// Driving Without Lights, A4 v8 Reckless Dirt Bike) at the
+// tree's own move-along 10 m/s. A6 v17 is NOT in the class:
+// it already rolls via kCoFxWander21 / stage 21. Pure —
+// classification and numbers only, no natives.
+bool CalloutCruisesAtSpawn(int32_t arch, int32_t variant);
+bool CalloutCruiseIsPair(int32_t arch, int32_t variant);
+float CalloutCruiseSpeed(int32_t arch, int32_t variant);
+// The flee mark's keeper band, pure: the mark rides the
+// scene vehicle while the scene stands pre-latch — the
+// shipped stages 21 (intercept pending) and 22 (fled
+// unlatched), and, since fix 7, a stage-0 scene whose
+// cruise still stands.
+bool CalloutFleeBlipBand(int32_t stage, bool cruise);
+// Behaviour fix 8 (2026-11-14): the callout behaviour
+// programme's three leftovers, pure halves where the work
+// admits one — the knife pair's two PC branches (the
+// flee-situation turn-fight ring and the victim branch's
+// close trigger) and the live-discovery gate (which scenes
+// search the running world for a bench / ATM), plus the
+// model-table accessors the boot battery pins. The two
+// rings are PC's own distances from PersonWithKnife.cs:
+// the fleeing knife man turns on the officer inside 8.5 m
+// on foot (FleeStab); the attack branch flees inside 15 m
+// on foot (AttackOtherPed), and once fleeing the turn
+// ring is 10 m (the same source's second watch).
+float CalloutA2TurnRing(int32_t sit);
+int32_t CalloutA2VictimAction(float dist, bool onFoot);
+bool CalloutObjectScene(int32_t arch, int32_t variant,
+                        int32_t descIdx);
+int32_t CalloutBenchModelCount();
+uint32_t CalloutBenchModel(int32_t idx);
+int32_t CalloutAtmModelCount();
+uint32_t CalloutAtmModel(int32_t idx);
+// A2 behaviour fix 3 (2026-11-14): the pair situations,
+// rolled once at plan time with the shipped arrival odds —
+// Fight 60 break-up / 40 fight each other; Shots Fired 40
+// shoot each other / 30 shooter flees / 30 both freeze. The
+// violence situations (Brawl, Shootout) execute at spawn;
+// the rest execute at arrival. A brawling pair's arrival
+// draws the second act instead: 60 break up / 20 scatter /
+// 20 turn on the officer (the shipped 60% break-up weight
+// kept; the remainder split evenly).
+enum A2PairSituation : int32_t {
+    kA2PairSitNone = 0,
+    kA2PairSitBrawl = 1,    // fight pair: fighting from spawn
+    kA2PairSitBreakup = 2,  // fight pair: facing off; arrival
+                            // breaks it up (stage 1)
+    kA2PairSitShootout = 3, // shots pair: shooting from spawn
+    kA2PairSitFlee = 4,     // shots pair: shooter flees at
+                            // arrival
+    kA2PairSitFreeze = 5,   // shots pair: both freeze at
+                            // arrival (stage 1)
+};
+enum A2PairAct : int32_t {
+    kA2PairActNone = 0,
+    kA2PairActBreakup = 1,
+    kA2PairActScatter = 2,
+    kA2PairActTurn = 3,
+};
+// Pure halves, pinned in the boot battery: variant + roll
+// in, situation out (variants other than 2/3/4 roll no pair
+// situation); roll in, second act out.
+int32_t CalloutA2PairSituationFor(int32_t variant,
+                                  int32_t roll);
+int32_t CalloutA2PairSecondAct(int32_t roll);
+// The offer card's shared lifetime (ms): at post time the
+// card and the offer's answer window are both set to this
+// one value, so the card, the A/B box and the offer die
+// together (his rule, 2026-11-14). It sits inside the
+// natural range of these cards' durations (~16.9–17.8 s),
+// so the card keeps its familiar on-screen feel.
+constexpr int32_t kOfferCardLifetimeMs = 17500;
+// The game's own feed display-duration formulas (build
+// 2699 source, GameStream.h/.cpp): a MESSAGETEXT post
+// shows GAMESTREAM_SHOWTIME_MESSAGE_TEXT (13000) +
+// 25 ms per body character; a TICKER post shows
+// GAMESTREAM_SHOWTIME_DEFAULT (10000) + 25 ms per
+// character — in both cases before any timeMultiplier.
+int32_t CalloutFeedMessageTextMs(int32_t bodyLen);
+int32_t CalloutFeedTickerMs(int32_t bodyLen);
+// The timeMultiplier that makes a MESSAGETEXT post of
+// this body length show for exactly kOfferCardLifetimeMs.
+float CalloutOfferTimeMultiplier(int32_t bodyLen);
+// The A/B box rect for one staged offer, derived from the
+// card the mod itself composes (the rendered subtitle /
+// Call / zone / detail lines): left = the card's left
+// edge, width from the longest rendered line, top = the
+// card's bottom edge for the composed lines' wrapped
+// line count. Photo-calibrated — see the definition in
+// callouts.cpp.
+struct CalloutOfferBox { float x; float w; float top; };
+CalloutOfferBox CalloutOfferBoxRect(const char* subtitle,
+                                    const char* callLine,
+                                    const char* zoneLine,
+                                    const char* detail);
 int32_t CalloutFindCitation(const char* n1, const char* n2);
 bool CalloutPedOwned(Ped ped);
 bool CalloutVehOwned(Vehicle veh);

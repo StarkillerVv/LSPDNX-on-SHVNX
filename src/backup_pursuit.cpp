@@ -146,9 +146,15 @@ struct BackupNatives {
     bool hasAnimDict = false; // HAS_ANIM_DICT_LOADED
     bool zoneName = false;   // GET_NAME_OF_ZONE
     bool nodeHead = false;   // GET_CLOSEST_VEHICLE_NODE_WITH_HEADING
+    // B5: the highway override reads the anchor node's property
+    // flags (VNP_HIGHWAY = 64, commands_path.sch); the spawn
+    // seat cap reads the vehicle's passenger count.
+    bool nodeProps = false;  // GET_VEHICLE_NODE_PROPERTIES
+    bool maxPax = false;     // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
     bool occluded = false;   // WOULD_ENTITY_BE_OCCLUDED
     bool clockHours = false; // GET_CLOCK_HOURS
-    // Tactic-lite driver profile (BACKUP MECHANICS #10).
+    // Pursuit tactic driver profile (#10's latch;
+    // DECISION 5's auto tactic drives it).
     bool drvAbility = false; // SET_DRIVER_ABILITY
     bool drvAggr = false;    // SET_DRIVER_AGGRESSIVENESS
     bool drvAggrGet = false; // GET_DRIVER_AGGRESSIVENESS
@@ -175,6 +181,8 @@ void ProbeBackupNatives() {
     g_bkn.hasAnimDict = has(0x6f940c2636c076adULL);
     g_bkn.zoneName = has(0x717dd0abf4a97737ULL);
     g_bkn.nodeHead = has(0x0fbea22dbe03ac23ULL);
+    g_bkn.nodeProps = has(0x4c1eef24cf4b2752ULL);
+    g_bkn.maxPax = has(0xadd893bd545be5fcULL);
     g_bkn.occluded = has(0x91194f9ab8ba4e66ULL);
     g_bkn.clockHours = has(0x09fc827691dace59ULL);
     g_bkn.drvAbility = has(0x7f3313f2f80dd857ULL);
@@ -183,6 +191,62 @@ void ProbeBackupNatives() {
     g_bkn.dmgBy = has(0x6799f7dd0261990eULL);
     g_bkn.dmgTime = has(0x560e111ab28af995ULL);
     g_bkn.dmgClear = has(0xe095496a833d555cULL);
+}
+
+// EMS natives (moved up beside ProbeBackupNatives:
+// BackupFreeUnit's coroner-camera cleanup reads the
+// deleteObj flag, and it sits above the EMS section).
+struct EmsNatives {
+    bool probed;
+    bool nearby;    // GET_PED_NEARBY_PEDS
+    bool injured;   // IS_PED_INJURED
+    bool ragdoll;   // IS_PED_RAGDOLL
+    bool maxHealth; // GET_ENTITY_MAX_HEALTH
+    bool setHealth; // SET_ENTITY_HEALTH
+    bool setArmour; // SET_PED_ARMOUR
+    bool turnFace;  // TASK_TURN_PED_TO_FACE_ENTITY
+    bool onFire;    // FIRE::IS_ENTITY_ON_FIRE
+    bool firePos;   // FIRE::GET_CLOSEST_FIRE_POS
+    bool engHealth; // GET_VEHICLE_ENGINE_HEALTH
+    bool pedType;   // GET_PED_TYPE
+    bool delPed;    // DELETE_PED
+    bool resurrect; // PED::RESURRECT_PED (Batch 2 B-6)
+    bool causeDeath; // PED::GET_PED_CAUSE_OF_DEATH (Batch 2 B-7)
+    bool spotLight; // GRAPHICS::DRAW_SPOT_LIGHT (Batch 2 B-7)
+    bool stopFire;  // FIRE::STOP_FIRE_IN_RANGE (Batch 2 B-22)
+    bool createObj; // OBJECT::CREATE_OBJECT (Batch 2 B-7 props)
+    bool deleteObj; // ENTITY::DELETE_OBJECT (Batch 2 B-7 props)
+};
+EmsNatives g_emsn;
+void ProbeEmsNatives() {
+    if (g_emsn.probed) return;
+    g_emsn.probed = true;
+    g_emsn.nearby = nativeIsAvailable(0x46951d3186547c7aULL);
+    g_emsn.injured = nativeIsAvailable(0xf68107c40359970cULL);
+    g_emsn.ragdoll = nativeIsAvailable(0x32dcda1b2f8a0694ULL);
+    g_emsn.maxHealth = nativeIsAvailable(0x72649caa101b626cULL);
+    g_emsn.setHealth = nativeIsAvailable(0xf160248d9083ed0cULL);
+    g_emsn.setArmour = nativeIsAvailable(0x495f6ebd50bcb090ULL);
+    g_emsn.turnFace = nativeIsAvailable(0x529d306014d3c29aULL);
+    g_emsn.onFire = nativeIsAvailable(0xef9410c312f2b117ULL);
+    g_emsn.firePos = nativeIsAvailable(0xd0773d0c37d0a612ULL);
+    g_emsn.engHealth = nativeIsAvailable(0x20e1198e4672f72dULL);
+    g_emsn.pedType = nativeIsAvailable(0xbe07513d5933d805ULL);
+    g_emsn.delPed = nativeIsAvailable(0x05cb75c0837196f9ULL);
+    // Batch 2 B-6: RESURRECT_PED (dev_ng commands_ped.sch:3423).
+    // B-7: GET_PED_CAUSE_OF_DEATH (dev_ng commands_ped
+    // .sch:3819), the photograph flash DRAW_SPOT_LIGHT (dev_ng
+    // commands_graphics.sch:355), and the prop pair
+    // CREATE_OBJECT (dev_ng commands_object.sch:319) /
+    // DELETE_OBJECT (dev_ng commands_entity.sch:1645).
+    // B-22: STOP_FIRE_IN_RANGE (dev_ng commands_fire.sch:133,
+    // "Extinguishes fires within the specified radius").
+    g_emsn.resurrect = nativeIsAvailable(0x6adb1e9f1234cde6ULL);
+    g_emsn.causeDeath = nativeIsAvailable(0x91947acf8b072be2ULL);
+    g_emsn.spotLight = nativeIsAvailable(0xd86164ee7a432643ULL);
+    g_emsn.stopFire = nativeIsAvailable(0x85050cac8798cdd0ULL);
+    g_emsn.createObj = nativeIsAvailable(0x0e536d72ab30f4c8ULL);
+    g_emsn.deleteObj = nativeIsAvailable(0x4bda5afd88c085ebULL);
 }
 
 // --- Registry ------------------------------------------------------
@@ -209,6 +273,24 @@ struct BackupUnit {
     Ped driver;
     Ped pax; // second officer (pax roll), 0 = solo
     Ped dog; // K9 only, spawned at deploy
+    // EXTENDED-SCAN B5 (X-12): crews are individuals. Officers
+    // beyond the second ride in xcrew (ordinals 2 and 3);
+    // crewModel/crewInv hold the PER-SEAT pick (model +
+    // resolved inventory index) made at request — crewModel[0]
+    // mirrors pedModel, crewModel[1] is the pax's own model.
+    // loadoutIdx is the ONE loadout entry picked for the unit
+    // (B-3); crewN the rolled crew size (B-2); dogModel the
+    // division's own dog (B-9; 0 = shepherd default).
+    // NOTE: no member initializers here (the struct's rule) —
+    // BackupUnit() value-initialization zeroes the record, and
+    // a non-trivial default ctor would put a static
+    // initializer in the NRO (the build's ctor/dtor gate).
+    Ped xcrew[2];
+    uint32_t crewModel[4];
+    int32_t crewInv[4];
+    int32_t crewN;
+    int32_t loadoutIdx;
+    uint32_t dogModel;
     uint32_t vehModel;
     uint32_t pedModel;
     bool wantPax;
@@ -228,6 +310,8 @@ struct BackupUnit {
     bool deployed;  // crew out + guard tasks issued
     bool guardA;    // driver guard task issued
     bool guardB;    // pax guard task issued
+    bool guardC;    // third officer guard task issued (B5)
+    bool guardD;    // fourth officer guard task issued (B5)
     int32_t assistAt; // next targeted-assist check
     bool sirenOn;
     bool lightSet;  // searchlight state (air)
@@ -239,6 +323,14 @@ struct BackupUnit {
     int32_t retried;   // drive-in re-task count
     int32_t workStage; // services: 0 travel, 1 working, 2 done
     int32_t workAt;    // services: work timer
+    // Batch 2 B-7 (coroner beats): 0 not started, 1 photo,
+    // 2 tend, 3 tending. corAt stamps the photo start (flashes
+    // at +1000/+2500/+4000 ms); corFlash counts the flashes
+    // fired; corCam is the photo camera prop (0 = none).
+    int32_t corStage;
+    int32_t corAt;
+    int32_t corFlash;
+    Object corCam;
     // Better EMS: this unit is fielded by an EMS incident and
     // the incident machine owns its crew on scene (the generic
     // service timer does not run for it).
@@ -265,15 +357,19 @@ struct BackupUnit {
     // the follow's engage radius). Cleared with the slot by
     // the struct resets.
     bool intercept;
-    // Tactic-lite (BACKUP MECHANICS #10): the Hardcore
-    // boxing profile is latched on this unit's driver —
-    // tacticAggr holds the driver's pre-profile
-    // aggressiveness, restored when the profile comes off
-    // (the toggle flipped off mid-pursuit, or the pursuit
-    // ending under the unit). Cleared with the slot by
-    // the struct resets.
+    // Pursuit tactic profile (DECISION 5, 2026-11-14;
+    // the latch itself is BACKUP MECHANICS #10's): the
+    // auto tactic's driver profile is latched on this
+    // unit's driver — tacticAggr holds the driver's
+    // pre-profile aggressiveness, restored when the
+    // profile comes off (the pursuit ending under the
+    // unit); tacticApplied is the tactic whose
+    // aggressiveness the driver currently carries
+    // (-1 = none). Cleared with the slot by the struct
+    // resets.
     bool tacticBox;
     float tacticAggr;
+    int32_t tacticApplied; // read only while tacticBox
     // Departure control (Better EMS hospital run / slow
     // return), set on the unit before it is dismissed: mode 0 =
     // the stock wander home (18), 1 = drive to the dep point at
@@ -301,10 +397,15 @@ struct BackupState {
     Ped partnerPed;
     uint32_t partnerModel;
     int32_t partnerAgency;
+    int32_t partnerInv; // B5: his loadout entry's inventory
     int32_t partnerAt;      // cadence timer
     int32_t partnerSeatAt;  // enter-vehicle warp fallback timer
     Vehicle partnerVeh;     // vehicle he is riding in (player's)
     bool partnerGuarding;   // holding a position (stop / prisoner)
+    Blip partnerBlip;       // blip variety (2026-11-14): the
+                            // catalogue's partner icon on the
+                            // partner ped while he is active
+                            // (stage 2); the partner tick keeps it
     // Felony stop (patch B5).
     bool felonyActive;
     int32_t felonyStage; // 0 boxing, 1 ordering out, 2 complete
@@ -324,6 +425,13 @@ struct BackupState {
     int32_t k9Stage; // 0 to subject, 1 indicating, 2 returning
     int32_t k9At;
     bool k9Found;
+    // Batch 2 (BF5, B-11): the stop-side arrest is still
+    // owed on a contraband find whose first attempt was
+    // refused retryably (officer out of verb range, or the
+    // custody table full) — the return leg retries it each
+    // beat until it lands or the search ends. Cleared
+    // wherever the search ends.
+    bool k9ArrestPending;
     // Coroner report (patch B7): posted ~40 s after the coroner
     // unit clears the scene.
     bool reportPending;
@@ -331,6 +439,9 @@ struct BackupState {
     uint32_t reportSeed;
     int32_t reportGender;
     bool reportNamed;
+    int32_t reportCause; // Batch 2 B-7: -1 = the legacy
+        // seed%5 canned text; else an index into
+        // kEmsCoronerCause (the body's real cause of death).
     // Auto-dispatch suggestion (prep section 5): live for 30 s
     // after a mapped callout is accepted with the toggle OFF.
     bool suggLive;
@@ -354,6 +465,37 @@ struct BackupState {
 };
 BackupState g_bk;
 
+// Crew access by ordinal (B5): ordinal 0 is the driver, 1 the
+// pax, 2/3 the extra officers in xcrew. Every crew-wide loop
+// (ownership, release, deploy, guard, boarding, down watch)
+// walks ordinals through these two so a 3- or 4-officer unit
+// is covered everywhere a 2-officer unit is.
+Ped BackupUnitOfficer(const BackupUnit& u, int32_t ord) {
+    switch (ord) {
+        case 0: return u.driver;
+        case 1: return u.pax;
+        case 2: return u.xcrew[0];
+        default: return u.xcrew[1];
+    }
+}
+void BackupUnitSetOfficer(BackupUnit& u, int32_t ord, Ped p) {
+    switch (ord) {
+        case 0: u.driver = p; break;
+        case 1: u.pax = p; break;
+        case 2: u.xcrew[0] = p; break;
+        default: u.xcrew[1] = p; break;
+    }
+}
+// The guard-issued flag for an ordinal (guardA..guardD).
+bool& BackupUnitGuardFlag(BackupUnit& u, int32_t ord) {
+    switch (ord) {
+        case 0: return u.guardA;
+        case 1: return u.guardB;
+        case 2: return u.guardC;
+        default: return u.guardD;
+    }
+}
+
 // Contact exclusion (the doctrine): a backup crew member, the
 // partner, or a backup vehicle is never a contact candidate —
 // the units' own systems own them.
@@ -363,8 +505,9 @@ bool BackupPedOwned(Ped ped) {
     for (int32_t i = 0; i < kBkSlotCount; ++i) {
         const BackupUnit& u = g_bk.units[i];
         if (!u.used) continue;
-        if (u.driver == ped || u.pax == ped || u.dog == ped)
-            return true;
+        for (int32_t ord = 0; ord < 4; ++ord)
+            if (BackupUnitOfficer(u, ord) == ped) return true;
+        if (u.dog == ped) return true;
     }
     return false;
 }
@@ -421,6 +564,45 @@ int32_t BackupAgencyFor(int32_t type, int32_t region) {
     if (type < 0 || type >= kBkTypeCount) return 0;
     if (region < 0 || region >= kBkRegionCount) region = kBkRegCity;
     return kBackupMatrix[type][region];
+}
+// B-7 (EXTENDED-SCAN X-12): backup.xml's StatePatrol carries a
+// <HIGHWAY><Agency>sahp</Agency></HIGHWAY> element — "Override
+// for highways in the game, as they do not have their own
+// zone" — which the port dropped (region resolution was
+// zone-name only, so the override could never fire). Pure seam:
+// on a highway the StatePatrol agency is SAHP whatever the
+// zone's region says; every other type, and every off-highway
+// request, keeps the matrix answer. All request paths resolve
+// through BackupResolveAgency below, so the override applies
+// at the one seam for every unit type.
+constexpr int32_t kBkHighwayAgency = 2; // "sahp" (kAgencies order)
+int32_t BackupAgencyHighway(int32_t type, int32_t agency,
+                            bool highway) {
+    if (highway && type == kBkStatePatrol) return kBkHighwayAgency;
+    return agency;
+}
+// Is the point on a highway node? The closest vehicle node's
+// property flags carry VNP_HIGHWAY = 64 (dev_ng
+// commands_path.sch, VEHICLE_NODE_PROPERTIES). Probe-gated
+// like every backup native: no probe, no override.
+bool BackupPointOnHighway(float x, float y, float z) {
+    ProbeBackupNatives();
+    if (!g_bkn.nodeHead || !g_bkn.nodeProps) return false;
+    Vector3 node;
+    float heading = 0.0f;
+    if (!PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+            MakeVec(x, y, z), &node, &heading, 1, 3.0f, 0.0f))
+        return false;
+    int32_t density = 0, flags = 0;
+    if (!PATH::GET_VEHICLE_NODE_PROPERTIES(node, &density, &flags))
+        return false;
+    return (flags & 64) != 0;
+}
+// The one agency resolution every request path uses: matrix
+// first, highway override at the same seam.
+int32_t BackupResolveAgency(int32_t type, int32_t region, bool highway) {
+    return BackupAgencyHighway(type, BackupAgencyFor(type, region),
+                               highway);
 }
 bool BackupTypeFlag(int32_t type, int32_t bit) {
     if (type < 0 || type >= kBkTypeCount) return false;
@@ -544,8 +726,34 @@ bool BackupIsFreemodePed(uint32_t model) {
     return model == 0x705E61F2u ||  // mp_m_freemode_01
            model == 0x9C9EFFD8u;    // mp_f_freemode_01
 }
+// True when the agency's loadouts name at least one
+// non-freemode ped — an NPC officer roster the BackupPickPed
+// intersection can match against. Three agencies in agency.xml
+// (LSPD, NOOSE, NOOSE ASU) staff their loadouts with ONLY the
+// freemode pair: those lists dress the PLAYER's character in
+// the locker, they are not an NPC roster. Intersecting a
+// division pool against them empties the pool completely, and
+// the loadout-0 fallback — all freemode, all excluded by the
+// rule above — cannot rescue it, so every non-service unit
+// those agencies answer for denied as "no officer staffed"
+// (downtown LSPD patrol + K9 on hardware, 2026-11-14). For
+// such an agency the intersection term is vacuous: the PR
+// division pool is the staffing intent and stands as written.
+// An out-of-range agency keeps the intersection (returns
+// true), so the guard changes nothing off the known map.
+bool BackupAgencyHasNpcRoster(int32_t agency) {
+    if (agency < 0 || agency >= 16) return true;
+    const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
+    for (int32_t l = 0; l < def.count; ++l)
+        for (int32_t p = 0; p < def.items[l].pedCount; ++p)
+            if (!BackupIsFreemodePed(def.items[l].peds[p].model))
+                return true;
+    return false;
+}
 // The unit's officer model: PR ped pool weighted, intersected
-// with the agency's loadout peds; fallback = loadout 0's peds.
+// with the agency's loadout peds where the agency keeps an NPC
+// roster (BackupAgencyHasNpcRoster); fallback = loadout 0's
+// peds.
 bool BackupPickPed(int32_t type, int32_t region, int32_t agency,
                    int32_t roll, uint32_t& modelOut) {
     const BackupDivDef& div = kBackupDivs[type][region];
@@ -555,7 +763,11 @@ bool BackupPickPed(int32_t type, int32_t region, int32_t agency,
     for (int32_t i = 0; i < 3; ++i) {
         if (!div.pedModel[i]) continue;
         if (BackupIsFreemodePed(div.pedModel[i])) continue;
-        bool inLoadout = false;
+        // Seeded true when the agency has no NPC roster to
+        // intersect against (BackupAgencyHasNpcRoster): the
+        // pool entry then stands on its own merits, exactly
+        // as a service type's entry does below.
+        bool inLoadout = !BackupAgencyHasNpcRoster(agency);
         if (agency >= 0 && agency < 16) {
             const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
             for (int32_t l = 0; l < def.count && !inLoadout; ++l)
@@ -596,22 +808,156 @@ bool BackupPickPed(int32_t type, int32_t region, int32_t agency,
     }
     return false;
 }
-// Arm an officer from his agency loadout (the FinishDutyOn
-// inventory application, per ped), plus PR's long-gun roll for
-// patrol types (their DefaultRegions divisions carry LongGuns
-// at 67 carbine / 33 shotgun; issued at 50%).
-void BackupArmOfficer(Ped officer, int32_t agency, int32_t type) {
-    int32_t invIdx = ResolveInventory(agency, 0);
-    if (agency >= 0 && agency < 16) {
-        const uint32_t model =
-            uint32_t(ENTITY::GET_ENTITY_MODEL(officer));
-        const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
+// --- B5 crew picks (EXTENDED-SCAN X-12) ----------------------
+// One loadout entry is picked per unit and binds vehicle +
+// peds + inventory + crew size together, the way PC crews a
+// unit from one template. The pick preserves the shipped
+// resolution order: the unit's vehicle (already picked from
+// the region division pool) selects the FIRST loadout, in
+// agency order, whose vehicle list holds it — the same scan
+// the shipped vehicle fallback runs — and loadout 0, the
+// shipped ped/inventory fallback home, answers when no
+// loadout holds the vehicle.
+int32_t BackupPickLoadout(int32_t agency, uint32_t vehModel) {
+    if (agency < 0 || agency >= 16) return -1;
+    const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
+    if (vehModel != 0) {
         for (int32_t l = 0; l < def.count; ++l)
-            for (int32_t p = 0; p < def.items[l].pedCount; ++p)
-                if (def.items[l].peds[p].model == model &&
-                    def.items[l].peds[p].inventory >= 0)
-                    invIdx = def.items[l].peds[p].inventory;
+            for (int32_t v = 0; v < def.items[l].vehicleCount; ++v)
+                if (def.items[l].vehicles[v] == vehModel) return l;
     }
+    return def.count > 0 ? 0 : -1;
+}
+// Crew size from the picked loadout's NumPeds (B-2): a
+// uniform roll in [min, max], clamped to the 4-officer crew
+// the unit record holds. The spawn seat cap applies on top.
+int32_t BackupCrewSizeRoll(int32_t agency, int32_t loadoutIdx,
+                           int32_t roll) {
+    if (agency < 0 || agency >= 16 || loadoutIdx < 0) return 1;
+    const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
+    if (loadoutIdx >= def.count) return 1;
+    const LoadoutDef& lo = def.items[loadoutIdx];
+    int32_t mn = lo.numPedsMin, mx = lo.numPedsMax;
+    if (mn < 1) mn = 1;
+    if (mx < mn) mx = mn;
+    if (mn > 4) mn = 4;
+    if (mx > 4) mx = 4;
+    const int32_t span = mx - mn + 1;
+    int32_t r = roll % span;
+    if (r < 0) r += span;
+    return mn + r;
+}
+constexpr int32_t kBkMaxLoadoutPeds = 16;
+// Entry weights under the agency.xml chance rule: when any
+// entry of the loadout carries a chance, chances are the
+// weights (an entry without one weighs 0); when none does,
+// every entry weighs 1 (equal shares).
+void BackupEntryWeights(const LoadoutDef& lo, int32_t* wOut) {
+    bool any = false;
+    const int32_t n = lo.pedCount < kBkMaxLoadoutPeds
+                          ? lo.pedCount
+                          : kBkMaxLoadoutPeds;
+    for (int32_t p = 0; p < n; ++p)
+        if (lo.peds[p].chance > 0) any = true;
+    for (int32_t p = 0; p < n; ++p)
+        wOut[p] = any ? lo.peds[p].chance : 1;
+}
+bool BackupModelInDivPool(int32_t type, int32_t region,
+                          uint32_t model) {
+    const BackupDivDef& div = kBackupDivs[type][region];
+    for (int32_t i = 0; i < 3; ++i)
+        if (div.pedModel[i] == model) return true;
+    return false;
+}
+// Per-seat crew pick (B-1): each seat rolls its OWN entry, so
+// two officers of one unit are individuals, not twins. The
+// seat's inventory binds to its entry (B-3).
+bool BackupPickCrewSeat(int32_t type, int32_t region,
+                        int32_t agency, int32_t loadoutIdx,
+                        int32_t roll, uint32_t& modelOut,
+                        int32_t& invOut) {
+    const LoadoutDef* lo = nullptr;
+    if (agency >= 0 && agency < 16) {
+        const AgencyLoadoutsDef& def = kAgencyLoadouts[agency];
+        if (loadoutIdx >= 0 && loadoutIdx < def.count)
+            lo = &def.items[loadoutIdx];
+    }
+    if (lo) {
+        // (a) The loadout's own entries that the region pool
+        // also fields, weighed by entry chance.
+        int32_t idx[kBkMaxLoadoutPeds];
+        int32_t w[kBkMaxLoadoutPeds];
+        int32_t allW[kBkMaxLoadoutPeds];
+        BackupEntryWeights(*lo, allW);
+        int32_t m = 0;
+        for (int32_t p = 0; p < lo->pedCount && p < kBkMaxLoadoutPeds;
+             ++p) {
+            if (BackupIsFreemodePed(lo->peds[p].model)) continue;
+            if (!BackupModelInDivPool(type, region,
+                                      lo->peds[p].model))
+                continue;
+            idx[m] = p;
+            w[m] = allW[p];
+            ++m;
+        }
+        if (m > 0) {
+            const int32_t pick = BackupWeightedPick(w, m, roll);
+            if (pick >= 0) {
+                const LoadoutPedDef& e = lo->peds[idx[pick]];
+                modelOut = e.model;
+                invOut = e.inventory >= 0
+                             ? e.inventory
+                             : ResolveInventory(agency, loadoutIdx);
+                return true;
+            }
+        }
+    }
+    // (b) The shipped staffing pick (division pool, loadout-0
+    // fallback — the 2026-11-14 staffing fix lives there);
+    // the officer's inventory binds back into the picked
+    // loadout: the entry for his model, weighed by chance
+    // when the loadout splits a model across inventories
+    // (patrol vs patrol_stun), else the loadout resolution.
+    uint32_t model = 0;
+    if (!BackupPickPed(type, region, agency, roll, model))
+        return false;
+    modelOut = model;
+    invOut = -1;
+    if (lo) {
+        int32_t idx[kBkMaxLoadoutPeds];
+        int32_t w[kBkMaxLoadoutPeds];
+        int32_t allW[kBkMaxLoadoutPeds];
+        BackupEntryWeights(*lo, allW);
+        int32_t m = 0;
+        for (int32_t p = 0; p < lo->pedCount && p < kBkMaxLoadoutPeds;
+             ++p) {
+            if (lo->peds[p].model != model) continue;
+            if (lo->peds[p].inventory < 0) continue;
+            idx[m] = p;
+            w[m] = allW[p];
+            ++m;
+        }
+        if (m > 0) {
+            const int32_t pick = BackupWeightedPick(w, m, roll);
+            if (pick >= 0) invOut = lo->peds[idx[pick]].inventory;
+        }
+    }
+    if (invOut < 0)
+        invOut = ResolveInventory(agency,
+                                  loadoutIdx >= 0 ? loadoutIdx : 0);
+    return true;
+}
+// Arm an officer from HIS OWN loadout entry's inventory
+// (B-3/B-5): the inventory index was resolved at pick time by
+// BackupPickCrewSeat — the entry's inventory where the entry
+// names one, else the picked loadout's resolution, else the
+// agency default. The old model-match scan across every
+// loadout (last match wins) and the independent patrol long-
+// gun dice are gone: a unit's weapons are its loadout's
+// weapons, nothing re-derived at spawn.
+void BackupArmOfficer(Ped officer, int32_t agency, int32_t invIdx) {
+    if (invIdx < 0 || invIdx >= kInventoryCount)
+        invIdx = ResolveInventory(agency, 0);
     const InventoryDef& inv = kInventories[invIdx];
     for (int i = 0; i < inv.weaponCount; ++i) {
         const InvWeaponDef& w = inv.weapons[i];
@@ -625,16 +971,6 @@ void BackupArmOfficer(Ped officer, int32_t agency, int32_t type) {
         WEAPON::GIVE_WEAPON_TO_PED(officer, inv.stunWeapon, 100,
                                    false, false);
     PED::SET_PED_ARMOUR(officer, inv.armor > 0 ? inv.armor : 100);
-    if (type == kBkLocalPatrol || type == kBkStatePatrol ||
-        type == kBkK9 || type == kBkBike) {
-        if (CalloutRand(0, 100) < 50) {
-            const uint32_t gun =
-                CalloutRand(0, 100) < 67 ? 0x83BF0278u   // CARBINE
-                                         : 0x1D073A89u;  // PUMPSHOTGUN
-            WEAPON::GIVE_WEAPON_TO_PED(officer, gun, 240, false,
-                                       false);
-        }
-    }
     PED::SET_PED_RELATIONSHIP_GROUP_HASH(officer,
                                          int32_t(kRelGroupCop));
     if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(officer, true);
@@ -841,8 +1177,7 @@ float BackupModelLength(uint32_t model) {
 // a park point can claim one — Enroute (assigned at spawn)
 // and OnScene (parked on it); a Loading unit has none yet and
 // a Leaving unit's point is stale history. The computing
-// unit's own slot never claims against itself (the
-// post-pursuit revert recomputes its point in place).
+// unit's own slot never claims against itself.
 bool BackupParkPointClaimed(int32_t selfSlot, float x, float y) {
     for (int32_t i = 0; i < kBkSlotCount; ++i) {
         if (i == selfSlot) continue;
@@ -1024,8 +1359,8 @@ void BackupFreeUnit(int32_t slot) {
     BackupUnit& u = g_bk.units[slot];
     if (!u.used) return;
     if (u.blip) StopRemoveBlip(u.blip);
-    Ped crew[3] = {u.driver, u.pax, u.dog};
-    for (int32_t i = 0; i < 3; ++i) {
+    Ped crew[5] = {u.driver, u.pax, u.xcrew[0], u.xcrew[1], u.dog};
+    for (int32_t i = 0; i < 5; ++i) {
         Ped p = crew[i];
         if (!p || !ENTITY::DOES_ENTITY_EXIST(p)) continue;
         if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(p);
@@ -1040,13 +1375,36 @@ void BackupFreeUnit(int32_t slot) {
     }
     if (u.vehModel) STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(u.vehModel);
     if (u.pedModel) STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(u.pedModel);
-    // The K9 shepherd model, requested per K9 request in
+    // B5: the extra seats' models were each requested once at
+    // request time (distinct models only); release each once.
+    // crewModel[0] IS pedModel and crewModel[1] pairs below
+    // only when it differs from every earlier seat's model.
+    for (int32_t ord = 1; ord < 4; ++ord) {
+        const uint32_t m = u.crewModel[ord];
+        if (!m || m == u.pedModel) continue;
+        bool dup = false;
+        for (int32_t k = 1; k < ord; ++k)
+            if (u.crewModel[k] == m) dup = true;
+        if (!dup) STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(m);
+    }
+    // The K9 dog model, requested per K9 request in
     // BackupRequestUnitImpl, pairs here (audit D-F07): every
     // K9 exit — staging timeout, dismissal release, crew down,
     // teardown — funnels through this free, so the dog model
-    // is released exactly once per request.
+    // is released exactly once per request. B-9: the model is
+    // the division's own dog now (u.dogModel), shepherd where
+    // the set names none.
     if (u.type == kBkK9 || u.dog)
-        STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(0x431FC24Cu);
+        STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(
+            u.dogModel ? u.dogModel : 0x431FC24Cu);
+    // Batch 2 B-7: the coroner camera prop goes with the unit
+    // (a crew wiped out mid-photo must not strand it).
+    if (u.corCam) {
+        Object o = u.corCam;
+        u.corCam = 0;
+        ProbeEmsNatives();
+        if (g_emsn.deleteObj) ENTITY::DELETE_OBJECT(&o);
+    }
     BackupLog("free", u.type, slot);
     u = BackupUnit();
 }
@@ -1109,7 +1467,19 @@ int32_t BackupRequestUnitImpl(int32_t type, int32_t code,
     const int32_t region =
         useAnchor ? BackupRegionAt(ax, ay, az)
                   : BackupPlayerRegion(ped);
-    const int32_t agency = BackupAgencyFor(type, region);
+    // B-7: the highway override resolves at this same seam for
+    // every request path — probed at the anchor point for an
+    // anchored request, at the officer for a plain one.
+    float anx = ax, any = ay, anz = az;
+    if (!useAnchor) {
+        Vector3 pp0 = ENTITY::GET_ENTITY_COORDS(ped, true);
+        anx = pp0.x;
+        any = pp0.y;
+        anz = pp0.z;
+    }
+    const bool highway =
+        type == kBkStatePatrol && BackupPointOnHighway(anx, any, anz);
+    const int32_t agency = BackupResolveAgency(type, region, highway);
     const int32_t roll = CalloutRand(0, 100000);
     uint32_t vehModel = 0;
     int32_t paxChance = 0;
@@ -1122,16 +1492,49 @@ int32_t BackupRequestUnitImpl(int32_t type, int32_t code,
             BackupDenyFeed(type, "no vehicle staffed in this region");
         return -1;
     }
-    uint32_t pedModel = 0;
-    if (!BackupPickPed(type, region, agency, CalloutRand(0, 100000),
-                       pedModel)) {
-        // Staffing: the officer pool intersection AND the
-        // loadout-0 fallback scan (freemode pair excluded)
-        // both came up empty.
-        if (!quietDeny)
-            BackupDenyFeed(type, "no officer staffed in this region");
-        return -1;
+    // B5 (X-12): one loadout entry binds the unit (B-3), the
+    // crew size rolls from its NumPeds (B-2), and every seat
+    // picks its own officer from it (B-1).
+    const int32_t loadoutIdx = BackupPickLoadout(agency, vehModel);
+    int32_t crewN;
+    if (type == kBkK9) {
+        // PR's K9 divisions are handler-solo: the picked
+        // vehicle's pax_chance (0 in every PR K9 set) keeps
+        // its shipped say.
+        crewN = (paxChance > 0 && CalloutRand(0, 100) < paxChance)
+                    ? 2
+                    : 1;
+    } else if (type == kBkBike) {
+        crewN = 1; // a bike has no second seat (PC Motor 1-1)
+    } else if (loadoutIdx >= 0) {
+        crewN = BackupCrewSizeRoll(agency, loadoutIdx,
+                                   CalloutRand(0, 100000));
+    } else {
+        crewN = (!BackupIsAirType(type) && paxChance > 0 &&
+                 CalloutRand(0, 100) < paxChance)
+                    ? 2
+                    : 1;
     }
+    uint32_t crewModel[4] = {};
+    int32_t crewInv[4] = {};
+    for (int32_t ord = 0; ord < crewN; ++ord) {
+        if (!BackupPickCrewSeat(type, region, agency, loadoutIdx,
+                                CalloutRand(0, 100000),
+                                crewModel[ord], crewInv[ord])) {
+            if (ord == 0) {
+                // Staffing: the officer pool intersection AND
+                // the loadout-0 fallback scan (freemode pair
+                // excluded) both came up empty.
+                if (!quietDeny)
+                    BackupDenyFeed(
+                        type, "no officer staffed in this region");
+                return -1;
+            }
+            crewN = ord; // a later seat truncates; the unit answers
+            break;
+        }
+    }
+    const uint32_t pedModel = crewModel[0];
     BackupUnit& u = g_bk.units[slot];
     u = BackupUnit();
     u.used = true;
@@ -1142,6 +1545,20 @@ int32_t BackupRequestUnitImpl(int32_t type, int32_t code,
     u.region = region;
     u.vehModel = vehModel;
     u.pedModel = pedModel;
+    // B5: the crew as picked above rides the unit record.
+    u.crewN = crewN;
+    u.loadoutIdx = loadoutIdx;
+    for (int32_t ord = 0; ord < 4; ++ord) {
+        u.crewModel[ord] = crewModel[ord];
+        u.crewInv[ord] = crewInv[ord];
+    }
+    if (type == kBkK9) {
+        // B-9: the division's own dog (PR k9_model); the
+        // shepherd is the documented default where a set
+        // names none.
+        const uint32_t dm = kBackupDivs[type][region].dogModel;
+        u.dogModel = dm ? dm : 0x431FC24Cu;
+    }
     u.pursuit = pursuit;
     u.roadblock = roadblock;
     if (roadblock) {
@@ -1190,10 +1607,10 @@ int32_t BackupRequestUnitImpl(int32_t type, int32_t code,
         }
         u.stopSlot = q;
     }
-    // Pax (patch B4): the chosen vehicle's pax_chance decides
-    // whether a second officer rides along. Bike + air never.
-    u.wantPax = type != kBkBike && !BackupIsAirType(type) &&
-                paxChance > 0 && CalloutRand(0, 100) < paxChance;
+    // Pax: B5 derives the second officer from the crew pick
+    // itself — wantPax now simply records that the unit fields
+    // more than its driver.
+    u.wantPax = crewN > 1;
     if (useAnchor) {
         u.ax = ax;
         u.ay = ay;
@@ -1211,7 +1628,18 @@ int32_t BackupRequestUnitImpl(int32_t type, int32_t code,
     u.deadline = now + 6000;
     STREAMING::REQUEST_MODEL(vehModel);
     STREAMING::REQUEST_MODEL(pedModel);
-    if (type == kBkK9) STREAMING::REQUEST_MODEL(0x431FC24Cu);
+    // B5: each DISTINCT extra-seat model is requested once;
+    // BackupFreeUnit releases in the same pairing.
+    for (int32_t ord = 1; ord < crewN; ++ord) {
+        const uint32_t m = crewModel[ord];
+        bool dup = (m == pedModel);
+        for (int32_t k = 1; k < ord && !dup; ++k)
+            if (crewModel[k] == m) dup = true;
+        if (!dup) STREAMING::REQUEST_MODEL(m);
+    }
+    if (type == kBkK9)
+        STREAMING::REQUEST_MODEL(u.dogModel ? u.dogModel
+                                            : 0x431FC24Cu);
     StrBuf msg;
     msg.Add("Backup: ");
     msg.Add(kBackupTypeNames[type]);
@@ -1281,6 +1709,32 @@ Vector3 BackupPursuitLeadPoint(const Vector3& tp, float suspectH,
     return MakeVec(tp.x + DoorSin(rad) * lead,
                    tp.y + DoorCos(rad) * lead, tp.z);
 }
+// A backup unit's blip face by type (blip variety, 2026-11-14 —
+// docs/BLIP-VARIETY-PROPOSAL.md Part C, with StarkillerVv's
+// amendments: police-car rows wear 42, helicopter rows 15).
+// The type is in the icon where the catalogue carries one;
+// the blue family marks law enforcement, services wear their
+// own. No dog sprite exists — K9 wears the handler's
+// officer-on-foot icon. An out-of-range type keeps the shipped
+// face (dot, blue).
+void BackupUnitBlipFace(int32_t type, int32_t& sprite,
+                        int32_t& colour) {
+    switch (type) {
+        case kBkLocalPatrol: sprite = 42;  colour = 3;  break; // POLICE_CHASE
+        case kBkStatePatrol: sprite = 42;  colour = 53; break; // colour split
+        case kBkLocalSWAT:   sprite = 128; colour = 3;  break; // GANG_COPS
+        case kBkNooseSWAT:   sprite = 235; colour = 54; break; // SHIELD_COPS
+        case kBkK9:          sprite = 56;  colour = 3;  break; // COP_PATROL
+        case kBkBike:        sprite = 42;  colour = 3;  break; // shares Patrol
+        case kBkLocalAir:    sprite = 15;  colour = 3;  break; // POLICE_HELI_SPIN
+        case kBkNooseAir:    sprite = 422; colour = 54; break; // PLAYER_HELI
+        case kBkAmbulance:   sprite = 61;  colour = 4;  break; // HOSPITAL
+        case kBkFiretruck:   sprite = 39;  colour = 51; break; // FIRE
+        case kBkCoroner:     sprite = 274; colour = 55; break; // DEAD
+        default:             sprite = 1;   colour = 3;  break;
+    }
+}
+
 // Create the unit's entities and set it rolling (called when the
 // staged models land).
 void BackupSpawnUnit(int32_t slot) {
@@ -1395,37 +1849,53 @@ void BackupSpawnUnit(int32_t slot) {
     int32_t pedType = 6; // PEDTYPE_COP
     if (u.type == kBkAmbulance || u.type == kBkCoroner) pedType = 20;
     if (u.type == kBkFiretruck) pedType = 21;
-    Ped drv = PED::CREATE_PED_INSIDE_VEHICLE(veh, pedType, u.pedModel,
-                                             -1, false, false);
-    if (!drv) {
-        BackupFeedUnit(u, "unavailable - unit stood down");
-        BackupFreeUnit(slot);
-        return;
-    }
-    u.driver = drv;
-    if (g_p2n.mission) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(drv, true,
-                                                            true);
-    // Vanilla dress (2026-10-19): pin the model's default
-    // uniform deterministically instead of engine spawn dress.
-    PED::SET_PED_DEFAULT_COMPONENT_VARIATION(drv);
-    BackupArmOfficer(drv, u.agency, u.type);
-    if (u.wantPax) {
-        Ped px = PED::CREATE_PED_INSIDE_VEHICLE(veh, pedType,
-                                                u.pedModel, 0, false,
-                                                false);
-        if (px) {
-            u.pax = px;
-            if (g_p2n.mission)
-                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(px, true, true);
-            PED::SET_PED_DEFAULT_COMPONENT_VARIATION(px);
-            BackupArmOfficer(px, u.agency, u.type);
+    // B5: the crew spawns per seat from the per-seat pick —
+    // each officer his own model and his own entry's
+    // inventory. The count caps at the vehicle's real seats
+    // (driver + GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS; the
+    // probe failing keeps the pre-B5 cap of 2).
+    ProbeBackupNatives();
+    int32_t seats = 2;
+    if (g_bkn.maxPax)
+        seats = VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(veh) +
+                1;
+    int32_t nCrew = u.crewN;
+    if (nCrew < 1) nCrew = 1;
+    if (nCrew > 4) nCrew = 4;
+    if (nCrew > seats) nCrew = seats;
+    for (int32_t ord = 0; ord < nCrew; ++ord) {
+        const uint32_t model =
+            u.crewModel[ord] ? u.crewModel[ord] : u.pedModel;
+        Ped o = PED::CREATE_PED_INSIDE_VEHICLE(veh, pedType, model,
+                                               ord - 1, false,
+                                               false);
+        if (!o) {
+            if (ord == 0) {
+                BackupFeedUnit(u, "unavailable - unit stood down");
+                BackupFreeUnit(slot);
+                return;
+            }
+            break; // a later seat refused: the unit still answers
         }
+        BackupUnitSetOfficer(u, ord, o);
+        if (g_p2n.mission)
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, true, true);
+        // Vanilla dress (2026-10-19): pin the model's default
+        // uniform deterministically instead of engine spawn
+        // dress — applied per officer, independently (B-1).
+        PED::SET_PED_DEFAULT_COMPONENT_VARIATION(o);
+        BackupArmOfficer(o, u.agency, u.crewInv[ord]);
     }
     if (g_sn.blipAdd) {
         u.blip = HUD::ADD_BLIP_FOR_ENTITY(veh);
         if (u.blip) BlipGraveyardForget(u.blip);
-        if (u.blip && g_sn.blipColour)
-            HUD::SET_BLIP_COLOUR(u.blip, 3);
+        if (u.blip) {
+            int32_t sprite = 1, colour = 3;
+            BackupUnitBlipFace(u.type, sprite, colour);
+            BlipSetSprite(u.blip, sprite);
+            if (g_sn.blipColour)
+                HUD::SET_BLIP_COLOUR(u.blip, colour);
+        }
     }
     const int32_t now = MISC::GET_GAME_TIMER();
     u.stageAt = now;
@@ -1435,7 +1905,7 @@ void BackupSpawnUnit(int32_t slot) {
         if (g_bkn.heliMission) {
             // MISSION_CIRCLE (9) over the anchor; targetReachedDist
             // doubles as the hover distance for CIRCLE.
-            TASK::TASK_HELI_MISSION(drv, veh, 0, 0,
+            TASK::TASK_HELI_MISSION(u.driver, veh, 0, 0,
                                     MakeVec(u.ax, u.ay, u.az), 9,
                                     40.0f, 55.0f, u.ah, 45, 30, -1.0f,
                                     0);
@@ -1505,7 +1975,7 @@ void BackupSpawnUnit(int32_t slot) {
         Vector3 lead = BackupPursuitLeadPoint(
             tp, ENTITY::GET_ENTITY_HEADING(g_bk.pursuitVeh),
             ENTITY::GET_ENTITY_SPEED(g_bk.pursuitVeh), spawn);
-        TASK::TASK_VEHICLE_DRIVE_TO_COORD(drv, veh, lead, 32.0f,
+        TASK::TASK_VEHICLE_DRIVE_TO_COORD(u.driver, veh, lead, 32.0f,
                                           0, int32_t(u.vehModel),
                                           786468, 8.0f, 1.0f);
     } else if (g_sn.driveToCoord) {
@@ -1522,7 +1992,7 @@ void BackupSpawnUnit(int32_t slot) {
         // arrival radius + stall creep below match the tight
         // radius; non-stop arrivals keep 6.0 m byte-for-byte.
         const float radius = u.stopCtx ? 1.0f : 6.0f;
-        TASK::TASK_VEHICLE_DRIVE_TO_COORD(drv, veh, park, speed, 0,
+        TASK::TASK_VEHICLE_DRIVE_TO_COORD(u.driver, veh, park, speed, 0,
                                           int32_t(u.vehModel), mode,
                                           radius, 1.0f);
     }
@@ -1566,17 +2036,19 @@ void BackupDeployUnit(int32_t slot) {
         if (dx * dx + dy * dy < 3.0f * 3.0f)
             ENTITY::SET_ENTITY_HEADING(u.veh, u.parkH);
     }
-    Ped crew[2] = {u.driver, u.pax};
-    for (int32_t i = 0; i < 2; ++i) {
-        Ped p = crew[i];
+    for (int32_t ord = 0; ord < 4; ++ord) {
+        Ped p = BackupUnitOfficer(u, ord);
         if (!p) continue;
         if (g_sn.leaveVeh) TASK::TASK_LEAVE_VEHICLE(p, u.veh, 0);
     }
     // The K9 dog rides in the back and comes out with the crew.
     if (u.type == kBkK9 && !u.dog) {
         Vector3 vp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
-        Ped dog = PED::CREATE_PED(28, 0x431FC24Cu, vp, u.parkH, false,
-                                  false);
+        // B-9: the division's own dog model, not a fixed breed.
+        Ped dog = PED::CREATE_PED(28,
+                                  u.dogModel ? u.dogModel
+                                             : 0x431FC24Cu,
+                                  vp, u.parkH, false, false);
         if (dog) {
             u.dog = dog;
             if (g_p2n.mission)
@@ -1635,9 +2107,17 @@ void BackupDeployUnit(int32_t slot) {
     }
 }
 // Send a unit home: crew back in, drive off, release at range.
+// Batch 2 (BF5, B-23): the pursuit-end revert's tactic
+// restore moves here, the dismiss funnel — a dismissed
+// unit's driver never keeps a pursuit tactic profile into
+// ambient life (the profile was latched by
+// BackupTacticApply during the hunt). Defined below with
+// the tactic machinery.
+void BackupTacticRestore(BackupUnit& u);
 void BackupDismissUnit(int32_t slot, bool announce) {
     BackupUnit& u = g_bk.units[slot];
     if (!u.used || u.state == kBkLeaving) return;
+    BackupTacticRestore(u);
     if (u.sirenOn && g_p2n.setSiren && u.veh) {
         VEHICLE::SET_VEHICLE_SIREN(u.veh, false);
         u.sirenOn = false;
@@ -1709,12 +2189,18 @@ void BackupOnStopEnd(int32_t why) {
     }
     BackupDismissStopUnits(stamp);
 }
+// Batch 2 (BF2, B-5): the felony stop's own flag, read-only
+// outside this file — the stop's occupant handling stands
+// down while the felony stop owns the occupants, and the
+// seized-vehicle wander never arms under it.
+bool BackupFelonyActive() { return g_bk.felonyActive; }
 // The stop escalated into a pursuit (PursuitStartFromStop,
 // after the latch took): the stop's units are NOT dismissed —
 // their context transfers to the pursuit through the seam's own
 // flag. Enroute units hunt from the next supervision beat; on
-// PursuitFinish they revert to normal units exactly like every
-// seam unit, and the pursuit's caps treat them as its own.
+// PursuitFinish they are dismissed exactly like every seam
+// unit (Batch 2, BF5 B-23), and the pursuit's caps treat them
+// as its own.
 void BackupStopTransferToPursuit() {
     if (!g_bk.stopEndPendingAt) return;
     const int32_t stamp = g_bk.stopEndStamp;
@@ -1737,6 +2223,8 @@ void BackupTeardownAll() {
     // the model was already released at the spawn.
     if (g_bk.partnerStage == 1)
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_bk.partnerModel);
+    StopRemoveBlip(g_bk.partnerBlip); // blip variety: his mark
+                                      // never outlives the teardown
     g_bk.partnerOn = false;
     g_bk.partnerStage = 0;
     if (g_bk.partnerPed &&
@@ -1751,6 +2239,7 @@ void BackupTeardownAll() {
     g_bk.felonyActive = false;
     g_bk.felonyStage = 0;
     g_bk.k9Busy = false;
+    g_bk.k9ArrestPending = false;
     g_bk.suggLive = false;
     g_bk.pursuitActive = false;
     g_bk.pursuitPed = 0;
@@ -1805,6 +2294,145 @@ void BackupOfficerAssist(Ped officer, Ped playerPed,
     (void)now;
 }
 // Walk an out officer to his guard point, then post the guard.
+// Batch 2 (BF5, B-10): the guard post, re-based per beat
+// to a PERSON instead of the deploy-time midpoint — the
+// partner's per-beat position selection (BackupPartnerTick:
+// nearest custody ped within 20 m, recomputed every beat)
+// lifted into the registry. The pure halves are factored
+// below so the boot battery pins their boundaries; the
+// scan itself mirrors the partner's (same eligible set,
+// same 20 m bound, strict < keeps the earliest slot on
+// an exact tie) with one deliberate line added: a dead
+// custody ped is never a guard target.
+constexpr float kBkGuardSuspectRange = 20.0f; // the partner's bound
+constexpr float kBkGuardAnchorStale = 25.0f;  // the scene moved on
+constexpr float kBkGuardWatchDist = 10.0f;   // UB's Watch position
+// The fallback order, factored pure. 0 = guard the nearest
+// live custody ped (a suspect is live within range); 1 =
+// the officer's watch position (no suspect, and the officer
+// has moved off the stored anchor, so the midpoint would
+// leave the unit guarding empty ground); 2 = the shipped
+// static midpoint (officer still at the scene).
+int32_t BackupGuardFallbackLevel(bool hasSuspect,
+                                 float officerAnchorDist) {
+    if (hasSuspect) return 0;
+    if (officerAnchorDist > kBkGuardAnchorStale) return 1;
+    return 2;
+}
+// The 10 m watch position (UB's idiom): from the officer
+// toward the unit's vehicle — the unit posts between the
+// officer and his car — falling back to the officer's
+// facing when the vehicle is gone or on top of him.
+void BackupGuardWatchPoint(float ox, float oy, float oh, float vx,
+                           float vy, bool hasVeh, float& gx,
+                           float& gy) {
+    float dx = vx - ox, dy = vy - oy;
+    const float len = DoorSqrt(dx * dx + dy * dy);
+    if (hasVeh && len > 1.0f) {
+        gx = ox + dx / len * kBkGuardWatchDist;
+        gy = oy + dy / len * kBkGuardWatchDist;
+        return;
+    }
+    const float rad = oh * 0.017453292f;
+    gx = ox + DoorCos(rad) * kBkGuardWatchDist;
+    gy = oy - DoorSin(rad) * kBkGuardWatchDist;
+}
+// A guard-target candidate: the scan's live row (ped,
+// position, live = entry live + exists + not dead).
+struct BackupGuardCand {
+    Ped ped;
+    float x, y, z;
+    bool live;
+};
+// Pure: the nearest live candidate within range of
+// (px, py); strict < keeps the earliest on an exact tie
+// (the partner's rule); -1 when none is in range.
+int32_t BackupGuardNearestIdx(const BackupGuardCand* c, int32_t n,
+                              float px, float py, float range) {
+    int32_t best = -1;
+    float bestD2 = range * range;
+    for (int32_t i = 0; i < n; ++i) {
+        if (!c[i].live) continue;
+        const float dx = c[i].x - px, dy = c[i].y - py;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+            bestD2 = d2;
+            best = i;
+        }
+    }
+    return best;
+}
+// The per-beat guard post for an on-scene ground unit
+// (outputs: point + the heading the pax flanks wrap
+// around). The stored midpoint (u.guardX..Z, u.ah) is
+// never overwritten here — it stays the level-2 fallback
+// source and the service work point. The driver and the
+// pax read the same fresh post, so the whole unit
+// re-bases together; the shipped 8 m drag band inside
+// BackupOfficerGuard is the hysteresis — an officer
+// already guarding holds his post until the fresh point
+// drags him past it, then re-walks.
+void BackupGuardPost(BackupUnit& u, Ped playerPed, float& gx,
+                     float& gy, float& gz, float& gh) {
+    gx = u.guardX;
+    gy = u.guardY;
+    gz = u.guardZ;
+    gh = u.ah;
+    if (!playerPed || !ENTITY::DOES_ENTITY_EXIST(playerPed))
+        return;
+    Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed, true);
+    BackupGuardCand cands[kCustodyCap];
+    int32_t cn = 0;
+    for (int32_t i = 0; i < kCustodyCap; ++i) {
+        const CustodyEntry& e = g_custody[i];
+        Ped cp = e.ped;
+        const bool live =
+            e.state != kCustFree && cp &&
+            ENTITY::DOES_ENTITY_EXIST(cp) &&
+            !ENTITY::IS_ENTITY_DEAD(cp, false);
+        if (!live) continue;
+        Vector3 cp2 = ENTITY::GET_ENTITY_COORDS(cp, true);
+        cands[cn].ped = cp;
+        cands[cn].x = cp2.x;
+        cands[cn].y = cp2.y;
+        cands[cn].z = cp2.z;
+        cands[cn].live = true;
+        ++cn;
+    }
+    const int32_t pick = BackupGuardNearestIdx(
+        cands, cn, pp.x, pp.y, kBkGuardSuspectRange);
+    if (pick >= 0) {
+        // Level 0: beside the suspect — the partner's own
+        // offset (1.2 m in world X), flanks around his
+        // heading.
+        gx = cands[pick].x + 1.2f;
+        gy = cands[pick].y;
+        gz = cands[pick].z;
+        gh = ENTITY::GET_ENTITY_HEADING(cands[pick].ped);
+        return;
+    }
+    const float adx = pp.x - u.ax, ady = pp.y - u.ay;
+    const float officerAnchorDist = DoorSqrt(adx * adx + ady * ady);
+    if (BackupGuardFallbackLevel(false, officerAnchorDist) != 1)
+        return; // level 2: the shipped midpoint stands
+    // Level 1: the officer's watch position, flanks around
+    // his heading; ground-snapped like the deploy point.
+    const bool hasVeh =
+        u.veh && ENTITY::DOES_ENTITY_EXIST(u.veh);
+    Vector3 vp = hasVeh ? ENTITY::GET_ENTITY_COORDS(u.veh, true)
+                        : pp;
+    const float oh = ENTITY::GET_ENTITY_HEADING(playerPed);
+    BackupGuardWatchPoint(pp.x, pp.y, oh, vp.x, vp.y, hasVeh, gx,
+                          gy);
+    gz = u.az;
+    if (g_sn.groundZ) {
+        float g2 = 0;
+        if (MISC::GET_GROUND_Z_FOR_3D_COORD(
+                MakeVec(gx, gy, pp.z + 40.0f), &g2, false, false))
+            gz = g2;
+    }
+    gh = oh;
+}
 void BackupOfficerGuard(BackupUnit& u, Ped officer, bool& issued,
                         float gx, float gy, float gz) {
     (void)u; // the guard point arrives precomputed by the caller
@@ -1831,45 +2459,161 @@ void BackupOfficerGuard(BackupUnit& u, Ped officer, bool& issued,
         issued = false; // dragged off post: walk back next beat
     }
 }
-// --- Tactic-lite driver profile (BACKUP MECHANICS #10) ------------
-// LSPDFR+'s tactic handoff (PLUS-AI:138-178) applies, per cop:
-// SET_DRIVER_ABILITY 1.0, then by tactic a chase ideal distance
-// and SET_DRIVER_AGGRESSIVENESS (Safe: the stacked distance,
-// flag 32, 0.1 — SlightlyAggressive: distance 0, flag 8, 0.5).
-// This tree's joined units run no TASK_VEHICLE_CHASE — they
-// hunt with DRIVE_TO_COORD and contain with TASK_VEHICLE_FOLLOW
-// — and the game's own SET_TASK_VEHICLE_CHASE_* commands find
-// that task by type and bail without it (build 2699
-// commands_task.cpp:4524, :4544), so the behaviour-flag half
-// (32 stay-back / 8 boxing) has no surface here and is never
-// written. What does bind: the follow's own minimum-distance
-// argument — the stacked distance of #4 is the convoy
-// profile's ideal distance, 0 under boxing — and the two
-// ped-level driver overrides, which the driving tasks consult.
+// --- Pursuit tactic (DECISION 5: PC auto, 2026-11-14) -------------
+// LSPDFR+'s EnhancedPursuitAI keeps ONE global tactic
+// (CurrentPursuitTactic, EnhancedPursuitAI.cs:26) with three
+// states — Safe / SlightlyAggressive / FulloutAggressive —
+// auto-selected from the PLAYER's geometry to the pursuit
+// ped (:80-95): with both sides in vehicles, a player
+// closer to the suspect's front than his back and within
+// 40 m selects Slightly; a player over 130 m away selects
+// Fullout; anything else is Safe; with either side on foot
+// the tactic is Fullout. BackupTacticTick re-evaluates
+// that selection on the 250 ms beat against the seam's
+// suspect (this tree's one pursuit pair — U-P2-6's seam;
+// PC orders every pursuit ped by distance and reads the
+// nearest) and keeps the result in g_bkTactic; a change is
+// logged once ("pursuit tactic <name>").
+// The APPLICATION is per cop (PLUS-AI:138-183):
+// SET_DRIVER_ABILITY 1.0 under every tactic, then
+// SET_DRIVER_AGGRESSIVENESS 0.1 / 0.5 / 1.0 by tactic, with
+// the chase ideal distance stacked under Safe and 0 under
+// Slightly (Fullout issues a ground-vehicle chase task
+// instead). This tree's joined units run no
+// TASK_VEHICLE_CHASE — they hunt with DRIVE_TO_COORD and
+// contain with TASK_VEHICLE_FOLLOW — and the game's own
+// SET_TASK_VEHICLE_CHASE_* commands find that task by type
+// and bail without it (build 2699 commands_task.cpp:4524,
+// :4544), so the behaviour-flag half (32 stay-back /
+// 8 boxing) and Fullout's chase task have no surface here
+// and are never written. What does bind: the follow's own
+// minimum-distance argument — the stacked distance of #4
+// under Safe, 0 under Slightly/Fullout — and the two
+// ped-level driver overrides, which the driving tasks
+// consult.
+// This replaces the tactic-lite profile of BACKUP
+// MECHANICS #10, where the manual Hardcore toggle picked
+// the chase profile (OFF convoy / ON boxing, 2 states):
+// his 2026-11-14 Decision 5 chose PC's automatic model
+// outright over keeping both. The toggle keeps its OTHER
+// job — the auto-join unit type (SWAT only) in
+// BackupPursuitJoinTick and the Pursuit page's manual
+// request — and its menu row ("Hardcore joins", value
+// "On (SWAT only)") names only that job, as it always did.
 // The profile is latched per unit: the driver's pre-profile
 // aggressiveness is read through GET_DRIVER_AGGRESSIVENESS
 // (the effective value — the override if one is set, else the
-// personality value; commands_ped.cpp:7891) before the write
-// and restored when the profile comes off. If any of the
-// three natives fails to probe, nothing is written at all —
-// no un-restorable override is ever left behind. The ability
-// override is written with the profile and deliberately not
-// restored: PC writes 1.0 under every tactic (the
-// tactic-independent preamble, PLUS-AI:138), so it is not
-// part of the profile delta that toggles.
-void BackupTacticApply(BackupUnit& u) {
-    if (u.tacticBox || !u.driver) return;
+// personality value; commands_ped.cpp:7891) before the first
+// write and restored when the profile comes off (the
+// pursuit ending under the unit). A tactic change under a
+// latched unit rewrites only the aggressiveness. If any of
+// the three natives fails to probe, nothing is written at
+// all — no un-restorable override is ever left behind. The
+// ability override is written with the profile and
+// deliberately not restored: PC writes 1.0 under every
+// tactic (the tactic-independent preamble, PLUS-AI:138).
+constexpr int32_t kTacticSafe = 0;
+constexpr int32_t kTacticSlightly = 1;
+constexpr int32_t kTacticFullout = 2;
+// The one live tactic (PC: the CurrentPursuitTactic
+// static). Safe whenever no pursuit seam is live.
+int32_t g_bkTactic = kTacticSafe;
+// PC's selection, factored pure (EnhancedPursuitAI.cs:
+// 80-95, the AutomaticAI branch): bothInVehicles says the
+// player and the suspect are both seated; playerAhead
+// says the player is closer to the point 4 m ahead of the
+// suspect than to the point 4 m behind him; dist is the
+// player's 3D distance to the suspect. Branch order is
+// PC's own. The boot battery pins the truth table.
+int32_t PursuitTacticSelect(bool bothInVehicles,
+                            bool playerAhead, float dist) {
+    if (!bothInVehicles) return kTacticFullout;
+    if (playerAhead && dist < 40.0f) return kTacticSlightly;
+    if (dist > 130.0f) return kTacticFullout;
+    return kTacticSafe;
+}
+// PC's per-tactic aggressiveness (:160-183).
+float PursuitTacticAggressiveness(int32_t tactic) {
+    return tactic == kTacticSlightly
+               ? 0.5f
+               : (tactic == kTacticFullout ? 1.0f : 0.1f);
+}
+const char* PursuitTacticName(int32_t tactic) {
+    return tactic == kTacticSlightly
+               ? "slightly"
+               : (tactic == kTacticFullout ? "fullout" : "safe");
+}
+float TacticDist3(const Vector3& a, const Vector3& b) {
+    const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return DoorSqrt(dx * dx + dy * dy + dz * dz);
+}
+// The beat evaluation of the selection (BackupTick, 250 ms
+// cadence, before the unit loop): geometry is the player's
+// against the seam's suspect pair. The front/back points
+// ride the suspect VEHICLE's frame (PC reads them off the
+// suspect ped; a seated driver's frame is his car's). A
+// beat that cannot read its inputs (probe pending, pair
+// dissolving) leaves the standing tactic untouched.
+void BackupTacticTick(Ped playerPed) {
+    if (!g_bk.pursuitActive || !g_bk.pursuitPed ||
+        !g_bk.pursuitVeh ||
+        !ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitPed) ||
+        !ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitVeh) ||
+        !g_p2n.inAnyVeh)
+        return;
+    const bool bothInVeh =
+        PED::IS_PED_IN_ANY_VEHICLE(playerPed, false) &&
+        PED::IS_PED_IN_ANY_VEHICLE(g_bk.pursuitPed, false);
+    bool ahead = false;
+    float dist = 0.0f;
+    if (bothInVeh) {
+        const Vector3 pp =
+            ENTITY::GET_ENTITY_COORDS(playerPed, true);
+        const Vector3 sp =
+            ENTITY::GET_ENTITY_COORDS(g_bk.pursuitPed, true);
+        const Vector3 fp =
+            ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+                g_bk.pursuitVeh, MakeVec(0.0f, 4.0f, 0.0f));
+        const Vector3 bp =
+            ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+                g_bk.pursuitVeh, MakeVec(0.0f, -4.0f, 0.0f));
+        dist = TacticDist3(pp, sp);
+        ahead = TacticDist3(pp, fp) < TacticDist3(pp, bp);
+    }
+    const int32_t t = PursuitTacticSelect(bothInVeh, ahead, dist);
+    if (t != g_bkTactic) {
+        g_bkTactic = t;
+        StrBuf line;
+        line.Add("pursuit tactic ");
+        line.Add(PursuitTacticName(t));
+        StopLogCp(line.buf);
+        g_stationLogDirty = true;
+    }
+}
+void BackupTacticApply(BackupUnit& u, int32_t tactic) {
+    if (!u.driver) return;
     ProbeBackupNatives();
     if (!g_bkn.drvAbility || !g_bkn.drvAggr || !g_bkn.drvAggrGet)
         return;
-    u.tacticAggr = PED::GET_DRIVER_AGGRESSIVENESS(u.driver);
-    PED::SET_DRIVER_ABILITY(u.driver, 1.0f);
-    PED::SET_DRIVER_AGGRESSIVENESS(u.driver, 0.5f);
-    u.tacticBox = true;
+    if (!u.tacticBox) {
+        u.tacticAggr = PED::GET_DRIVER_AGGRESSIVENESS(u.driver);
+        PED::SET_DRIVER_ABILITY(u.driver, 1.0f);
+        PED::SET_DRIVER_AGGRESSIVENESS(
+            u.driver, PursuitTacticAggressiveness(tactic));
+        u.tacticApplied = tactic;
+        u.tacticBox = true;
+        return;
+    }
+    if (u.tacticApplied != tactic) {
+        PED::SET_DRIVER_AGGRESSIVENESS(
+            u.driver, PursuitTacticAggressiveness(tactic));
+        u.tacticApplied = tactic;
+    }
 }
 void BackupTacticRestore(BackupUnit& u) {
     if (!u.tacticBox) return;
     u.tacticBox = false;
+    u.tacticApplied = -1;
     if (!u.driver || !ENTITY::DOES_ENTITY_EXIST(u.driver)) return;
     ProbeBackupNatives();
     if (g_bkn.drvAggr)
@@ -1877,6 +2621,10 @@ void BackupTacticRestore(BackupUnit& u) {
 }
 // --- Supervision (250 ms cadence; the only place unit state
 // advances) -----------------------------------------------------------
+// Batch 2 B-7: the coroner beats (defined with the EMS
+// machine below, after its state + cause map).
+void EmsCoronerBeat(BackupUnit& u, Ped playerPed, int32_t now);
+void EmsCoronerFinish(BackupUnit& u, Ped body);
 void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
     BackupUnit& u = g_bk.units[slot];
     if (!u.used) return;
@@ -1884,16 +2632,61 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
         case kBkLoading: {
             const bool vehOk =
                 STREAMING::HAS_MODEL_LOADED(u.vehModel);
-            const bool pedOk =
-                STREAMING::HAS_MODEL_LOADED(u.pedModel);
+            // B5: every DISTINCT crew model must be in before
+            // the unit spawns (crewModel[0] is pedModel).
+            bool pedOk = STREAMING::HAS_MODEL_LOADED(u.pedModel);
+            for (int32_t ord = 1; ord < 4 && pedOk; ++ord) {
+                const uint32_t m = u.crewModel[ord];
+                if (m && m != u.pedModel &&
+                    !STREAMING::HAS_MODEL_LOADED(m))
+                    pedOk = false;
+            }
             const bool dogOk =
                 u.type != kBkK9 ||
-                STREAMING::HAS_MODEL_LOADED(0x431FC24Cu);
+                STREAMING::HAS_MODEL_LOADED(
+                    u.dogModel ? u.dogModel : 0x431FC24Cu);
             if (vehOk && pedOk && dogOk) {
                 BackupSpawnUnit(slot);
-            } else if (now > u.deadline) {
-                BackupFeedUnit(u, "unavailable - unit stood down");
-                BackupFreeUnit(slot);
+            } else {
+                // Keep the model requests alive while waiting
+                // (2026-11-14, his "some backup never showed
+                // up"): the request impl issues each model
+                // ONCE, and under a pursuit's streaming load
+                // a culled request never lands — the unit sat
+                // out its whole 6 s deadline on a request the
+                // game had dropped, then stood down. A
+                // REQUEST_MODEL re-issue is idempotent; on
+                // this cadence it costs nothing for a unit
+                // whose models land in the normal window and
+                // it is the difference between arriving and
+                // never spawning for a chase join.
+                STREAMING::REQUEST_MODEL(u.vehModel);
+                STREAMING::REQUEST_MODEL(u.pedModel);
+                for (int32_t ord = 1; ord < 4; ++ord) {
+                    const uint32_t m = u.crewModel[ord];
+                    if (m && m != u.pedModel)
+                        STREAMING::REQUEST_MODEL(m);
+                }
+                if (u.type == kBkK9)
+                    STREAMING::REQUEST_MODEL(
+                        u.dogModel ? u.dogModel : 0x431FC24Cu);
+                if (now > u.deadline) {
+                    BackupFeedUnit(u,
+                                   "unavailable - unit stood down");
+                    if (u.pursuit) {
+                        // A pursuit join that dies in loading
+                        // is named in the log (never silent),
+                        // and the join ladder replaces it on
+                        // its next beat instead of waiting out
+                        // the 15-20 s cadence it set when the
+                        // request merely REGISTERED — a
+                        // registered request was being counted
+                        // as a join that then never arrived.
+                        BackupLog("loadfail", u.type, slot);
+                        g_bk.nextJoinAt = now;
+                    }
+                    BackupFreeUnit(slot);
+                }
             }
             break;
         }
@@ -1913,29 +2706,21 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 Vector3 vp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
                 const float dx = tp.x - vp.x, dy = tp.y - vp.y;
                 const float d2 = dx * dx + dy * dy;
-                // Tactic-lite (BACKUP MECHANICS #10): the
-                // Hardcore toggle — until now only the join
-                // type selector (BackupPursuitJoinTick) — also
-                // selects the joined units' chase profile.
-                // OFF is the stay-back convoy exactly as
-                // shipped: no driver writes at all, the follow
-                // below at its stacked distance. ON is the
-                // boxing profile: the follow's ideal distance
-                // goes to 0 (below) and the driver overrides
-                // latch on (BackupTacticApply). The toggle is
-                // read live every beat, so a mid-pursuit flip
-                // lands on the next beat in both directions —
-                // the restore half runs whenever the toggle
-                // reads OFF under a latched unit. Ground units
-                // only: the air slot is supervised airborne
-                // and never enters this branch, matching PC's
-                // ground-vehicle cop set (PLUS-AI:106-122).
-                const bool hardcore =
-                    g_backupStore && g_backupStore->data.hardcore != 0;
-                if (hardcore)
-                    BackupTacticApply(u);
-                else
-                    BackupTacticRestore(u);
+                // Pursuit tactic (DECISION 5): the chase
+                // profile is the auto tactic BackupTacticTick
+                // evaluated this beat into g_bkTactic — Safe
+                // holds the stacked follow distance below at
+                // aggressiveness 0.1; Slightly / Fullout close
+                // the follow to 0 at 0.5 / 1.0
+                // (BackupTacticApply). No toggle is read here
+                // anymore: the Hardcore toggle's profile job
+                // ended with Decision 5 (its join typing in
+                // BackupPursuitJoinTick is untouched). Ground
+                // units only: the air slot is supervised
+                // airborne and never enters this branch,
+                // matching PC's ground-vehicle cop set
+                // (PLUS-AI:106-122).
+                BackupTacticApply(u, g_bkTactic);
                 // Chase-distance stacking (BACKUP MECHANICS #4;
                 // LSPDFR+ orders the cops in a pursuit by
                 // distance to the suspect and increments each
@@ -1976,12 +2761,15 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                     if (od2 < d2 || (od2 == d2 && j < slot))
                         ++chaseRank;
                 }
-                // Under the boxing profile the ideal distance
-                // is 0 whatever the rank (PLUS-AI:162-170);
-                // the engage radius below still resolves to
-                // 32 m, so the fold-in geometry is unchanged.
+                // Under Slightly / Fullout the ideal
+                // distance is 0 whatever the rank
+                // (PLUS-AI:162-178); the engage radius below
+                // still resolves to 32 m, so the fold-in
+                // geometry is unchanged.
                 const int32_t followDist =
-                    hardcore ? 0 : 12 + 15 * chaseRank;
+                    g_bkTactic == kTacticSafe
+                        ? 12 + 15 * chaseRank
+                        : 0;
                 const float engage =
                     followDist > 32 ? float(followDist) : 32.0f;
                 if (d2 < engage * engage) {
@@ -2038,32 +2826,6 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 }
                 break;
             }
-            if (u.pursuit && !g_bk.pursuitActive) {
-                // The pursuit ended under the unit: it becomes a
-                // normal unit answering to the player's position.
-                u.pursuit = false;
-                u.intercept = false; // no course outlives it (#9)
-                BackupTacticRestore(u); // nor the profile (#10)
-                Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed,
-                                                        true);
-                u.ax = pp.x;
-                u.ay = pp.y;
-                u.az = pp.z;
-                u.ah = ENTITY::GET_ENTITY_HEADING(playerPed);
-                Vector3 park;
-                float parkH = 0;
-                BackupParkPoint(u, slot, park, parkH);
-                u.parkX = park.x;
-                u.parkY = park.y;
-                u.parkZ = park.z;
-                u.parkH = parkH;
-                if (g_sn.driveToCoord)
-                    TASK::TASK_VEHICLE_DRIVE_TO_COORD(
-                        u.driver, u.veh, park, 24.0f, 0,
-                        int32_t(u.vehModel), 786468, 6.0f, 1.0f);
-                u.arrBand = 0; // fresh cruise leg (arrival ramp)
-                u.deadline = now + 90000;
-            }
             Vector3 vp = ENTITY::GET_ENTITY_COORDS(u.veh, true);
             const float dx = u.parkX - vp.x, dy = u.parkY - vp.y;
             const float d2 = dx * dx + dy * dy;
@@ -2117,9 +2879,9 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
             // Code 1 13 / 13 / 12. Re-issued only on a band
             // change (the EMS banding's shape, above),
             // including a restore to full cruise if the unit
-            // is knocked back out past 30 m. Spawn, the
-            // post-pursuit revert and the deadline retry are
-            // fresh cruise legs and record band 0. EMS units
+            // is knocked back out past 30 m. Spawn and the
+            // deadline retry are fresh cruise legs and record
+            // band 0. EMS units
             // keep their own banding (above); pursuit units
             // never reach here (their branch breaks out) —
             // a pursuit join is not slowed. The block sits
@@ -2210,10 +2972,17 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
             const bool drvAlive =
                 u.driver && ENTITY::DOES_ENTITY_EXIST(u.driver) &&
                 !ENTITY::IS_ENTITY_DEAD(u.driver, false);
-            const bool paxAlive =
-                u.pax && ENTITY::DOES_ENTITY_EXIST(u.pax) &&
-                !ENTITY::IS_ENTITY_DEAD(u.pax, false);
-            if (!drvAlive && !paxAlive) {
+            // B5: the whole crew counts — a unit is down when
+            // NO officer is left, not when its first two fall.
+            bool alive[4];
+            bool anyAlive = false;
+            for (int32_t ord = 0; ord < 4; ++ord) {
+                const Ped o = BackupUnitOfficer(u, ord);
+                alive[ord] = o && ENTITY::DOES_ENTITY_EXIST(o) &&
+                             !ENTITY::IS_ENTITY_DEAD(o, false);
+                if (alive[ord]) anyAlive = true;
+            }
+            if (!anyAlive) {
                 BackupFreeUnit(slot); // the whole crew is down
                 break;
             }
@@ -2226,15 +2995,53 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 }
                 // Crew walks to the work point (the guard point
                 // fields carry it), works, clears itself.
-                if (drvAlive)
-                    BackupOfficerGuard(u, u.driver, u.guardA, u.guardX,
-                                       u.guardY, u.guardZ);
-                if (paxAlive) {
+                // Batch 2 B-7: the coroner's doctors take PC's
+                // posts at the body (driver right-forward,
+                // second doctor left-behind) instead of the
+                // generic body-point / driver-flank posts.
+                Vector3 corDrv, corPax;
+                bool corBody = false;
+                if (u.type == kBkCoroner && u.workStage == 1) {
+                    Ped body = EmsCoronerBodyPed();
+                    if (body && ENTITY::DOES_ENTITY_EXIST(body)) {
+                        Vector3 bp =
+                            ENTITY::GET_ENTITY_COORDS(body, true);
+                        const float bh =
+                            ENTITY::GET_ENTITY_HEADING(body);
+                        corDrv = CalloutOffset(bp, bh, 1.0f, 2.4f);
+                        corPax = CalloutOffset(bp, bh, -1.0f, -2.0f);
+                        corBody = true;
+                    }
+                }
+                if (drvAlive) {
+                    if (corBody)
+                        BackupOfficerGuard(u, u.driver, u.guardA,
+                                           corDrv.x, corDrv.y,
+                                           corDrv.z);
+                    else
+                        BackupOfficerGuard(u, u.driver, u.guardA,
+                                           u.guardX, u.guardY,
+                                           u.guardZ);
+                }
+                for (int32_t ord = 1; ord < 4; ++ord) {
+                    if (!alive[ord]) continue;
+                    if (corBody && ord == 1) {
+                        BackupOfficerGuard(
+                            u, BackupUnitOfficer(u, ord),
+                            BackupUnitGuardFlag(u, ord), corPax.x,
+                            corPax.y, corPax.z);
+                        continue;
+                    }
                     Vector3 ap = ENTITY::GET_ENTITY_COORDS(u.driver,
                                                            true);
-                    BackupOfficerGuard(u, u.pax, u.guardB, ap.x + 1.0f,
-                                       ap.y, ap.z);
+                    BackupOfficerGuard(
+                        u, BackupUnitOfficer(u, ord),
+                        BackupUnitGuardFlag(u, ord), ap.x + float(ord),
+                        ap.y, ap.z);
                 }
+                // Batch 2 B-7: the photo / tend beats
+                // (opportunistic inside the 20 s window).
+                if (corBody) EmsCoronerBeat(u, playerPed, now);
                 if (u.workStage != 2 && now >= u.workAt) {
                     const bool hadBody = u.workStage == 1;
                     u.workStage = 2;
@@ -2247,6 +3054,9 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                     } else {
                         // Coroner: arm the autopsy report (B7).
                         Ped body = EmsCoronerBodyPed();
+                        g_bk.reportCause = -1; // Batch 2 B-7:
+                        // the legacy canned text, unless the
+                        // finish reads a real cause below.
                         if (body && ENTITY::DOES_ENTITY_EXIST(body)) {
                             const int32_t ps =
                                 PersonaEnsureSlot(int32_t(body));
@@ -2262,6 +3072,9 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                                 g_bk.reportSeed =
                                     uint32_t(body) * 2654435761u;
                             }
+                            // Batch 2 B-7: the real cause, the
+                            // bag, the 15 m/s cruise away.
+                            EmsCoronerFinish(u, body);
                             g_bk.reportPending = true;
                             g_bk.reportAt = now + 40000;
                             Notify("Coroner: examination complete - "
@@ -2277,22 +3090,44 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
             }
             const bool felonyHold =
                 g_bk.felonyActive && g_bk.felonyMoved[slot];
+            // Batch 2 (BF5, B-10): the guard post for this
+            // beat — a person, not the deploy midpoint. The
+            // driver guards at the post point and the pax
+            // hold its flanks, so the whole unit re-bases
+            // together. The service branch above keeps the
+            // work point; the felony hold skips guards.
+            float pgx = u.guardX, pgy = u.guardY, pgz = u.guardZ;
+            float pgh = u.ah;
+            if (!felonyHold) BackupGuardPost(u, playerPed, pgx, pgy,
+                                             pgz, pgh);
             if (drvAlive && !felonyHold)
-                BackupOfficerGuard(u, u.driver, u.guardA, u.guardX,
-                                   u.guardY, u.guardZ);
-            if (paxAlive && !felonyHold) {
-                // Pax holds the anchor's other side.
-                const float rad = u.ah * 0.017453292f;
-                const float gx = u.ax + DoorCos(rad) * 2.5f;
-                const float gy = u.ay - DoorSin(rad) * 2.5f;
-                BackupOfficerGuard(u, u.pax, u.guardB, gx, gy, u.az);
+                BackupOfficerGuard(u, u.driver, u.guardA, pgx, pgy,
+                                   pgz);
+            if (!felonyHold) {
+                // Passengers hold the post's flanks: the pax
+                // at the shipped near-side post, further
+                // officers stepping out along the same axis,
+                // alternating sides (B5) — centred on the
+                // fresh post now, not the stored anchor.
+                const float rad = pgh * 0.017453292f;
+                for (int32_t ord = 1; ord < 4; ++ord) {
+                    if (!alive[ord]) continue;
+                    const float side = (ord % 2 == 1) ? 1.0f : -1.0f;
+                    const float dist =
+                        2.5f + float((ord - 1) / 2) * 2.0f;
+                    const float gx = pgx + DoorCos(rad) * side * dist;
+                    const float gy = pgy - DoorSin(rad) * side * dist;
+                    BackupOfficerGuard(u, BackupUnitOfficer(u, ord),
+                                       BackupUnitGuardFlag(u, ord), gx,
+                                       gy, pgz);
+                }
             }
             if (now >= u.assistAt) {
                 u.assistAt = now + 2000;
-                if (drvAlive)
-                    BackupOfficerAssist(u.driver, playerPed, now);
-                if (paxAlive)
-                    BackupOfficerAssist(u.pax, playerPed, now);
+                for (int32_t ord = 0; ord < 4; ++ord)
+                    if (alive[ord])
+                        BackupOfficerAssist(BackupUnitOfficer(u, ord),
+                                            playerPed, now);
             }
             break;
         }
@@ -2302,37 +3137,51 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                 BackupFreeUnit(slot);
                 break;
             }
-            // The orbit holds the scene anchor (BACKUP
-            // MECHANICS #7; the PC anchor model, LSPDFR-HELI:122,
-            // :555): u.ax..az is the dispatch position stored at
-            // request — the explicit scene point for an anchored
-            // request, the officer's position at request for a
-            // plain one — and it is never re-based to the
-            // player's live position, so the heli stays over the
-            // action when the officer walks or drives off. The
-            // one moving anchor is the pursuit's: a
-            // pursuit-flagged air unit (the escalation auto-join)
-            // anchors on the seam's suspect vehicle — PC's
-            // target-ped ctor — re-tasking the identical CIRCLE
-            // mission when the suspect has moved > 60 m off the
-            // stored anchor. When the pursuit ends, the anchor
-            // simply holds its last position.
+            // Batch 2 (BF5, B-14): the orbit follows a LIVE
+            // target now, not the dispatch point. The anchor
+            // (u.ax..az) is re-stored every supervision beat
+            // and the identical CIRCLE mission re-tasked onto
+            // it: a pursuit-flagged unit anchors on the seam
+            // suspect's live vehicle position; any other air
+            // unit anchors on the officer's live position.
+            // The 60 m drift rule is gone — the re-task call
+            // is the same one it already issued. Source
+            // reading (build 2699 commands_task.cpp:3856):
+            // the native builds a FRESH CTaskControlVehicle
+            // per issue, so a per-beat re-task restarts the
+            // mission each beat — the heli trails the moving
+            // target instead of settling into a stable
+            // circle. That is the intended shape here (the
+            // heli stays over the action, E-3); whether it
+            // reads as a trail or a circle is a hardware
+            // row, and a distance-threshold re-task is the
+            // follow-up if the trail reads wrong.
             if (u.pursuit && g_bk.pursuitActive && g_bk.pursuitVeh &&
                 ENTITY::DOES_ENTITY_EXIST(g_bk.pursuitVeh)) {
                 Vector3 tp = ENTITY::GET_ENTITY_COORDS(
                     g_bk.pursuitVeh, true);
-                const float dx = tp.x - u.ax, dy = tp.y - u.ay;
-                if (dx * dx + dy * dy > 60.0f * 60.0f) {
-                    u.ax = tp.x;
-                    u.ay = tp.y;
-                    u.az = tp.z;
-                    ProbeBackupNatives();
-                    if (g_bkn.heliMission)
-                        TASK::TASK_HELI_MISSION(
-                            u.driver, u.veh, 0, 0,
-                            MakeVec(u.ax, u.ay, u.az), 9, 40.0f,
-                            55.0f, u.ah, 45, 30, -1.0f, 0);
-                }
+                u.ax = tp.x;
+                u.ay = tp.y;
+                u.az = tp.z;
+                ProbeBackupNatives();
+                if (g_bkn.heliMission)
+                    TASK::TASK_HELI_MISSION(
+                        u.driver, u.veh, 0, 0,
+                        MakeVec(u.ax, u.ay, u.az), 9, 40.0f,
+                        55.0f, u.ah, 45, 30, -1.0f, 0);
+            } else if (playerPed &&
+                       ENTITY::DOES_ENTITY_EXIST(playerPed)) {
+                Vector3 op = ENTITY::GET_ENTITY_COORDS(playerPed,
+                                                       true);
+                u.ax = op.x;
+                u.ay = op.y;
+                u.az = op.z;
+                ProbeBackupNatives();
+                if (g_bkn.heliMission)
+                    TASK::TASK_HELI_MISSION(
+                        u.driver, u.veh, 0, 0,
+                        MakeVec(u.ax, u.ay, u.az), 9, 40.0f,
+                        55.0f, u.ah, 45, 30, -1.0f, 0);
             }
             // Spotlight at night (prep section 2).
             ProbeBackupNatives();
@@ -2383,28 +3232,30 @@ void BackupSuperviseUnit(int32_t slot, Ped playerPed, int32_t now) {
                            ENTITY::IS_ENTITY_DEAD(p, false) ||
                            PED::IS_PED_IN_ANY_VEHICLE(p, false);
                 };
-                if (!seated(u.driver) && g_cun.enterVeh &&
-                    now > u.stageAt + 100)
-                    TASK::TASK_ENTER_VEHICLE(u.driver, u.veh, -1, -1,
-                                             2.0f, 0, nullptr);
-                if (!seated(u.pax) && g_cun.enterVeh &&
-                    now > u.stageAt + 100)
-                    TASK::TASK_ENTER_VEHICLE(u.pax, u.veh, -1, 0,
-                                             2.0f, 0, nullptr);
+                // B5: every officer boards his own seat
+                // (ordinal - 1); the dog keeps the back seat.
+                bool allSeated = true;
+                for (int32_t ord = 0; ord < 4; ++ord) {
+                    const Ped o = BackupUnitOfficer(u, ord);
+                    if (!seated(o)) allSeated = false;
+                    if (g_cun.enterVeh && now > u.stageAt + 100) {
+                        if (!seated(o))
+                            TASK::TASK_ENTER_VEHICLE(o, u.veh, -1,
+                                                     ord - 1, 2.0f, 0,
+                                                     nullptr);
+                    }
+                    if (now > u.stageAt + 5000 && !seated(o))
+                        PED::SET_PED_INTO_VEHICLE(o, u.veh, ord - 1);
+                }
                 if (!seated(u.dog) && g_cun.enterVeh &&
                     now > u.stageAt + 100)
                     TASK::TASK_ENTER_VEHICLE(u.dog, u.veh, -1, 1,
                                              2.0f, 0, nullptr);
                 if (now > u.stageAt + 5000) {
-                    if (!seated(u.driver))
-                        PED::SET_PED_INTO_VEHICLE(u.driver, u.veh, -1);
-                    if (!seated(u.pax))
-                        PED::SET_PED_INTO_VEHICLE(u.pax, u.veh, 0);
                     if (!seated(u.dog))
                         PED::SET_PED_INTO_VEHICLE(u.dog, u.veh, 1);
                 }
-                if (seated(u.driver) && seated(u.pax) &&
-                    (seated(u.dog) || u.dog == 0)) {
+                if (allSeated && (seated(u.dog) || u.dog == 0)) {
                     u.workStage = 1;
                     if (u.driver &&
                         ENTITY::DOES_ENTITY_EXIST(u.driver) &&
@@ -2479,21 +3330,41 @@ void BackupPartnerToggle() {
     Ped ped = 0;
     if (!PlayerReady(ped)) return;
     const int32_t region = BackupPlayerRegion(ped);
+    // B-10: the partner resolves agency through the region
+    // matrix like every registry unit — a partner requested
+    // downtown is LSPD even when the officer wears a sheriff
+    // outfit (he used to inherit the player's agency) — and
+    // he is picked as a one-man crew seat from the resolved
+    // agency's loadout, inventory bound to his entry (B-3).
+    Vector3 ppc = ENTITY::GET_ENTITY_COORDS(ped, true);
+    const int32_t agency = BackupResolveAgency(
+        kBkLocalPatrol, region,
+        BackupPointOnHighway(ppc.x, ppc.y, ppc.z));
+    const int32_t loadoutIdx = BackupPickLoadout(agency, 0);
     uint32_t model = 0;
-    if (!BackupPickPed(kBkLocalPatrol, region, g_core.agency,
-                       CalloutRand(0, 100000), model)) {
+    int32_t inv = -1;
+    if (!BackupPickCrewSeat(kBkLocalPatrol, region, agency,
+                            loadoutIdx, CalloutRand(0, 100000), model,
+                            inv)) {
         Notify("Partner: no officer available");
         return;
     }
     g_bk.partnerOn = true;
     g_bk.partnerStage = 1;
     g_bk.partnerModel = model;
-    g_bk.partnerAgency = g_core.agency;
+    g_bk.partnerAgency = agency;
+    g_bk.partnerInv = inv;
     STREAMING::REQUEST_MODEL(model);
     g_bk.partnerAt = MISC::GET_GAME_TIMER() + 6000;
     Notify("Partner: officer en route");
 }
 void BackupPartnerTick(Ped playerPed, int32_t now) {
+    // Blip variety (2026-11-14): the partner mark stands only
+    // while he is active — any stand-down (stage 0/1/3, the
+    // ped released) retires it here, whatever path got there.
+    if (g_bk.partnerBlip &&
+        (g_bk.partnerStage != 2 || !g_bk.partnerPed))
+        StopRemoveBlip(g_bk.partnerBlip);
     if (g_bk.partnerStage == 0) return;
     if (g_bk.partnerStage == 1) {
         if (STREAMING::HAS_MODEL_LOADED(g_bk.partnerModel)) {
@@ -2520,8 +3391,23 @@ void BackupPartnerTick(Ped playerPed, int32_t now) {
             if (g_p2n.mission)
                 ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, true, true);
             PED::SET_PED_DEFAULT_COMPONENT_VARIATION(p);
-            BackupArmOfficer(p, g_bk.partnerAgency, kBkLocalPatrol);
+            BackupArmOfficer(p, g_bk.partnerAgency, g_bk.partnerInv);
             g_bk.partnerStage = 2;
+            // Blip variety (2026-11-14): the partner wears the
+            // catalogue's own partner icon (171) — it stands
+            // while he is active and the supervision at this
+            // tick's head retires it with his stand-down.
+            ProbeStopNatives();
+            if (g_sn.blipAdd) {
+                g_bk.partnerBlip = HUD::ADD_BLIP_FOR_ENTITY(p);
+                if (g_bk.partnerBlip) {
+                    BlipGraveyardForget(g_bk.partnerBlip);
+                    BlipSetSprite(g_bk.partnerBlip,
+                                  171); // GANG_COPS_PARTNER
+                    if (g_sn.blipColour)
+                        HUD::SET_BLIP_COLOUR(g_bk.partnerBlip, 3);
+                }
+            }
             Notify("Partner: on scene");
         } else if (now > g_bk.partnerAt) {
             // Load-timeout stand-down: the abandoned request is
@@ -2780,9 +3666,8 @@ void BackupFelonyTick(Ped playerPed, int32_t now) {
     for (int32_t i = 0; i < kBkSlotCount; ++i) {
         if (!g_bk.felonyMoved[i]) continue;
         BackupUnit& u = g_bk.units[i];
-        Ped crew[2] = {u.driver, u.pax};
-        for (int32_t c = 0; c < 2; ++c) {
-            Ped p = crew[c];
+        for (int32_t c = 0; c < 4; ++c) {
+            Ped p = BackupUnitOfficer(u, c);
             if (!p || !ENTITY::DOES_ENTITY_EXIST(p) ||
                 ENTITY::IS_ENTITY_DEAD(p, false))
                 continue;
@@ -2962,6 +3847,8 @@ void BackupK9SearchStart() {
     g_bk.k9Veh = veh;
     g_bk.k9Stage = 0;
     g_bk.k9At = MISC::GET_GAME_TIMER() + 12000;
+    g_bk.k9Found = false;
+    g_bk.k9ArrestPending = false;
     Notify("K9: searching");
 }
 void BackupK9Tick(int32_t now) {
@@ -2971,12 +3858,14 @@ void BackupK9Tick(int32_t now) {
     Ped dog = g_bk.k9Dog;
     if (!dog || !ENTITY::DOES_ENTITY_EXIST(dog)) {
         g_bk.k9Busy = false;
+        g_bk.k9ArrestPending = false;
         return;
     }
     Entity target = g_bk.k9Subject ? Entity(g_bk.k9Subject)
                                    : Entity(g_bk.k9Veh);
     if (!target || !ENTITY::DOES_ENTITY_EXIST(target)) {
         g_bk.k9Busy = false;
+        g_bk.k9ArrestPending = false;
         return;
     }
     Vector3 tp = ENTITY::GET_ENTITY_COORDS(target, true);
@@ -2988,11 +3877,30 @@ void BackupK9Tick(int32_t now) {
             // The indication roll: the SAME pools + odds as the
             // officer's own searches (frisk 25% / vehicle 20%),
             // so a dog find and a hand find agree by construction.
+            // X-6 (extended scan, 2026-11-14): the agreement now
+            // includes the searches' contraband seeding — the
+            // subject's own persona (ped form) or the searched
+            // car's driver (vehicle form) raises both odds to
+            // the seeded rates (60% / 50%) when he carries.
+            int32_t pedPct = kFriskFindPct, vehPct = kSearchFindPct;
+            {
+                Ped seedPed = g_bk.k9Subject;
+                if (!seedPed && g_bk.k9Veh)
+                    seedPed = VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                        g_bk.k9Veh, -1, false);
+                PersonaRec* sp = seedPed
+                                     ? FindPersona(int32_t(seedPed))
+                                     : nullptr;
+                if (sp && sp->ready && sp->contraband != 0) {
+                    pedPct = kFriskFindPctSeeded;
+                    vehPct = kSearchFindPctSeeded;
+                }
+            }
             bool found = false;
             int32_t item = 0;
             if (g_bk.k9Subject) {
                 if (g_sn.randomInt &&
-                    MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < 25) {
+                    MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < pedPct) {
                     found = true;
                     item = MISC::GET_RANDOM_INT_IN_RANGE(
                         0, kClPatDrawCount);
@@ -3002,7 +3910,7 @@ void BackupK9Tick(int32_t now) {
             } else {
                 if (g_sn.randomInt &&
                     MISC::GET_RANDOM_INT_IN_RANGE(0, 100) <
-                        kSearchFindPct) {
+                        vehPct) {
                     found = true;
                     item = MISC::GET_RANDOM_INT_IN_RANGE(
                         0, kClVehDrawCount);
@@ -3016,6 +3924,23 @@ void BackupK9Tick(int32_t now) {
                 msg.Add("K9 indication: ");
                 msg.Add(g_bk.k9Subject ? kClPatItems[item].name
                                        : kClVehItems[item].name);
+                // Batch 2 (BF5, B-11): the vehicle form has no
+                // seated arrest anywhere in the stop system —
+                // the officer's own vehicle search records
+                // the find the same way and leaves the arrest
+                // to the ordinary verb — so the line says
+                // what to do: order the driver out, then
+                // arrest him with the normal verb. The ped
+                // form files the arrest at the end of the
+                // sit (stage 1 → 2, below).
+                if (!g_bk.k9Subject && g_bk.k9Veh) {
+                    const Ped drv =
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            g_bk.k9Veh, -1, false);
+                    if (drv)
+                        msg.Add(" - order the driver out to "
+                                "arrest");
+                }
                 // The indication itself: the dog SITS (PR's
                 // default). First use of the clipset on this
                 // port — if the dict never lands, he stands.
@@ -3052,11 +3977,24 @@ void BackupK9Tick(int32_t now) {
                                         2.0f, 0);
             if (now > g_bk.k9At) { // never arrived: call it off
                 g_bk.k9Busy = false;
+                g_bk.k9ArrestPending = false;
                 Notify("K9: search called off");
             }
         }
     } else if (g_bk.k9Stage == 1) {
         if (now >= g_bk.k9At) {
+            // Batch 2 (BF5, B-11): the sit is over — a ped
+            // find files the stop-side arrest now. A
+            // retryable refusal (officer out of verb range,
+            // custody table full) arms the return-leg
+            // retry; the find itself already stands
+            // recorded (indication line + EV_FRISK), and a
+            // no-find stays informational, as before.
+            if (g_bk.k9Found && g_bk.k9Subject) {
+                const int32_t r = CustodyArrestContraband(
+                    g_bk.k9Subject, true);
+                if (r < 0) g_bk.k9ArrestPending = true;
+            }
             g_bk.k9Stage = 2;
             g_bk.k9At = now + 6000;
         }
@@ -3069,12 +4007,31 @@ void BackupK9Tick(int32_t now) {
             const float ox = op.x - dp.x, oy = op.y - dp.y;
             if (ox * ox + oy * oy < 2.0f * 2.0f || now > g_bk.k9At) {
                 g_bk.k9Busy = false;
-            } else if (g_cun.goToEnt) {
-                TASK::TASK_GO_TO_ENTITY(dog, officer, -1, 1.0f, 2.0f,
-                                        2.0f, 0);
+                g_bk.k9ArrestPending = false;
+            } else {
+                // Batch 2 (BF5, B-11): the return-leg retry
+                // — the officer walking up inside this
+                // window still lands the arrest; a terminal
+                // refusal ends the retry, and the pending
+                // flag dies with the search either way.
+                if (g_bk.k9ArrestPending) {
+                    const Ped subj = g_bk.k9Subject;
+                    if (!subj || !ENTITY::DOES_ENTITY_EXIST(subj) ||
+                        ENTITY::IS_ENTITY_DEAD(subj, false)) {
+                        g_bk.k9ArrestPending = false;
+                    } else if (CustodyArrestContraband(subj,
+                                                        false) >= 0) {
+                        g_bk.k9ArrestPending = false;
+                    }
+                }
+                if (g_cun.goToEnt) {
+                    TASK::TASK_GO_TO_ENTITY(dog, officer, -1, 1.0f,
+                                            2.0f, 2.0f, 0);
+                }
             }
         } else {
             g_bk.k9Busy = false;
+            g_bk.k9ArrestPending = false;
         }
     }
 }
@@ -3409,6 +4366,10 @@ void BackupSetPursuit(bool active, Ped suspectPed, Vehicle suspectVeh,
         g_bk.pursuitPed = 0;
         g_bk.pursuitVeh = 0;
         g_bk.pursuitEscalated = false;
+        // The tactic rests at Safe between pursuits (PC's
+        // static likewise starts Safe); the next pursuit's
+        // first beat re-evaluates it before any unit reads it.
+        g_bkTactic = kTacticSafe;
     }
 }
 bool BackupPursuitActive() { return g_bk.pursuitActive; }
@@ -3632,6 +4593,9 @@ constexpr float kEmsPatientRadius = 50.0f; // INI PatientRadius
 constexpr float kEmsZoneRadius = 25.0f;    // the scene slow zone
 constexpr float kEmsZoneSpeed = 6.0f;      // INI SceneSlowZoneSpeed
 constexpr int32_t kEmsTickMs = 500;
+constexpr int32_t kEmsRescanMs = 5000; // Batch 2 B-20: the
+    // phase-1 re-scan beat (his decision — every 5 s, i.e.
+    // every 10 beats at the 500 ms tick).
 constexpr int32_t kEmsWorkTimeoutMs = 180000; // B-03: phase 1
     // (working) overall backstop — the same 180 s phase 0 caps
     // its responding leg with (an inline literal there)
@@ -3720,6 +4684,8 @@ struct EmsPatient {
     Ped medic;     // the treating medic (0 = unassigned)
     int32_t treatAt;
     int32_t loadAt; // loading watchdog
+    bool treatAnim;  // Batch 2 B-17: the medic's kneel loop
+                     // is playing on this patient
     int32_t personaSlot; // persona store slot (-1 = unlinked);
                          // the report resolves its seed
     Ped personaOwner;    // the ped personaSlot was ensured for
@@ -3766,6 +4732,57 @@ bool EmsPatientsResolved(const EmsPatient* arr) {
     }
     return true;
 }
+// Batch 2 B-13: the ambulance's real capacity is two bunks
+// (seats 1-2, the same seats EmsLoadPatient fills). The cap
+// counts treatable non-player patients: the player is
+// treated on scene and never loads, the dead never load.
+// A third treatable patient is simply not registered — he
+// is not deleted, not treated, not a patient.
+constexpr int32_t kEmsLoadBunks = 2;
+int32_t EmsTreatableCount(const EmsPatient* arr) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < kEmsMaxPatients; ++i)
+        if (arr[i].used && arr[i].cls == kEmsClsTreat &&
+            !arr[i].isPlayer)
+            ++n;
+    return n;
+}
+// Batch 2 B-7: the coroner's cause table — PC's Coroner.cs
+// determineCauseOfDeath, verbatim hash for hash. The cause
+// hash comes from GET_PED_CAUSE_OF_DEATH; 0 (INVALID — the
+// payphone script waits frames for the data) means no data.
+// The blunt five are exactly PC's bluntForceObjects list;
+// the 0x8B7333FB "bleeding out" value is PC's own literal
+// (the duplicated branch is PC's, not ours). -1 = no data.
+const char* const kEmsCoronerCause[10] = {
+    "a collision with a vehicle", // vehicle impact
+    "a fist fight",               // 0xA2719263
+    "an animal's bite",           // 0xF9FBAEBE
+    "a knife stab wound",         // 0x99B507EA
+    "a high fall",                // 0xCDC174B0
+    "a fire",                     // 0xDF8E89EB
+    "an explosion",               // 0x2024F4E8
+    "a wound bleeding out",       // 0x8B7333FB (PC literal)
+    "a blunt force weapon",       // BAT / HAMMER / GOLFCLUB /
+                                  // CROWBAR / NIGHTSTICK
+    "a firearm",                  // everything else
+};
+int32_t EmsCoronerCauseIndex(uint32_t cause) {
+    if (cause == 0) return -1;
+    if (cause == 0x07FC7D7Au || cause == 0xA36D413Eu) return 0;
+    if (cause == 0xA2719263u) return 1;
+    if (cause == 0xF9FBAEBEu) return 2;
+    if (cause == 0x99B507EAu) return 3;
+    if (cause == 0xCDC174B0u) return 4;
+    if (cause == 0xDF8E89EBu) return 5;
+    if (cause == 0x2024F4E8u) return 6;
+    if (cause == 0x8B7333FBu) return 7;
+    if (cause == 0x958A4A8Fu || cause == 0x4E875F73u ||
+        cause == 0x440E4788u || cause == 0x84BD7BFDu ||
+        cause == 0x678B81B1u)
+        return 8;
+    return 9;
+}
 
 // --- State + probes -------------------------------------------
 struct EmsState {
@@ -3793,6 +4810,11 @@ struct EmsState {
     Ped coronerBody; // handed to the coroner chain
     int32_t coronerSlot;
     int32_t coronerBodyAt;
+    int32_t rescanAt;   // Batch 2 B-20: the next 5 s re-scan
+                        // while phase 1 runs
+    Object coronerBag;  // Batch 2 B-7: the body-bag prop
+                        // (0 = none), deleted when the coroner
+                        // hand-off clears
     // The Dispatch suggestion (casualty scenes).
     bool suggLive;
     int32_t suggAt;
@@ -3811,39 +4833,6 @@ bool EmsPatientOwned(Ped ped) {
         if (g_ems.patients[i].used && g_ems.patients[i].ped == ped)
             return true;
     return false;
-}
-
-struct EmsNatives {
-    bool probed;
-    bool nearby;    // GET_PED_NEARBY_PEDS
-    bool injured;   // IS_PED_INJURED
-    bool ragdoll;   // IS_PED_RAGDOLL
-    bool maxHealth; // GET_ENTITY_MAX_HEALTH
-    bool setHealth; // SET_ENTITY_HEALTH
-    bool setArmour; // SET_PED_ARMOUR
-    bool turnFace;  // TASK_TURN_PED_TO_FACE_ENTITY
-    bool onFire;    // FIRE::IS_ENTITY_ON_FIRE
-    bool firePos;   // FIRE::GET_CLOSEST_FIRE_POS
-    bool engHealth; // GET_VEHICLE_ENGINE_HEALTH
-    bool pedType;   // GET_PED_TYPE
-    bool delPed;    // DELETE_PED
-};
-EmsNatives g_emsn;
-void ProbeEmsNatives() {
-    if (g_emsn.probed) return;
-    g_emsn.probed = true;
-    g_emsn.nearby = nativeIsAvailable(0x46951d3186547c7aULL);
-    g_emsn.injured = nativeIsAvailable(0xf68107c40359970cULL);
-    g_emsn.ragdoll = nativeIsAvailable(0x32dcda1b2f8a0694ULL);
-    g_emsn.maxHealth = nativeIsAvailable(0x72649caa101b626cULL);
-    g_emsn.setHealth = nativeIsAvailable(0xf160248d9083ed0cULL);
-    g_emsn.setArmour = nativeIsAvailable(0x495f6ebd50bcb090ULL);
-    g_emsn.turnFace = nativeIsAvailable(0x529d306014d3c29aULL);
-    g_emsn.onFire = nativeIsAvailable(0xef9410c312f2b117ULL);
-    g_emsn.firePos = nativeIsAvailable(0xd0773d0c37d0a612ULL);
-    g_emsn.engHealth = nativeIsAvailable(0x20e1198e4672f72dULL);
-    g_emsn.pedType = nativeIsAvailable(0xbe07513d5933d805ULL);
-    g_emsn.delPed = nativeIsAvailable(0x05cb75c0837196f9ULL);
 }
 
 // The incident-ownership gate, pure over a registry array
@@ -3982,6 +4971,239 @@ Ped EmsCoronerBodyPed() {
         return g_ems.coronerBody;
     return CalloutRolePed(kCoRoleBody);
 }
+
+// Batch 2 B-7: the coroner works the body. PC's Coroner.cs
+// dealWithBody, ported onto the shipped 20 s work window:
+// the two doctors walk to PC's offsets at the body, the
+// driver photographs (camera prop + anim, three flashes at
+// PC's 900/1500/1500 ms gaps, quantized to the 250 ms
+// supervision beat), the second doctor tends the body, the
+// report carries the real cause, and the body is bagged and
+// deleted. The beats are opportunistic inside the window —
+// the 20 s completion fires regardless, exactly as shipped.
+// The shutter sound and the in-scene cause subtitle are NOT
+// ported (no in-tree sound hook for a camera shutter; the
+// report carries the cause). PC's walk speed is 8.0f; the
+// doctors walk at the shipped 1.0f guard walk (the 20 s
+// window accommodates it).
+Ped EmsCoronerTendActor(BackupUnit& u) {
+    Ped actor = BackupUnitOfficer(u, 1);
+    if (!actor || !ENTITY::DOES_ENTITY_EXIST(actor) ||
+        ENTITY::IS_ENTITY_DEAD(actor, false))
+        actor = u.driver;
+    if (!actor || !ENTITY::DOES_ENTITY_EXIST(actor) ||
+        ENTITY::IS_ENTITY_DEAD(actor, false))
+        return 0;
+    return actor;
+}
+bool EmsCoronerTend(BackupUnit& u) {
+    // The tend loop: the game's own time-of-death idle
+    // (net_peds_juggalo_hideout.sch:2094-2098,
+    // "amb@medic@standing@timeofdeath@idle_a" / "idle_a",
+    // AF_LOOPING). PC plays tendtodead@enter/base — that
+    // dict is not cited anywhere in build 2699's scripts,
+    // so it stays out.
+    Ped actor = EmsCoronerTendActor(u);
+    if (!actor) return false;
+    ProbeBackupNatives();
+    if (!g_bkn.playAnim) return false;
+    if (g_bkn.reqAnimDict)
+        STREAMING::REQUEST_ANIM_DICT(
+            "amb@medic@standing@timeofdeath@idle_a");
+    if (!g_bkn.hasAnimDict ||
+        !STREAMING::HAS_ANIM_DICT_LOADED(
+            "amb@medic@standing@timeofdeath@idle_a"))
+        return false;
+    TASK::TASK_PLAY_ANIM(
+        actor, "amb@medic@standing@timeofdeath@idle_a",
+        "idle_a", 8.0f, -8.0f, -1, 1, 0.0f, false, 0, false);
+    // The tend supersedes the guard task — claim the post
+    // as held so the guard call does not reissue the walk
+    // over the anim.
+    if (actor == u.driver)
+        u.guardA = true;
+    else if (actor == BackupUnitOfficer(u, 1))
+        u.guardB = true;
+    return true;
+}
+void EmsCoronerBeat(BackupUnit& u, Ped playerPed, int32_t now) {
+    Ped body = EmsCoronerBodyPed();
+    if (!body || !ENTITY::DOES_ENTITY_EXIST(body)) return;
+    ProbeEmsNatives();
+    ProbeBackupNatives();
+    Vector3 bp = ENTITY::GET_ENTITY_COORDS(body, true);
+    if (u.corStage == 0) {
+        // The photo starts when the driver is on his post.
+        if (!u.guardA) return;
+        Vector3 pp = ENTITY::GET_ENTITY_COORDS(playerPed, true);
+        const float dx = pp.x - bp.x, dy = pp.y - bp.y;
+        if (dx * dx + dy * dy > 60.0f * 60.0f) {
+            // Too far to photograph (PC's 60 m gate): tend
+            // only. The bag model streams while the tend
+            // runs (photo skipped: request it here instead).
+            if (g_emsn.createObj)
+                STREAMING::REQUEST_MODEL(0xC83B7CA7u);
+            u.corStage = 2;
+            return;
+        }
+        u.corStage = 1;
+        u.corAt = now;
+        u.corFlash = 0;
+        // The photo anim: the game's own photography
+        // interaction (net_interactions.sch:2352-2356,
+        // "anim@mp_player_intupperphotography" / "idle_a",
+        // looped). PC plays idle_a_fp; that clip is not
+        // cited anywhere in build 2699's scripts, so it
+        // stays out. The dict must already be loaded — a
+        // not-yet-streamed dict means the photo runs
+        // without the pose (flashes + prop still run).
+        if (g_bkn.playAnim) {
+            if (g_bkn.reqAnimDict)
+                STREAMING::REQUEST_ANIM_DICT(
+                    "anim@mp_player_intupperphotography");
+            if (g_bkn.hasAnimDict &&
+                STREAMING::HAS_ANIM_DICT_LOADED(
+                    "anim@mp_player_intupperphotography"))
+                TASK::TASK_PLAY_ANIM(
+                    u.driver, "anim@mp_player_intupperphotography",
+                    "idle_a", 8.0f, -8.0f, -1, 1, 0.0f, false, 0,
+                    false);
+        }
+        // The models stream while the photo runs (the bag is
+        // created at the 20 s completion, ~15 s from here).
+        if (g_emsn.createObj) {
+            STREAMING::REQUEST_MODEL(0xB34D3EADu); // prop_ing_camera_01
+            STREAMING::REQUEST_MODEL(0xC83B7CA7u); // prop_ld_binbag_01
+        }
+        return;
+    }
+    if (u.corStage == 1) {
+        // The camera prop, placed where PC puts it (chest
+        // height, just in front of the driver, facing him).
+        // Requested when the photo started; created on the
+        // first beat the model is loaded.
+        if (!u.corCam && g_emsn.createObj) {
+            const uint32_t camModel = 0xB34D3EADu;
+            if (STREAMING::HAS_MODEL_LOADED(camModel)) {
+                Vector3 dp =
+                    ENTITY::GET_ENTITY_COORDS(u.driver, true);
+                const float dh =
+                    ENTITY::GET_ENTITY_HEADING(u.driver);
+                Vector3 cp = CalloutOffset(dp, dh, 0.33f, 0.0f);
+                cp.z += 0.68f;
+                Object cam = OBJECT::CREATE_OBJECT(camModel, cp,
+                                                   false, false,
+                                                   false);
+                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(camModel);
+                if (cam) {
+                    ENTITY::SET_ENTITY_HEADING(cam, dh - 180.0f);
+                    if (g_p2n.freezePos)
+                        ENTITY::FREEZE_ENTITY_POSITION(cam, true);
+                    u.corCam = cam;
+                }
+            }
+        }
+        // PC's three flashes at 900/1500/1500 ms, quantized
+        // to the 250 ms supervision beat (+1000/+2500/+4000).
+        const int32_t flashAt[3] = {1000, 2500, 4000};
+        if (u.corFlash < 3 &&
+            now - u.corAt >= flashAt[u.corFlash]) {
+            if (g_emsn.spotLight) {
+                Vector3 dp =
+                    ENTITY::GET_ENTITY_COORDS(u.driver, true);
+                const float dh =
+                    ENTITY::GET_ENTITY_HEADING(u.driver);
+                Vector3 fp = CalloutOffset(dp, dh, 0.5f, 0.0f);
+                Vector3 dir = MakeVec(bp.x - dp.x, bp.y - dp.y,
+                                      bp.z - dp.z);
+                const float dl = DoorSqrt(
+                    dir.x * dir.x + dir.y * dir.y +
+                    dir.z * dir.z);
+                if (dl > 0.01f) {
+                    dir.x /= dl;
+                    dir.y /= dl;
+                    dir.z /= dl;
+                }
+                GRAPHICS::DRAW_SPOT_LIGHT(fp, dir, 100, 100, 100,
+                                          90.0f, 50.0f, 90.0f,
+                                          80.0f, 90.0f);
+            }
+            ++u.corFlash;
+        }
+        if (now - u.corAt >= 5000) {
+            // Photo done: prop away, driver's pose cleared,
+            // the second doctor tends.
+            if (u.corCam) {
+                Object o = u.corCam;
+                u.corCam = 0;
+                if (g_emsn.deleteObj) ENTITY::DELETE_OBJECT(&o);
+            }
+            if (g_sn.clearTasks && u.driver &&
+                ENTITY::DOES_ENTITY_EXIST(u.driver))
+                TASK::CLEAR_PED_TASKS(u.driver);
+            u.guardA = false; // re-guard next beat — unless
+            // the tend takes the driver instead (EmsCoronerTend
+            // claims his post then).
+            u.corStage = 2;
+        }
+        return;
+    }
+    if (u.corStage == 2) {
+        // The tend starts when its dict is loaded; the stage
+        // holds at 2 until it plays (stage 3 = tending).
+        if (EmsCoronerTend(u)) u.corStage = 3;
+        return;
+    }
+    // corStage 3: tending — nothing to reissue.
+}
+// Batch 2 B-7: the completion — the real cause, the bag, the
+// 15 m/s cruise away. The cause is read now (by the end of
+// the 20 s examination the death data is settled); the bag
+// goes on unless the body is in a vehicle (PC's condition);
+// the body is deleted either way; the unit cruises off at
+// PC's 15.0f. The model was requested when the beats
+// started, so it is streamed by now; if it is not, the body
+// is still deleted (a missing bag is a gap, not a stranded
+// body).
+void EmsCoronerFinish(BackupUnit& u, Ped body) {
+    ProbeEmsNatives();
+    // A camera prop still up at completion goes away with
+    // the examination.
+    if (u.corCam) {
+        Object o = u.corCam;
+        u.corCam = 0;
+        if (g_emsn.deleteObj) ENTITY::DELETE_OBJECT(&o);
+    }
+    if (g_emsn.causeDeath) {
+        const uint32_t cause =
+            uint32_t(PED::GET_PED_CAUSE_OF_DEATH(body));
+        const int32_t idx = EmsCoronerCauseIndex(cause);
+        if (idx >= 0) g_bk.reportCause = idx;
+    }
+    if (!PED::IS_PED_IN_ANY_VEHICLE(body, false) &&
+        g_emsn.createObj) {
+        const uint32_t bagModel = 0xC83B7CA7u; // prop_ld_binbag_01
+        if (STREAMING::HAS_MODEL_LOADED(bagModel)) {
+            Vector3 bp = ENTITY::GET_ENTITY_COORDS(body, true);
+            Object bag = OBJECT::CREATE_OBJECT(bagModel, bp, false,
+                                               false, false);
+            STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(bagModel);
+            if (bag) {
+                ENTITY::SET_ENTITY_HEADING(
+                    bag, ENTITY::GET_ENTITY_HEADING(body));
+                g_ems.coronerBag = bag;
+            }
+        } else {
+            STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(bagModel);
+        }
+    }
+    if (g_emsn.delPed) {
+        Ped b = body;
+        ENTITY::DELETE_PED(&b);
+    }
+    u.departMode = 2;
+    u.depSpeed = 15.0f;
+}
 // Peds another subsystem owns at the scene: unit crews, the
 // partner, custody prisoners. They are never EMS patients.
 bool EmsIsCrewOrOwned(Ped p, Ped playerPed) {
@@ -3989,8 +5211,9 @@ bool EmsIsCrewOrOwned(Ped p, Ped playerPed) {
     for (int32_t i = 0; i < kBkSlotCount; ++i) {
         const BackupUnit& u = g_bk.units[i];
         if (!u.used) continue;
-        if (p == u.driver || p == u.pax || p == u.dog)
-            return true;
+        for (int32_t ord = 0; ord < 4; ++ord)
+            if (p == BackupUnitOfficer(u, ord)) return true;
+        if (p == u.dog) return true;
     }
     if (g_bk.partnerPed && p == g_bk.partnerPed) return true;
     if (CustodyHasEntry(p)) return true;
@@ -4022,6 +5245,30 @@ int32_t EmsClassifyPed(Ped p) {
     if (!hurt && g_emsn.ragdoll && PED::IS_PED_RAGDOLL(p))
         hurt = true;
     return hurt ? kEmsClsTreat : -1;
+}
+// Batch 2 B-6, heal-in-place (his decision): there is no
+// clone native in the tree (PB4: zero CLONE_PED hits), so a
+// revived patient is the SAME body getting up — RESURRECT_PED
+// + health to the stabilize level (the same mh * 3 / 5
+// EmsFinishTreatment writes), tasks cleared. The roll is
+// 25% (build data: BetterEMS's API proves revival exists
+// but states no rate). An unprobed die or a failed
+// resurrect means no revive, never a guessed one; a failure
+// registers dead exactly as shipped.
+bool EmsTryRevive(Ped p) {
+    ProbeEmsNatives();
+    if (!g_emsn.resurrect || !g_emsn.setHealth ||
+        !g_sn.randomInt)
+        return false;
+    if (MISC::GET_RANDOM_INT_IN_RANGE(0, 99) >= 25) return false;
+    PED::RESURRECT_PED(p);
+    if (g_emsn.maxHealth) {
+        const int32_t mh = ENTITY::GET_ENTITY_MAX_HEALTH(p);
+        if (mh > 0)
+            ENTITY::SET_ENTITY_HEALTH(p, mh * 3 / 5, 0);
+    }
+    if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(p);
+    return !ENTITY::IS_ENTITY_DEAD(p, false);
 }
 // Candidate handles around a scene: the nearby enumeration
 // (the port-proven plain-array form, anchored on a ped who
@@ -4125,8 +5372,21 @@ void EmsZoneRemove() {
         VEHICLE::REMOVE_ROAD_NODE_SPEED_ZONE(e.zone);
 }
 
+// Batch 2 B-17: clear a patient's medic anim (the kneel
+// loop) when the treatment ends for any reason. The flag
+// lives on the patient; the task is cleared on the medic.
+void EmsClearMedicAnim(EmsPatient& pat) {
+    if (!pat.treatAnim) return;
+    pat.treatAnim = false;
+    Ped m = pat.medic;
+    if (m && ENTITY::DOES_ENTITY_EXIST(m) && g_sn.clearTasks)
+        TASK::CLEAR_PED_TASKS(m);
+}
+
 // --- Registry hygiene -------------------------------------------
 void EmsReleasePatient(EmsPatient& pat) {
+    EmsClearMedicAnim(pat); // Batch 2 B-17: the medic stops
+    // kneeling over a released patient.
     Ped p = pat.ped;
     pat.used = false;
     if (!p || pat.isPlayer) return;
@@ -4160,6 +5420,13 @@ void EmsTeardown() {
     }
     g_ems.coronerBody = 0;
     g_ems.coronerSlot = -1;
+    // Batch 2 B-7: the body bag goes with the teardown.
+    if (g_ems.coronerBag) {
+        Object o = g_ems.coronerBag;
+        g_ems.coronerBag = 0;
+        ProbeEmsNatives();
+        if (g_emsn.deleteObj) ENTITY::DELETE_OBJECT(&o);
+    }
 }
 
 bool EmsStartAt(float x, float y, float z, float h, Ped playerPed);
@@ -4317,12 +5584,16 @@ void EmsManualCall() {
                ped);
 }
 // When the ambulance is on scene: find and register the
-// patients (once). Anchored on the ambulance driver (a ped
-// AT the scene); the callout peds merge in. The player joins
-// the registry below his 90% threshold.
-void EmsScanPatients(Ped playerPed) {
+// patients (once per scan — EmsTick re-runs this every 5 s
+// in phase 1, Batch 2 B-20). Anchored on the ambulance
+// driver (a ped AT the scene); the callout peds merge in.
+// The player joins the registry below his 90% threshold.
+// Returns the number of patients newly registered (the
+// re-scan's "more patients found" count).
+int32_t EmsScanPatients(Ped playerPed) {
     EmsState& e = g_ems;
     e.scanned = true;
+    int32_t added = 0;
     Ped anchor = 0;
     if (e.ambSlot >= 0 && e.ambSlot < kBkSlotCount)
         anchor = g_bk.units[e.ambSlot].driver;
@@ -4347,7 +5618,10 @@ void EmsScanPatients(Ped playerPed) {
             const int32_t idx =
                 EmsPatientRegister(e.patients, playerPed,
                                    kEmsClsTreat);
-            if (idx >= 0) e.patients[idx].isPlayer = true;
+            if (idx >= 0) {
+                e.patients[idx].isPlayer = true;
+                ++added;
+            }
         }
     }
     for (int32_t i = 0; i < nc; ++i) {
@@ -4359,11 +5633,23 @@ void EmsScanPatients(Ped playerPed) {
         seen[ns++] = p;
         if (!EmsCandidateAtScene(p, playerPed, e.ax, e.ay))
             continue;
-        const int32_t cls = EmsClassifyPed(p);
+        int32_t cls = EmsClassifyPed(p);
         if (cls < 0) continue;
+        if (cls == kEmsClsDead && EmsTryRevive(p)) {
+            // Batch 2 B-6: the same body gets up — he is a
+            // treatable patient now, not a coroner case.
+            cls = kEmsClsTreat;
+            Notify("EMS: a patient was revived");
+        }
+        if (cls == kEmsClsTreat &&
+            EmsTreatableCount(e.patients) >= kEmsLoadBunks)
+            continue; // Batch 2 B-13: the bunks are full —
+        // he is simply not registered (not deleted, not
+        // treated, not a patient).
         const int32_t idx =
             EmsPatientRegister(e.patients, p, cls);
         if (idx < 0) continue;
+        ++added;
         EmsPatient& pat = e.patients[idx];
         if (g_p2n.mission)
             ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, true, true);
@@ -4376,6 +5662,7 @@ void EmsScanPatients(Ped playerPed) {
         if (pat.personaSlot >= 0) pat.personaOwner = p;
         if (cls == kEmsClsDead) ++e.deceased;
     }
+    return added;
 }
 
 // --- Treatment ---------------------------------------------------
@@ -4386,9 +5673,11 @@ int32_t EmsCollectMedics(Ped* out, int32_t cap) {
         if (!u.used || !u.ems || u.emsSerial != g_ems.serial)
             continue;
         if (u.state != kBkOnScene) continue;
-        Ped crew[2] = {u.driver, u.pax};
-        for (int32_t k = 0; k < 2; ++k) {
-            Ped m = crew[k];
+        if (u.emsRole != 1) continue; // Batch 2 B-17: only
+        // the ambulance crew treats; the firetruck crew
+        // stands by.
+        for (int32_t k = 0; k < 4 && n < cap; ++k) {
+            Ped m = BackupUnitOfficer(u, k);
             if (!m || !ENTITY::DOES_ENTITY_EXIST(m)) continue;
             if (ENTITY::IS_ENTITY_DEAD(m, false)) continue;
             if (PED::IS_PED_IN_ANY_VEHICLE(m, false)) continue;
@@ -4438,6 +5727,8 @@ void EmsLoadPatient(EmsPatient& pat) {
 void EmsFinishTreatment(EmsPatient& pat, Ped playerPed,
                         int32_t now) {
     EmsState& e = g_ems;
+    EmsClearMedicAnim(pat); // Batch 2 B-17: the kneel loop
+    // ends with the treatment.
     if (pat.isPlayer) {
         // INI [Player]: treated on scene, health and armour
         // restored to max (MaxArmorOnTreatPlayer = true).
@@ -4474,6 +5765,47 @@ void EmsFinishTreatment(EmsPatient& pat, Ped playerPed,
     pat.loadAt = now + 12000;
     ++e.treated;
 }
+// Batch 2 B-22: the fire unit can fight fire. STOP_FIRE_IN_RANGE
+// is verified in dev_ng (commands_fire.sch:133, "Extinguishes
+// fires within the specified radius"), the SDK and the host
+// index (registered), and the game's own scripts use it to
+// extinguish world fires at the player (FMMC_header.sch:
+// 31675, 36495, 37987). The crew walks to the closest fire
+// (the same 50 m rule the composition uses) and the range
+// call fires once a crew member is within 20 m — the crew
+// never has to reach the flames, and a beat after the fire
+// dies the walk stops (no fire pos, no task).
+void EmsFireBeat() {
+    EmsState& e = g_ems;
+    if (!EmsUnitDeployed(e.fireSlot, 2)) return;
+    ProbeEmsNatives();
+    if (!g_emsn.firePos) return;
+    Vector3 fp;
+    if (!FIRE::GET_CLOSEST_FIRE_POS(&fp,
+                                    MakeVec(e.ax, e.ay, e.az)))
+        return;
+    const float dx = fp.x - e.ax, dy = fp.y - e.ay;
+    if (dx * dx + dy * dy > 50.0f * 50.0f) return; // not our fire
+    ProbeBackupNatives();
+    const BackupUnit& u = g_bk.units[e.fireSlot];
+    bool near = false;
+    for (int32_t ord = 0; ord < 4; ++ord) {
+        Ped o = BackupUnitOfficer(u, ord);
+        if (!o || !ENTITY::DOES_ENTITY_EXIST(o) ||
+            ENTITY::IS_ENTITY_DEAD(o, false))
+            continue;
+        if (PED::IS_PED_IN_ANY_VEHICLE(o, false)) continue;
+        Vector3 op = ENTITY::GET_ENTITY_COORDS(o, true);
+        const float ddx = fp.x - op.x, ddy = fp.y - op.y;
+        if (ddx * ddx + ddy * ddy < 20.0f * 20.0f) near = true;
+        if (g_bkn.goStraight)
+            TASK::TASK_GO_STRAIGHT_TO_COORD(
+                o, MakeVec(fp.x, fp.y, fp.z), 2.0f, -1, 0.0f,
+                0.1f);
+    }
+    if (near && g_emsn.stopFire)
+        FIRE::STOP_FIRE_IN_RANGE(fp, 10.0f);
+}
 void EmsWorkBeat(Ped playerPed, int32_t now) {
     EmsState& e = g_ems;
     Ped medics[4];
@@ -4487,6 +5819,7 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             continue;
         if (pat.isPlayer) {
             if (ENTITY::IS_ENTITY_DEAD(playerPed, false)) {
+                EmsClearMedicAnim(pat); // Batch 2 B-17
                 pat.state = kEmsPatDone;
                 pat.medic = 0;
             }
@@ -4494,6 +5827,7 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
         }
         Ped p = pat.ped;
         if (!p || !ENTITY::DOES_ENTITY_EXIST(p)) {
+            EmsClearMedicAnim(pat); // Batch 2 B-17
             pat.state = kEmsPatDone;
             pat.medic = 0;
             continue;
@@ -4511,6 +5845,8 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             ++e.deceased;
             pat.cls = kEmsClsDead;
             Notify("EMS: a patient didn't make it");
+            EmsClearMedicAnim(pat); // Batch 2 B-17: the medic
+            // stops kneeling over the dead.
             pat.state = kEmsPatLeft;
             pat.medic = 0;
             continue;
@@ -4525,6 +5861,7 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
         if (pat.medic &&
             (!ENTITY::DOES_ENTITY_EXIST(pat.medic) ||
              ENTITY::IS_ENTITY_DEAD(pat.medic, false))) {
+            EmsClearMedicAnim(pat); // Batch 2 B-17
             pat.state = kEmsPatWait;
             pat.medic = 0;
         }
@@ -4578,6 +5915,7 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             Ped medic = pat.medic;
             if (!p || !ENTITY::DOES_ENTITY_EXIST(p) || !medic ||
                 !ENTITY::DOES_ENTITY_EXIST(medic)) {
+                EmsClearMedicAnim(pat); // Batch 2 B-17
                 pat.state = kEmsPatWait;
                 pat.medic = 0;
                 continue;
@@ -4587,11 +5925,37 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             const float dx = pp.x - mp.x, dy = pp.y - mp.y;
             const float d = DoorSqrt(dx * dx + dy * dy);
             if (d > 1.8f) {
+                pat.treatAnim = false; // the walk supersedes it
                 if (g_bkn.goStraight)
                     TASK::TASK_GO_STRAIGHT_TO_COORD(
                         medic, MakeVec(pp.x, pp.y, pp.z), 2.0f, -1,
                         0.0f, 0.1f);
-            } else if (g_sn.standStill) {
+            } else if (!pat.treatAnim && g_bkn.playAnim) {
+                // Batch 2 B-17: the medic kneels and works the
+                // patient — the game's own medic kneel loop
+                // (net_peds_juggalo_hideout.sch:1833,
+                // "amb@medic@standing@kneel@idle_a" / "idle_a",
+                // AF_LOOPING), issued once on entering the band
+                // and cleared when the treatment ends. The dict
+                // must be loaded first (the K9 sit pattern);
+                // until it is, the shipped stand-still covers
+                // the beat.
+                ProbeBackupNatives();
+                if (g_bkn.reqAnimDict)
+                    STREAMING::REQUEST_ANIM_DICT(
+                        "amb@medic@standing@kneel@idle_a");
+                if (g_bkn.hasAnimDict && g_bkn.playAnim &&
+                    STREAMING::HAS_ANIM_DICT_LOADED(
+                        "amb@medic@standing@kneel@idle_a")) {
+                    TASK::TASK_PLAY_ANIM(
+                        medic, "amb@medic@standing@kneel@idle_a",
+                        "idle_a", 8.0f, -8.0f, -1, 1, 0.0f, false,
+                        0, false);
+                    pat.treatAnim = true;
+                } else if (g_sn.standStill) {
+                    TASK::TASK_STAND_STILL(medic, 1000);
+                }
+            } else if (!pat.treatAnim && g_sn.standStill) {
                 TASK::TASK_STAND_STILL(medic, 1000);
             }
             if (now >= pat.treatAt) {
@@ -4604,6 +5968,7 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             // is abandoned (not completed).
             if (pat.isPlayer && pat.state == kEmsPatTreat &&
                 d > 60.0f) {
+                EmsClearMedicAnim(pat); // Batch 2 B-17
                 pat.state = kEmsPatDone;
                 pat.medic = 0;
             }
@@ -4633,6 +5998,9 @@ void EmsWorkBeat(Ped playerPed, int32_t now) {
             if (now >= pat.loadAt) EmsLoadPatient(pat);
         }
     }
+    // Batch 2 B-22: the fire unit fights the fire on the
+    // same 500 ms treatment beat.
+    EmsFireBeat();
 }
 
 // --- Clearing, report, tick ---------------------------------------
@@ -4790,6 +6158,13 @@ void EmsTick(Ped playerPed, int32_t now) {
                 if (g_sn.pedDone)
                     ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
             }
+            // Batch 2 B-7: the bag goes with the hand-off.
+            if (g_ems.coronerBag) {
+                Object o = g_ems.coronerBag;
+                g_ems.coronerBag = 0;
+                ProbeEmsNatives();
+                if (g_emsn.deleteObj) ENTITY::DELETE_OBJECT(&o);
+            }
             g_ems.coronerBody = 0;
             g_ems.coronerSlot = -1;
         }
@@ -4847,6 +6222,7 @@ void EmsTick(Ped playerPed, int32_t now) {
             }
             e.phase = 1;
             e.phaseAt = now;
+            e.rescanAt = now + kEmsRescanMs; // Batch 2 B-20
             int32_t total = 0;
             for (int32_t i = 0; i < kEmsMaxPatients; ++i)
                 if (e.patients[i].used) ++total;
@@ -4879,6 +6255,23 @@ void EmsTick(Ped playerPed, int32_t now) {
             EmsDismissIncidentUnits();
             EmsResetIncident();
             return;
+        }
+        // Batch 2 B-20: the scan re-runs every 5 s (his
+        // decision) — a casualty who arrives, or becomes a
+        // casualty, after the ambulance is on scene registers
+        // with the same classification, cap and exclusions.
+        // EmsScanPatients refuses duplicates, so nobody is
+        // counted twice and the deceased count never doubles.
+        if (now >= e.rescanAt) {
+            const int32_t found = EmsScanPatients(playerPed);
+            e.rescanAt = now + kEmsRescanMs;
+            if (found > 0) {
+                StrBuf msg;
+                msg.Add("EMS: ");
+                msg.Num(found);
+                msg.Add(" more patient(s) found on scene");
+                Notify(msg.buf);
+            }
         }
         EmsWorkBeat(playerPed, now);
         if (EmsPatientsResolved(e.patients))
@@ -4973,7 +6366,13 @@ void BackupTick() {
         msg.Add("Coroner's report: ");
         msg.Add(name.buf);
         msg.Add(" - cause of death: ");
-        msg.Add(kCause[g_bk.reportSeed % 5]);
+        // Batch 2 B-7: the body's real cause when the
+        // examination read one; the legacy canned text
+        // otherwise (no cause data, or no body at all).
+        if (g_bk.reportCause >= 0)
+            msg.Add(kEmsCoronerCause[g_bk.reportCause]);
+        else
+            msg.Add(kCause[g_bk.reportSeed % 5]);
         Notify(msg.buf);
         BackupLog("autopsy", int32_t(g_bk.reportSeed & 0x7fffffff), 0);
     }
@@ -4993,6 +6392,9 @@ void BackupTick() {
     PursuitCarFireObserveTick();
     PursuitBailExitTick();
     EmsTick(ped, now);
+    // The pursuit tactic is evaluated once per beat, ahead
+    // of the units that consume it (DECISION 5).
+    BackupTacticTick(ped);
     for (int32_t i = 0; i < kBkSlotCount; ++i)
         BackupSuperviseUnit(i, ped, now);
     for (int32_t i = 0; i < kBkGroundCap; ++i) {
@@ -5495,6 +6897,55 @@ bool BackupRegistrySelfTest() {
     if (!BackupUnpack(w, 4, back) || back.autoDispatch != 1 ||
         back.hardcore != 1)
         ok = false;
+    // Batch 2 (BF5, B-10): the guard-post fallback order —
+    // a live suspect wins at any officer-anchor distance;
+    // without one the officer anchor only takes over once
+    // the scene has moved on (> 25 m); at or under it the
+    // shipped midpoint stands.
+    if (BackupGuardFallbackLevel(true, 0.0f) != 0) ok = false;
+    if (BackupGuardFallbackLevel(true, 100.0f) != 0) ok = false;
+    if (BackupGuardFallbackLevel(false, 0.0f) != 2) ok = false;
+    if (BackupGuardFallbackLevel(false, 25.0f) != 2) ok = false;
+    if (BackupGuardFallbackLevel(false, 25.5f) != 1) ok = false;
+    // The 10 m watch position: toward the vehicle when
+    // there is one; the officer's facing when there is not
+    // (heading 0 faces world +X here). Tolerance, not
+    // equality: DoorCos/DoorSin/DoorSqrt are Taylor/Newton
+    // approximations (~1e-5), so the pins allow 0.01.
+    {
+        float wx = 0.0f, wy = 0.0f;
+        BackupGuardWatchPoint(0.0f, 0.0f, 0.0f, 10.0f, 0.0f, true,
+                              wx, wy);
+        if (wx < 9.99f || wx > 10.01f || wy < -0.01f || wy > 0.01f)
+            ok = false;
+        BackupGuardWatchPoint(0.0f, 0.0f, 0.0f, 0.0f, 10.0f, true,
+                              wx, wy);
+        if (wx < -0.01f || wx > 0.01f || wy < 9.99f || wy > 10.01f)
+            ok = false;
+        BackupGuardWatchPoint(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false,
+                              wx, wy);
+        if (wx < 9.99f || wx > 10.01f || wy < -0.01f || wy > 0.01f)
+            ok = false;
+    }
+    // The nearest-candidate pick: nearest live wins; the
+    // earliest wins an exact tie; exactly at range is out
+    // (strict <, the partner's rule); nothing live is none.
+    {
+        BackupGuardCand c[3] = {{100, 5.0f, 0.0f, 0.0f, true},
+                                {101, 3.0f, 0.0f, 0.0f, true},
+                                {102, 1.0f, 0.0f, 0.0f, false}};
+        if (BackupGuardNearestIdx(c, 3, 0.0f, 0.0f, 20.0f) != 1)
+            ok = false;
+        BackupGuardCand t[2] = {{100, 3.0f, 0.0f, 0.0f, true},
+                                {101, -3.0f, 0.0f, 0.0f, true}};
+        if (BackupGuardNearestIdx(t, 2, 0.0f, 0.0f, 20.0f) != 0)
+            ok = false;
+        BackupGuardCand e[1] = {{100, 20.0f, 0.0f, 0.0f, true}};
+        if (BackupGuardNearestIdx(e, 1, 0.0f, 0.0f, 20.0f) != -1)
+            ok = false;
+        if (BackupGuardNearestIdx(c, 0, 0.0f, 0.0f, 20.0f) != -1)
+            ok = false;
+    }
     return ok;
 }
 bool BackupPickSelfTest() {
@@ -5546,6 +6997,148 @@ bool BackupPickSelfTest() {
                            model) ||
             model == 0)
             ok = false;
+    }
+    // Ped picks resolve for a CITY patrol unit and a city K9
+    // unit (agency 0) — the 2026-11-14 downtown denial. LSPD's
+    // loadouts are freemode-only (they dress the player), so
+    // the loadout intersection used to empty the division pool
+    // and the all-freemode fallback could not rescue it; the
+    // pool's vanilla cops must survive the pick. The city
+    // patrol pool's only candidacy is s_m_y_cop_01; the K9
+    // pool adds s_f_y_cop_01.
+    {
+        uint32_t model = 0;
+        if (!BackupPickPed(kBkLocalPatrol, kBkRegCity, 0, 12345,
+                           model) ||
+            model != 0x5E3DA4A4u)
+            ok = false;
+        model = 0;
+        if (!BackupPickPed(kBkK9, kBkRegCity, 0, 12345, model) ||
+            (model != 0x5E3DA4A4u && model != 0x15F8700Du))
+            ok = false;
+        // NOOSE (agency 6) carries the same freemode-only
+        // loadout shape; its SWAT pool ped must survive too.
+        model = 0;
+        if (!BackupPickPed(kBkNooseSWAT, kBkRegCity, 6, 12345,
+                           model) ||
+            model != 0x8D8F1B10u)
+            ok = false;
+    }
+    // The whole staffing grid resolves: every (type, region)
+    // cell the matrix can produce staffs a vehicle AND an
+    // officer for any roll — denials belong to the capacity
+    // gate, never to an emptied pool.
+    for (int32_t t = 0; t < kBkTypeCount; ++t)
+        for (int32_t r = 0; r < kBkRegionCount; ++r) {
+            const int32_t agency = BackupAgencyFor(t, r);
+            for (int32_t roll = 0; roll < 3; ++roll) {
+                uint32_t model = 0;
+                int32_t pax = 0;
+                if (!BackupPickVehicle(t, r, agency, roll * 7919,
+                                       model, pax) ||
+                    model == 0)
+                    ok = false;
+                model = 0;
+                if (!BackupPickPed(t, r, agency, roll * 7919,
+                                   model) ||
+                    model == 0)
+                    ok = false;
+            }
+        }
+    // B5 pins (EXTENDED-SCAN X-12).
+    {
+        // B-3: the vehicle selects the loadout, shipped order —
+        // a vehicle held only by LSSD's second loadout picks
+        // loadout 1; a first-loadout vehicle picks 0; no
+        // vehicle (the partner's case) picks 0.
+        const AgencyLoadoutsDef& lssd = kAgencyLoadouts[1];
+        uint32_t onlySecond = 0;
+        for (int32_t v = 0; v < lssd.items[1].vehicleCount; ++v) {
+            const uint32_t cand = lssd.items[1].vehicles[v];
+            bool inFirst = false;
+            for (int32_t w = 0; w < lssd.items[0].vehicleCount; ++w)
+                if (lssd.items[0].vehicles[w] == cand) inFirst = true;
+            if (!inFirst) { onlySecond = cand; break; }
+        }
+        if (!onlySecond || BackupPickLoadout(1, onlySecond) != 1)
+            ok = false;
+        if (BackupPickLoadout(1, lssd.items[0].vehicles[0]) != 0)
+            ok = false;
+        if (BackupPickLoadout(0, 0) != 0) ok = false;
+        if (BackupPickLoadout(-1, 0) != -1) ok = false;
+        // B-2: crew sizes follow the loadout's NumPeds — NOOSE
+        // SWAT fields 4, LSPD Patrol 2, SAHP Motor 1, and the
+        // LSSD Patrol 1..2 range produces both ends.
+        for (int32_t roll = 0; roll < 10; ++roll) {
+            if (BackupCrewSizeRoll(6, 0, roll * 131) != 4) ok = false;
+            if (BackupCrewSizeRoll(0, 0, roll * 131) != 2) ok = false;
+            if (BackupCrewSizeRoll(2, 0, roll * 131) != 1) ok = false;
+        }
+        bool saw1 = false, saw2 = false;
+        for (int32_t roll = 0; roll < 40; ++roll) {
+            const int32_t n = BackupCrewSizeRoll(1, 0, roll * 37);
+            if (n == 1) saw1 = true;
+            else if (n == 2) saw2 = true;
+            else ok = false;
+        }
+        if (!saw1 || !saw2) ok = false;
+        // B-1/B-3: county patrol seats pick as individuals —
+        // across rolls the LSSD Patrol entries produce both
+        // sheriff models AND both inventories (the patrol /
+        // patrol_stun split on one model proves the entry,
+        // not the model, carries the armament).
+        bool sawM = false, sawF = false, sawInv0 = false,
+             sawInv1 = false;
+        for (int32_t roll = 0; roll < 60; ++roll) {
+            uint32_t model = 0;
+            int32_t inv = -1;
+            if (!BackupPickCrewSeat(kBkLocalPatrol, kBkRegCounty,
+                                    1, 0, roll * 7919, model, inv)) {
+                ok = false;
+                break;
+            }
+            if (model == 0xB144F9B9u) sawM = true;
+            else if (model == 0x4161D042u) sawF = true;
+            else ok = false;
+            if (inv == 0) sawInv0 = true;
+            else if (inv == 1) sawInv1 = true;
+            else ok = false;
+        }
+        if (!sawM || !sawF || !sawInv0 || !sawInv1) ok = false;
+        // The freemode-waiver agency still staffs its seat and
+        // binds the agency-default inventory.
+        {
+            uint32_t model = 0;
+            int32_t inv = -1;
+            if (!BackupPickCrewSeat(kBkLocalPatrol, kBkRegCity, 0,
+                                    0, 12345, model, inv) ||
+                model != 0x5E3DA4A4u || inv != ResolveInventory(0, 0))
+                ok = false;
+        }
+        // B-7: the highway override forces SAHP for StatePatrol
+        // only, and only on a highway.
+        if (BackupAgencyHighway(kBkStatePatrol, 1, true) != 2)
+            ok = false;
+        if (BackupAgencyHighway(kBkStatePatrol, 1, false) != 1)
+            ok = false;
+        if (BackupAgencyHighway(kBkLocalPatrol, 0, true) != 0)
+            ok = false;
+        if (BackupResolveAgency(kBkStatePatrol, kBkRegCounty,
+                                true) != 2)
+            ok = false;
+        if (BackupResolveAgency(kBkStatePatrol, kBkRegCounty,
+                                false) !=
+            BackupAgencyFor(kBkStatePatrol, kBkRegCounty))
+            ok = false;
+        // B-9: the K9 divisions' own dogs ride the table.
+        if (kBackupDivs[kBkK9][kBkRegCity].dogModel != 0x431FC24Cu)
+            ok = false; // city: SHEPHERD
+        if (kBackupDivs[kBkK9][kBkRegCounty].dogModel != 0x9563221Du)
+            ok = false; // county: ROTTWEILER
+        if (kBackupDivs[kBkK9][kBkRegBlaine].dogModel != 0x9563221Du)
+            ok = false; // Blaine: ROTTWEILER
+        if (kBackupDivs[kBkLocalPatrol][kBkRegCity].dogModel != 0)
+            ok = false; // non-K9 rows carry no dog
     }
     return ok;
 }
@@ -5696,6 +7289,31 @@ bool EmsTablesSelfTest() {
     if (EmsNearestHospital(1853.0f, 3688.0f) != 2) ok = false;
     if (EmsNearestHospital(-447.0f, 6013.0f) != 3) ok = false;
     if (EmsNearestHospital(-492.0f, -340.0f) != 0) ok = false;
+    // Batch 2 B-7: the coroner cause map — PC's
+    // determineCauseOfDeath verbatim (0 = no data; the blunt
+    // five share one index; anything else is a firearm).
+    if (EmsCoronerCauseIndex(0) != -1) ok = false;
+    if (EmsCoronerCauseIndex(0x07FC7D7Au) != 0) ok = false;
+    if (EmsCoronerCauseIndex(0xA36D413Eu) != 0) ok = false;
+    if (EmsCoronerCauseIndex(0xA2719263u) != 1) ok = false;
+    if (EmsCoronerCauseIndex(0xF9FBAEBEu) != 2) ok = false;
+    if (EmsCoronerCauseIndex(0x99B507EAu) != 3) ok = false;
+    if (EmsCoronerCauseIndex(0xCDC174B0u) != 4) ok = false;
+    if (EmsCoronerCauseIndex(0xDF8E89EBu) != 5) ok = false;
+    if (EmsCoronerCauseIndex(0x2024F4E8u) != 6) ok = false;
+    if (EmsCoronerCauseIndex(0x8B7333FBu) != 7) ok = false;
+    if (EmsCoronerCauseIndex(0x958A4A8Fu) != 8) ok = false;
+    if (EmsCoronerCauseIndex(0x4E875F73u) != 8) ok = false;
+    if (EmsCoronerCauseIndex(0x440E4788u) != 8) ok = false;
+    if (EmsCoronerCauseIndex(0x84BD7BFDu) != 8) ok = false;
+    if (EmsCoronerCauseIndex(0x678B81B1u) != 8) ok = false;
+    if (EmsCoronerCauseIndex(0x12345678u) != 9) ok = false;
+    if (!kEmsCoronerCause[0] || !kEmsCoronerCause[0][0] ||
+        !kEmsCoronerCause[9] || !kEmsCoronerCause[9][0])
+        ok = false;
+    // Batch 2 B-20: the re-scan beat is exactly 10 ticks.
+    if (kEmsRescanMs != 5000 || kEmsRescanMs % kEmsTickMs != 0)
+        ok = false;
     return ok;
 }
 bool EmsPatientsSelfTest() {
@@ -5706,6 +7324,8 @@ bool EmsPatientsSelfTest() {
     if (!EmsPatientsResolved(arr)) ok = false; // empty = resolved
     if (EmsPatientRegister(arr, 101, kEmsClsTreat) != 0)
         ok = false;
+    if (arr[0].treatAnim) ok = false; // Batch 2 B-17: no
+    // anim until a medic reaches the band
     if (EmsPatientRegister(arr, 101, kEmsClsTreat) != -1)
         ok = false; // duplicate refused
     const int32_t dead = EmsPatientRegister(arr, 102, kEmsClsDead);
@@ -5726,6 +7346,23 @@ bool EmsPatientsSelfTest() {
     for (int32_t i = 0; i < kEmsMaxPatients; ++i)
         if (arr[i].used) arr[i].state = kEmsPatDone;
     if (!EmsPatientsResolved(arr)) ok = false;
+    // Batch 2 B-13: the bunk cap counts treatable non-player
+    // patients only — the player never consumes a bunk, the
+    // dead never load.
+    EmsPatient cap[kEmsMaxPatients];
+    for (int32_t i = 0; i < kEmsMaxPatients; ++i)
+        cap[i] = EmsPatient{};
+    if (EmsTreatableCount(cap) != 0) ok = false;
+    EmsPatientRegister(cap, 301, kEmsClsTreat);
+    EmsPatientRegister(cap, 302, kEmsClsTreat);
+    if (EmsTreatableCount(cap) != 2) ok = false;
+    EmsPatientRegister(cap, 303, kEmsClsDead);
+    if (EmsTreatableCount(cap) != 2) ok = false; // dead: not counted
+    EmsPatientRegister(cap, 304, kEmsClsTreat);
+    if (EmsTreatableCount(cap) != 3) ok = false; // the counter
+    // counts; the scan's >= 2 gate is what refuses the third
+    cap[1].isPlayer = true;
+    if (EmsTreatableCount(cap) != 2) ok = false; // player: not counted
     return ok;
 }
 bool EmsComposeSelfTest() {
@@ -5906,6 +7543,9 @@ struct PursuitNatives {
     bool driveBy = false;      // TASK_DRIVE_BY
     bool driveByUnder = false; // IS_DRIVEBY_TASK_UNDERNEATH_...
     bool driveByClear = false; // CLEAR_DRIVEBY_TASK_UNDERNEATH_...
+    bool tyreCheck = false;    // IS_VEHICLE_TYRE_BURST (the
+                               // spike hit's confirmation read,
+                               // 2026-11-14)
 };
 PursuitNatives g_pun;
 void ProbePursuitNatives() {
@@ -5943,23 +7583,35 @@ void ProbePursuitNatives() {
     g_pun.driveBy = nativeIsAvailable(0x0e6c3a4efa9d9d35ULL);
     g_pun.driveByUnder = nativeIsAvailable(0x99d3be8c39ba34ffULL);
     g_pun.driveByClear = nativeIsAvailable(0xd639b91d6baf25c6ULL);
+    // Spike-hit confirmation (2026-11-14): the same hash the
+    // TM strip layer probes for its already-burst skip
+    // (commands_vehicle.sch:1321).
+    g_pun.tyreCheck = nativeIsAvailable(0xb4c63f21d1dc6c23ULL);
 }
 
-// --- The phase profile (prep section 1; pure — PHASE11) ---------
-// Escalation is time-driven: phase 1 fast but road-legal-ish,
-// phase 2 reckless, phase 3 desperate (and the Backup heli
-// rule's escalation signal). Speeds are the wander task's m/s;
-// styles are the tree's driving-style ids (786469 AVOIDCARS,
-// 786468 AVOIDCARS_RECKLESS).
-struct PursuitPhaseDef {
-    float speed;
-    int32_t style;
-};
-constexpr PursuitPhaseDef kPursuitPhases[3] = {
-    {26.0f, 786469}, // phase 1: fast, road-legal-ish
-    {33.0f, 786468}, // phase 2: reckless
-    {40.0f, 786468}, // phase 3: desperate
-};
+// --- The per-suspect capability model (BF1, B-21; pure) --------
+// The phase ladder's speeds are gone: every suspect carries
+// his own drive row, rolled at his latch from ChaseData's
+// capability band (max 50f, min 20f) — so two suspects in one
+// pursuit no longer drive the same three speeds on the same
+// clock. The style cut reuses the shipped table's own
+// boundary (33, the old phase-2 speed): a suspect whose cap
+// reaches it drives reckless (786468 AVOIDCARS_RECKLESS),
+// below it road-legal-ish (786469 AVOIDCARS). The burst-tyre
+// speed multiplier (0.15f) applies on a strip or PIT tyre
+// event. The PHASE clock itself survives — it still opens PIT
+// authorization (phase 2) and the seam's escalation signal
+// (phase 3) — it just no longer sets the speed.
+constexpr float kPuCapSpeedMin = 20.0f;
+constexpr float kPuCapSpeedMax = 50.0f;
+constexpr float kPuBurstTyreMult = 0.15f;
+constexpr float kPuCapStyleCut = 33.0f;
+int32_t PursuitCapStyleFor(float capSpeed) {
+    return capSpeed >= kPuCapStyleCut ? 786468 : 786469;
+}
+float PursuitDriveSpeedFor(float capSpeed, bool tyreBurst) {
+    return capSpeed * (tyreBurst ? kPuBurstTyreMult : 1.0f);
+}
 constexpr int32_t kPuPhase2AtMs = 30000; // prep: phase 2 at 30 s
 constexpr int32_t kPuPhase3AtMs = 90000; // prep: phase 3 at 90 s
 int32_t PursuitPhaseAt(int32_t elapsedMs) {
@@ -6033,6 +7685,31 @@ constexpr int32_t kPuEndArrested = 1, kPuEndLost = 2,
 // Origins (EV_PURSUIT a values).
 constexpr int32_t kPuOriginStop = 1, kPuOriginCallout = 2;
 
+// The evading charge a suspect's OWN latch earns him
+// (X-7): the stop funnel's latch files the fleeing-stop
+// charge; every other latch files the generic evading
+// charge. Pure — the filing (PursuitFileEvadingFor) and
+// the boot battery read the same table.
+const char* PursuitEvadingChargeName(int32_t origin) {
+    return origin == kPuOriginStop ? "Fleeing Traffic Stop"
+                                    : "Evading Arrest";
+}
+// Which durable stats counter a suspect's ending feeds
+// (X-7b): his arrest is a win, his escape — or the
+// pursuit given up on him — is a loss, his wreck feeds
+// neither (the LXP12 format has no wrecked counter; the
+// format is byte-stable). Pure — the per-suspect filing
+// and the boot battery read the same table. Returns
+// 0 = neither, 1 = won, 2 = lost.
+int32_t PursuitStatsOutcomeFor(int32_t ending) {
+    switch (ending) {
+        case kPuEndArrested: return 1;
+        case kPuEndLost:
+        case kPuEndGivenUp: return 2;
+        default: return 0;
+    }
+}
+
 // PUR-02 (multi-suspect pursuits, D1/D2): the suspect cap.
 // Matches the custody registry's cap (kCustodyCap = 4), so
 // every live suspect can always be claimed into custody
@@ -6051,6 +7728,13 @@ struct PursuitSuspect {
     Vehicle veh = 0;
     int32_t personaSlot = -1;
     uint32_t seed = 0;
+    // The latch path that caught THIS suspect (X-7,
+    // 2026-11-14): kPuOriginStop when the stop funnel
+    // latched him, kPuOriginCallout when a callout chase
+    // did. His evading charge is filed from THIS, never
+    // from the incident's origin — g_pu.origin keeps its
+    // own jobs (the D5 join gate, PUR-14, the event).
+    int32_t origin = 0;
     int32_t latchedAt = 0;   // latch time (D3 longest-live rule)
     // Car fire (section 15's shoot outcome, 2026-10-30): set
     // at the stop's latch by PursuitAdoptCarFire when the
@@ -6073,7 +7757,29 @@ struct PursuitSuspect {
     bool bailed = false;      // foot mode
     bool stripHit = false;    // crossed our spike strip
     int32_t stripHitAt = 0;
+    bool stripBurst = false;  // the crossing's burst confirmed
+                              // by the tyre read (2026-11-14)
     int32_t slowSince = 0;    // post-strip crawl timer (bail)
+    // BF1 (B-21): his own drive row (cap + style, rolled at
+    // the latch) and the PIT tyre-burst flag (the strip's
+    // burst rides stripBurst above).
+    float capSpeed = 26.0f;
+    int32_t capStyle = 786469;
+    bool tyreBurst = false;
+    // BF1 (B-2): latched from a passenger seat — shares the
+    // driver's car and drive task, carries no blip of his
+    // own; carFireIssued is his drive-by witness latch (a
+    // passenger has no driving task, so the underneath query
+    // reads absent for him — see PursuitCarFireTick500).
+    bool passenger = false;
+    bool carFireIssued = false;
+    // BF1 (B-12): the on-foot exits, decided at the bail —
+    // exhaustAt is the game time his run ends (0 = not
+    // running); fightOnClose is the bail's 1-in-4 roll for
+    // turning on the officer inside 8.5 m.
+    int32_t exhaustAt = 0;
+    bool fightOnClose = false;
+    bool fighting = false;
     Blip blip = 0;            // red entity blip on his vehicle
 };
 
@@ -6099,8 +7805,10 @@ struct PursuitState {
     // Officer-down watch: crew handles seen alive (Backup
     // registry crews + the partner), so a death is reported
     // once even if Backup's supervision frees the slot first.
-    Ped downWatch[12] = {};
-    bool downDead[12] = {};
+    // B5: crews run to 4 officers, so the watch holds 5 units
+    // x 4 + the partner (21) with margin (kPuDownWatchCap).
+    Ped downWatch[24] = {};
+    bool downDead[24] = {};
     // PIT (P1): authorization + the contact sampler. The
     // sampler is single-target by design (D3): it reads the
     // primary suspect's vehicle.
@@ -6116,6 +7824,8 @@ struct PursuitState {
     int32_t stripStage = 0;   // 0 none, 1 loading, 2 placed
     int32_t stripDeadline = 0;
     Object stripObj = 0;
+    Blip stripBlip = 0;       // blip variety N4 (2026-11-14):
+                              // the deployed strip's map mark
     // Roadblock deployment (section 2b — ONE engine, two
     // triggers; replaces the v1 pursuit-crewed block wholesale).
     // The deploying units are Backup-registry units tracked by
@@ -6133,6 +7843,9 @@ struct PursuitState {
     int32_t depCarsWant = 0;
     int32_t depCarsSet = 0; // units reported OnScene
     float depX = 0, depY = 0, depZ = 0, depH = 0; // block frame
+    Blip depBlip = 0;       // blip variety N5 (2026-11-14):
+                            // the block point's own mark, from
+                            // deployment until the cleanup
     bool depSpike = false;  // the composition carries a strip
     Object depStripObj = 0; // the composition's strip prop
     Object depProps[16] = {}; // placed composition props
@@ -6167,8 +7880,10 @@ int32_t g_puOutcome = 0;
 // station blips, checkpoint home + temporary blips,
 // custody entry blips, the transport unit blip, tools
 // captures + the flag mirror + the ALPR alert blip, the
-// callout scene blip, backup unit blips and the pursuit
-// suspect blip. A parked handle recycled into any of these
+// callout scene + pre-latch flee blips, backup unit + partner
+// blips, the pursuit suspect blips, and the blip-variety
+// additions (2026-11-14): the pursuit's spike + roadblock
+// marks, the service responder's blip and the duty car's. A parked handle recycled into any of these
 // is a stale condemnation, exactly as for the stop's own
 // blips. Plain handle compares only: the janitor runs this
 // on its cadence, never per frame.
@@ -6187,10 +7902,16 @@ bool BlipHandleIsLiveOther(Blip h) {
     if (h == g_tools.flagBlip) return true;
     if (h == g_tools.alertBlip) return true;
     if (h == g_co.scene.blip) return true;
+    if (h == g_co.scene.fleeBlip) return true;
     for (int32_t i = 0; i < kBkSlotCount; ++i)
         if (h == g_bk.units[i].blip) return true;
+    if (h == g_bk.partnerBlip) return true;
     for (int32_t i = 0; i < kPuSuspectCap; ++i)
         if (h == g_pu.suspects[i].blip) return true;
+    if (h == g_pu.stripBlip) return true;
+    if (h == g_pu.depBlip) return true;
+    if (h == g_svc.blip) return true;
+    if (h == g_dutyCarBlip) return true;
     return false;
 }
 
@@ -6281,9 +8002,13 @@ void PursuitDriveIssueFor(PursuitSuspect& s) {
         !ENTITY::DOES_ENTITY_EXIST(s.veh))
         return;
     if (!g_sn.driveWander) return;
-    const PursuitPhaseDef& d = kPursuitPhases[u.phase - 1];
-    TASK::TASK_VEHICLE_DRIVE_WANDER(s.ped, s.veh, d.speed,
-                                    d.style);
+    // BF1 (B-21): his own row — the incident phase no longer
+    // sets the speed.
+    TASK::TASK_VEHICLE_DRIVE_WANDER(
+        s.ped, s.veh,
+        PursuitDriveSpeedFor(s.capSpeed,
+                             s.stripBurst || s.tyreBurst),
+        s.capStyle);
 }
 void PursuitDriveIssue() {
     for (int32_t i = 0; i < kPuSuspectCap; ++i)
@@ -6341,20 +8066,46 @@ void PursuitBuildTitle(PursuitSuspect& s) {
     CalloutStrCpy(g_pu.panelTitle,
                   int32_t(sizeof(g_pu.panelTitle)), t.buf);
 }
+// A suspect blip's face by his rank (blip variety, 2026-11-14
+// — docs/BLIP-VARIETY-PROPOSAL.md Part C): the PRIMARY wears
+// the wanted star (58), flashing — flash is reserved for "act
+// on this now"; secondaries wear the criminal-player face
+// (54), steady. Red family for both, as the shipped mark was.
+// Called at the latch (the fresh start names slot 0 primary
+// before latching; a join is never primary) and again for the
+// new primary at a D3 handover — event seams only, never per
+// frame.
+void PursuitSuspectBlipFace(PursuitSuspect& s, bool primary) {
+    if (!s.blip) return;
+    BlipSetSprite(s.blip, primary ? 58 : 54); // CRIM_WANTED /
+                                              // CRIM_PLAYER
+    if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(s.blip, 1);
+    ProbeCustodyNatives();
+    if (g_cun.blipFlashes) HUD::SET_BLIP_FLASHES(s.blip, primary);
+}
+
 // Latch one suspect into a slot (the per-suspect half of the
 // start, shared by the fresh latch and a PUR-02 join): his
 // persona (the same Gate C validation the singleton latch
 // ran), his timers, the collision records his car needs,
-// his drive on the pursuit's current phase profile, and his
-// blip.
+// his drive on his OWN capability row (BF1, B-21), and his
+// blip — unless withBlip is false (a passenger shares the
+// driver's car, and the driver's mark already names it).
 void PursuitLatchSuspect(int32_t slot, Ped ped, Vehicle veh,
-                         int32_t personaSlot, int32_t now) {
+                         int32_t personaSlot, int32_t now,
+                         int32_t origin, bool withBlip) {
     PursuitSuspect& s = g_pu.suspects[slot];
     s = PursuitSuspect{};
     s.live = true;
     s.ped = ped;
     s.veh = veh;
+    s.origin = origin;
     s.latchedAt = now;
+    // BF1 (B-21): his own drive row — the cap is rolled
+    // 20–50 m/s (ChaseData) at the latch, the style follows
+    // the cut.
+    s.capSpeed = kPuCapSpeedMin + float(PursuitRand(0, 31));
+    s.capStyle = PursuitCapStyleFor(s.capSpeed);
     s.lastVisualAt = now;
     s.personaSlot = personaSlot;
     if (s.personaSlot < 0)
@@ -6381,12 +8132,65 @@ void PursuitLatchSuspect(int32_t slot, Ped ped, Vehicle veh,
     // here; a join adopts the pursuit's CURRENT phase).
     PursuitDriveIssueFor(s);
     // Suspect blip: red entity blip on the vehicle (removed
-    // through the stop's verified remover at his ending).
-    if (g_sn.blipAdd) {
+    // through the stop's verified remover at his ending),
+    // faced by his rank (blip variety, 2026-11-14): the
+    // primary's wanted star flashes, a joiner's criminal face
+    // stands steady. A passenger carries none — his car
+    // already wears the driver's mark.
+    if (withBlip && g_sn.blipAdd) {
         s.blip = HUD::ADD_BLIP_FOR_ENTITY(veh);
         if (s.blip) BlipGraveyardForget(s.blip);
-        if (s.blip && g_sn.blipColour)
-            HUD::SET_BLIP_COLOUR(s.blip, 1);
+        if (s.blip)
+            PursuitSuspectBlipFace(s, slot == g_pu.primary);
+    }
+}
+// BF1 (B-2): the passenger's armed roll — PC's 1-in-4
+// (HotPursuit/ChaseData). Pure: the draw is 0..3, armed only
+// on 0.
+bool PursuitPassengerArmed(int32_t roll0to3) {
+    return roll0to3 == 0;
+}
+// BF1 (B-2): the pursuit's second ped — at the fresh latch,
+// read the latched vehicle's passenger seats (0..2) and seat
+// each occupied passenger in his own suspect slot on the
+// SAME vehicle, same origin. The passenger shares the
+// driver's car and drive task, carries no blip of his own
+// (the driver's mark already names the car), and is
+// counted/filed/wanted-written per suspect like the driver
+// (PursuitFileSuspectEnding runs per slot). The bail bails
+// both: every bail trigger is per suspect and reads the
+// shared vehicle, so the passenger's leg fires on the same
+// wreck/pin/strip the driver's does. An armed passenger (the
+// 1-in-4 roll) carries a Micro SMG and fires the stop's
+// drive-by shape from the car; an unarmed one just rides.
+void PursuitLatchPassengers(Vehicle veh, int32_t now,
+                            int32_t origin) {
+    if (!veh || !ENTITY::DOES_ENTITY_EXIST(veh)) return;
+    ProbeStopNatives();
+    if (!g_p2n.seatPed) return;
+    const Ped driver =
+        VEHICLE::GET_PED_IN_VEHICLE_SEAT(veh, -1, false);
+    for (int32_t seat = 0; seat < 3; ++seat) {
+        const Ped occ =
+            VEHICLE::GET_PED_IN_VEHICLE_SEAT(veh, seat, false);
+        if (!occ || occ == driver) continue;
+        if (!ENTITY::DOES_ENTITY_EXIST(occ)) continue;
+        if (PursuitFindSuspect(occ) >= 0) continue;
+        const int32_t slot = PursuitFreeSlotIn(g_pu.suspects,
+                                               kPuSuspectCap);
+        if (slot < 0) break;
+        PursuitLatchSuspect(slot, occ, veh, -1, now, origin,
+                            false);
+        PursuitSuspect& p = g_pu.suspects[slot];
+        p.passenger = true;
+        if (PursuitPassengerArmed(PursuitRand(0, 4))) {
+            ProbeStopNatives();
+            if (g_sn.giveWeapon)
+                WEAPON::GIVE_WEAPON_TO_PED(occ, 0x13532244u,
+                                           250, false, true);
+            p.carFire = true;
+        }
+        StopLogCp("pursuit: passenger latched");
     }
 }
 bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
@@ -6415,7 +8219,7 @@ bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
         ProbeCalloutNatives();
         PursuitStatsAdopt();
         PursuitLatchSuspect(slot, ped, veh, personaSlot,
-                            PursuitNow());
+                            PursuitNow(), origin, true);
         // A join is not a new pursuit: no started count, no
         // EV_PURSUIT start event, no clock/phase reset — the
         // incident's shared state stands. The panel title
@@ -6439,7 +8243,11 @@ bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
     u.phase = 1;
     u.primary = 0;
     g_puOutcome = 0;
-    PursuitLatchSuspect(0, ped, veh, personaSlot, now);
+    PursuitLatchSuspect(0, ped, veh, personaSlot, now, origin,
+                        true);
+    // BF1 (B-2): the car's passengers join as suspects on
+    // the same latch.
+    PursuitLatchPassengers(veh, now, origin);
     // The Backup seam goes live: joins, capability pool and the
     // air rule are Backup's; the escalation flag rides phase 3.
     // PUR-02: the seam's pair is the PRIMARY suspect's —
@@ -6507,15 +8315,13 @@ bool BackupCrewShooting(Ped& outShooter) {
     for (int32_t i = 0; i < kBkSlotCount; ++i) {
         const BackupUnit& u = g_bk.units[i];
         if (!u.used) continue;
-        if (u.driver && ENTITY::DOES_ENTITY_EXIST(u.driver) &&
-            PED::IS_PED_SHOOTING(u.driver)) {
-            outShooter = u.driver;
-            return true;
-        }
-        if (u.pax && ENTITY::DOES_ENTITY_EXIST(u.pax) &&
-            PED::IS_PED_SHOOTING(u.pax)) {
-            outShooter = u.pax;
-            return true;
+        for (int32_t ord = 0; ord < 4; ++ord) {
+            const Ped o = BackupUnitOfficer(u, ord);
+            if (o && ENTITY::DOES_ENTITY_EXIST(o) &&
+                PED::IS_PED_SHOOTING(o)) {
+                outShooter = o;
+                return true;
+            }
         }
     }
     return false;
@@ -6532,14 +8338,37 @@ int32_t PursuitFindCharge(const char* sub) {
         if (CalloutNameHas(kClCharges[i].name, sub)) return i;
     return -1;
 }
+// The write-path persona force (extended scan X-4,
+// 2026-11-14): at latch the suspect's persona was only
+// RESERVED when not already generated, and the reserved
+// record's seed stayed 0 behind the latch's Gate-C copy —
+// a pursuit-first suspect's evading charge and durable
+// wanted degraded silently (the live wanted landed; the
+// charge file and the durable record did not). The two
+// writers below ensure-AND-generate before writing and
+// refresh the suspect's cached slot + seed from the
+// generated record (Gate C preserved: used, ready, ped).
+// The latch and the per-tick re-resolve keep the lazy form.
+void PursuitForceSuspectPersona(PursuitSuspect& s) {
+    if (!s.ped) return;
+    const int32_t slot = PersonaEnsureGenerated(int32_t(s.ped));
+    if (slot < 0) return;
+    const PersonaRec& ps = g_core.personas[slot];
+    if (ps.used && ps.ready && ps.ped == int32_t(s.ped)) {
+        s.personaSlot = slot;
+        s.seed = ps.seed;
+    }
+}
 void PursuitFileEvadingFor(PursuitSuspect& s) {
+    PursuitForceSuspectPersona(s);
     if (!s.seed) {
         StopLogCp("pursuit: evading charge skipped (no persona)");
         return;
     }
-    const char* want = g_pu.origin == kPuOriginStop
-                           ? "Fleeing Traffic Stop"
-                           : "Evading Arrest";
+    // X-7: the charge follows THIS suspect's latch
+    // (s.origin), not the incident's — a joiner is filed
+    // for the encounter that actually produced him.
+    const char* want = PursuitEvadingChargeName(s.origin);
     const int32_t idx = PursuitFindCharge(want);
     if (idx >= 0 && !RecFileCharge(s.seed, idx))
         StopLogCp("pursuit: evading charge not filed (no docket capacity)");
@@ -6549,6 +8378,7 @@ void PursuitFileEvadingFor(PursuitSuspect& s) {
 // (and a wanted plate story) next time (prep section 4: the
 // vehicle/person records keep their wanted flags).
 void PursuitWriteWantedFor(PursuitSuspect& s) {
+    PursuitForceSuspectPersona(s);
     if (s.personaSlot >= 0 && s.personaSlot < 16) {
         PersonaRec& ps = g_core.personas[s.personaSlot];
         // G-06/07 Gate C (2026-10-28 gameplay audit): the
@@ -6568,7 +8398,47 @@ void PursuitWriteWantedFor(PursuitSuspect& s) {
             g_recPersons[ri].wanted = 1;
             RecPersonsSave();
         }
+    } else {
+        // X-4: the durable half used to skip silently here;
+        // a genuine no-persona failure now says so, like the
+        // charge writer above.
+        StopLogCp("pursuit: wanted write skipped (no persona)");
     }
+}
+// BF1 (B-3): the proximity gate for the surrender claim —
+// the custody verb range (custody.cpp kCustodyRange), read
+// against the player officer or any backup officer on scene.
+constexpr float kPuClaimRange = 3.0f;
+bool PursuitClaimInRange(const PursuitSuspect& s) {
+    if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped))
+        return false;
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.ped, true);
+    Ped officer = 0;
+    if (PlayerReady(officer) && officer &&
+        ENTITY::DOES_ENTITY_EXIST(officer)) {
+        Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+        if (PursuitDist2D(sp, op) <= kPuClaimRange) return true;
+    }
+    // A backup officer on scene counts too: the partner,
+    // then the registry crews.
+    if (g_bk.partnerPed &&
+        ENTITY::DOES_ENTITY_EXIST(g_bk.partnerPed)) {
+        Vector3 pp = ENTITY::GET_ENTITY_COORDS(g_bk.partnerPed,
+                                                true);
+        if (PursuitDist2D(sp, pp) <= kPuClaimRange) return true;
+    }
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        const BackupUnit& un = g_bk.units[i];
+        if (!un.used) continue;
+        for (int32_t ord = 0; ord < 4; ++ord) {
+            const Ped o = BackupUnitOfficer(un, ord);
+            if (!o || !ENTITY::DOES_ENTITY_EXIST(o)) continue;
+            Vector3 op = ENTITY::GET_ENTITY_COORDS(o, true);
+            if (PursuitDist2D(sp, op) <= kPuClaimRange)
+                return true;
+        }
+    }
+    return false;
 }
 // The surrender / custody completion: the Callouts scene-arrest
 // recipe verbatim (claim + handcuffs + hands up + EV_ARRESTED),
@@ -6577,6 +8447,12 @@ void PursuitWriteWantedFor(PursuitSuspect& s) {
 // rather than ending the pursuit unclaimed.
 bool PursuitClaimSuspect(PursuitSuspect& s) {
     if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped)) return false;
+    // BF1 (B-3): no remote arrests — the claim fires only
+    // when the officer (or a backup officer) is within the
+    // custody verb range of the suspect. Out of range the
+    // beat retries, as today, and the suspect waits,
+    // hands-up, until the officer walks up.
+    if (!PursuitClaimInRange(s)) return false;
     if (PursuitCustodyOf(s.ped) >= 0) {
         // G-13 (the callout verb's sibling seam): an existing
         // entry counts only if it IS arrested — a detained
@@ -6615,6 +8491,8 @@ bool PursuitClaimSuspect(PursuitSuspect& s) {
 // CalloutEndScene walks its props.
 void PursuitStripCleanup() {
     PursuitState& u = g_pu;
+    StopRemoveBlip(u.stripBlip); // blip variety N4: the mark
+                                 // retires with the strip
     if (u.stripObj) {
         for (int32_t j = 0; j < g_tm.placedCount; ++j) {
             if (g_tm.placed[j].obj == u.stripObj) {
@@ -6623,6 +8501,15 @@ void PursuitStripCleanup() {
             }
         }
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kTmStripModel);
+        // The outcome loop closes in the log (2026-11-14):
+        // a strip that stood down uncrossed says so, so a
+        // request's whole story — requested, deployed, hit
+        // or retired unused — is readable after the chase.
+        bool anyHit = false;
+        for (int32_t i = 0; i < kPuSuspectCap; ++i)
+            if (g_pu.suspects[i].stripHit) anyHit = true;
+        StopLogCp(anyHit ? "pursuit: spike retired - was hit"
+                         : "pursuit: spike retired - no hit");
     }
     u.stripObj = 0;
     u.stripStage = 0;
@@ -6679,6 +8566,10 @@ void PursuitTmPropsCleared() {
 // mid-deployment cleans up at the bail, not at pursuit end).
 void PursuitDeployCleanup() {
     PursuitState& u = g_pu;
+    // Blip variety N5: the block point's mark retires with the
+    // deployment, on every exit — including a stage-0 arrival
+    // here (a bare handle check, before the early return).
+    StopRemoveBlip(u.depBlip);
     // The requested prop models go back on EVERY exit that
     // reaches this funnel, success or not (audit D-F06): the
     // release is flag-gated, so a deployment whose props were
@@ -6717,19 +8608,23 @@ void PursuitDeployCleanup() {
 // persona — his session outcome counts (arrests count per
 // suspect), his car fire closes, his blip goes. The PURSUIT
 // closes (PursuitClosePursuit) only when the LAST live
-// suspect resolves: the shared teardown runs, the pursuit's
-// durable outcome counts once (won/lost by the final
-// suspect's ending), the pursuit-over feed line posts, the
-// EV_PURSUIT event and the g_puOutcome mailbox post — once,
-// carrying the final suspect's ending (D4 final-suspect
-// rule; kPuEndGivenUp reaches the mailbox only from the
-// global closers below, exactly as the singleton did).
+// suspect resolves: the shared teardown runs, the
+// pursuit-over feed line posts, the EV_PURSUIT event and
+// the g_puOutcome mailbox post — once, carrying the final
+// suspect's ending (D4 final-suspect rule; kPuEndGivenUp
+// reaches the mailbox only from the global closers below,
+// exactly as the singleton did). The DURABLE won/lost
+// counts are NOT part of that final-suspect rule since
+// X-7b (2026-11-14): each suspect's ending counts his own
+// won/lost at his own resolve, in the per-suspect half
+// below — a 3-arrests + 1-lost pursuit stores 3 won and
+// 1 lost, not one verdict keyed by whoever ended last.
 // A non-final resolution posts a continuation line instead
 // of a pursuit-over line, and a primary resolution hands
 // the primary over (D3) and re-points the seam + panel.
 // The per-suspect half of an ending: car fire close-out,
-// the filing, the session counts, the EMS note. No shared
-// state moves here.
+// the filing, the session counts, the durable won/lost
+// count, the EMS note. No shared state moves here.
 void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
     // Car fire ends with the suspect's pursuit (section 15's
     // addition): the underneath drive-by is cleared
@@ -6761,6 +8656,19 @@ void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
         default:
             break;
     }
+    // Durable stats (X-7b): THIS suspect's ending counts
+    // at HIS resolve, beside the session counts above —
+    // never one pursuit-level verdict at the close.
+    if (g_pursuitStore) {
+        const int32_t outcome = PursuitStatsOutcomeFor(ending);
+        if (outcome == 1) {
+            g_pursuitStore->data.won += 1;
+            PursuitStatsSave();
+        } else if (outcome == 2) {
+            g_pursuitStore->data.lost += 1;
+            PursuitStatsSave();
+        }
+    }
     // Better EMS: a wrecked-out suspect is a casualty scene —
     // arm the EMS suggestion at the wreck. An arrest is
     // Custody's; a lost / given-up suspect is gone.
@@ -6774,26 +8682,40 @@ void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
 // The pursuit-level close: runs exactly once, when the last
 // suspect has resolved (or a global closer finishes them
 // all). ending is the FINAL suspect's ending — the one the
-// mailbox, the event and the durable outcome carry.
+// mailbox, the event and the pursuit-over feed line carry
+// (D4). The durable won/lost no longer rides it (X-7b):
+// every suspect already counted his own at his resolve.
 void PursuitClosePursuit(int32_t ending) {
     PursuitState& u = g_pu;
     const int32_t origin = u.origin;
+    // Batch 2 (BF5, B-23): the seam units leave with the
+    // pursuit — every registry unit flagged for it (joins,
+    // stop transfers, the escalation air unit) is dismissed
+    // through the registry's own exit (BackupDismissUnit:
+    // boarding, 5 s warp fallback, drive-off wander at
+    // 18.0f, release at 130 m / 90 s; the air unit's fly-out
+    // leg) instead of reverting to a normal unit at a fresh
+    // park point. Units already leaving are untouched
+    // (BackupDismissUnit no-ops on kBkLeaving). The seam
+    // clears after the dismissals, so no unit can reach
+    // the (now deleted) revert branch below.
+    for (int32_t i = 0; i < kBkSlotCount; ++i) {
+        BackupUnit& un = g_bk.units[i];
+        if (un.used && un.pursuit) BackupDismissUnit(i, false);
+    }
     // The seam clears first: no pursuit state outlives the
-    // struct, and Backup's units revert to normal units.
+    // struct.
     BackupSetPursuit(false, 0, 0, false);
     PursuitStripCleanup();
     PursuitDeployCleanup();
     switch (ending) {
         case kPuEndArrested:
-            if (g_pursuitStore) g_pursuitStore->data.won += 1;
             Notify("Pursuit over - suspect in custody");
             break;
         case kPuEndLost:
-            if (g_pursuitStore) g_pursuitStore->data.lost += 1;
             Notify("Suspect lost - wanted flag filed");
             break;
         case kPuEndGivenUp:
-            if (g_pursuitStore) g_pursuitStore->data.lost += 1;
             Notify("Pursuit terminated - suspect wanted");
             break;
         case kPuEndWrecked:
@@ -6849,6 +8771,9 @@ void PursuitResolveSuspect(int32_t idx, int32_t ending) {
         BackupSetPursuit(true, p.ped, p.veh,
                          PursuitSeamEscalated());
         PursuitBuildTitle(p);
+        // Blip variety: the star moves with the role — the
+        // new primary's mark takes the flashing wanted face.
+        PursuitSuspectBlipFace(p, true);
     }
 }
 // The global-closer funnel (the singleton's PursuitFinish):
@@ -6990,6 +8915,59 @@ void PursuitBailExitTick() {
         PursuitBailExitTickOne(g_puBailExit[i]);
 }
 
+// BF1 (B-12): the on-foot exits' numbers — PC's 8.5 m fight
+// ring and the 25–50 s run.
+constexpr float kPuFightRange = 8.5f;
+constexpr int32_t kPuExhaustRunMinMs = 25000;
+constexpr int32_t kPuExhaustRunMaxMs = 50000;
+// BF1 (B-18): the ChaseData surrender table — the bail's
+// trigger picks the roll before the mechanical bail runs.
+// Wrecked (badly damaged) 50%, strip crawl (tyre burst)
+// 25%, pinned (the PIT column, by the incident's phase)
+// 5/25/50%.
+constexpr int32_t kPuBailWrecked = 1, kPuBailStrip = 2,
+                  kPuBailPinned = 3;
+int32_t PursuitSurrenderRollPct(int32_t trigger, int32_t phase) {
+    switch (trigger) {
+        case kPuBailWrecked: return 50;
+        case kPuBailStrip: return 25;
+        case kPuBailPinned:
+            return phase >= 3 ? 50 : phase == 2 ? 25 : 5;
+        default: return 0;
+    }
+}
+// The surrender-roll exit: on a won roll the suspect
+// surrenders IN the car — engine off, speed pinned,
+// indefinite hands-up — and the proximity-gated claim path
+// (B-3) takes him from here. On a lost roll the caller runs
+// the existing mechanical bail. True when the surrender took
+// (the caller moves on); false when the roll lost (the
+// caller bails). The claim + resolve ride inside, so a
+// landed claim resolves here — the caller checks u.active
+// after, as every other resolve site does.
+bool PursuitBailRollSurrender(int32_t idx, int32_t trigger,
+                              Ped officer) {
+    PursuitState& u = g_pu;
+    PursuitSuspect& s = u.suspects[idx];
+    if (PursuitRand(0, 100) >=
+        PursuitSurrenderRollPct(trigger, u.phase))
+        return false;
+    s.surrendered = true;
+    if (s.veh && ENTITY::DOES_ENTITY_EXIST(s.veh)) {
+        VEHICLE::SET_VEHICLE_ENGINE_ON(s.veh, false, true,
+                                       false);
+        if (g_sn.fwdSpeed)
+            VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
+    }
+    if (g_cun.handsUp)
+        TASK::TASK_HANDS_UP(s.ped, -1, officer, -1, 0);
+    Notify("Suspect surrendering in the car");
+    StopLogCp("pursuit: bail surrendered in car (roll won)");
+    if (PursuitClaimSuspect(s))
+        PursuitResolveSuspect(idx, kPuEndArrested);
+    return true;
+}
+
 // Bail-out (prep section 1): the car is done — disabled, pinned
 // or stripped to a crawl — so the driver runs. The pursuit
 // continues in foot mode; Custody's tackle/arrest flow owns the
@@ -7009,6 +8987,18 @@ void PursuitBailSuspect(int32_t idx) {
     if (idx == u.primary) PursuitDeployCleanup();
     s.bailed = true;
     s.surrendered = false;
+    s.carFireIssued = false;
+    // BF1 (B-12): the on-foot exits are decided at the bail —
+    // the run's length (PC's 25–50 s) and whether this
+    // suspect turns and fights when the officer closes on
+    // foot (PC's 8.5 m ring; the 1-in-4 is this build's
+    // stated choice — no PC percentage is on disk for the
+    // pursuit fight).
+    s.exhaustAt = PursuitNow() +
+                  PursuitRand(kPuExhaustRunMinMs,
+                              kPuExhaustRunMaxMs);
+    s.fightOnClose = PursuitRand(0, 4) == 0;
+    s.fighting = false;
     if (s.ped && ENTITY::DOES_ENTITY_EXIST(s.ped)) {
         // Car fire is a driving behaviour (section 15's
         // addition): the bail retires the underneath drive-by
@@ -7056,21 +9046,32 @@ void PursuitRequestSpike() {
     u.stripDeadline = PursuitNow() + 4000;
     STREAMING::REQUEST_MODEL(kTmStripModel);
     Notify("Spike strip deploying ahead of the suspect");
+    StopLogCp("pursuit: spike requested");
 }
 void PursuitStripTick500() {
     PursuitState& u = g_pu;
     if (u.stripStage != 1) return;
+    // The deadline governs the whole deployment stage
+    // (2026-11-14): before this build it bounded only the
+    // model wait, so a stage-1 parked on the g_tm.loading
+    // hold below waited forever and the request never
+    // answered — his report was "dont know what it did".
+    // Every exit from this stage now answers, in the feed
+    // and in the log.
+    if (PursuitNow() > u.stripDeadline) {
+        u.stripStage = 0;
+        Notify("Spike strip unavailable");
+        StopLogCp("pursuit: spike unavailable");
+        return;
+    }
     if (!STREAMING::HAS_MODEL_LOADED(kTmStripModel)) {
         STREAMING::REQUEST_MODEL(kTmStripModel);
-        if (PursuitNow() > u.stripDeadline) {
-            u.stripStage = 0;
-            Notify("Spike strip unavailable");
-        }
         return;
     }
     PursuitSuspect& p = PursuitPrimaryRef();
     if (!p.veh || !ENTITY::DOES_ENTITY_EXIST(p.veh)) {
         u.stripStage = 0;
+        StopLogCp("pursuit: spike stood down - no suspect vehicle");
         return;
     }
     // G-03: while a TM scene load owns the placed set, the
@@ -7086,6 +9087,8 @@ void PursuitStripTick500() {
     STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kTmStripModel);
     if (!obj) {
         u.stripStage = 0;
+        Notify("Spike strip failed");
+        StopLogCp("pursuit: spike failed");
         return;
     }
     // Across the suspect's line of travel.
@@ -7109,12 +9112,31 @@ void PursuitStripTick500() {
         Object o = obj; // the placed set is full: strand nothing
         if (g_tmn.deleteObj) ENTITY::DELETE_OBJECT(&o);
         u.stripStage = 0;
+        Notify("Spike strip failed");
+        StopLogCp("pursuit: spike failed");
         return;
     }
     g_tm.placed[g_tm.placedCount - 1].pursuit = true;
     u.stripObj = obj;
     u.stripStage = 2;
+    // Blip variety N4 (2026-11-14): the deployed strip is
+    // marked on the map — the plain dot in orange at half
+    // scale — so the officer can see his own strip's placement
+    // and stay off it. Retires in PursuitStripCleanup.
+    ProbeStopNatives();
+    if (g_sn.blipCoord) {
+        u.stripBlip = HUD::ADD_BLIP_FOR_COORD(at);
+        if (u.stripBlip) {
+            BlipGraveyardForget(u.stripBlip);
+            BlipSetSprite(u.stripBlip, 1);
+            if (g_sn.blipColour)
+                HUD::SET_BLIP_COLOUR(u.stripBlip, 51); // orange
+            if (g_sn.blipScale)
+                HUD::SET_BLIP_SCALE(u.stripBlip, 0.5f);
+        }
+    }
     Notify("Spike strip out");
+    StopLogCp("pursuit: spike deployed");
 }
 const char* PursuitSpikeText() {
     if (!g_pu.active) return "No pursuit";
@@ -7231,24 +9253,27 @@ void PursuitLevelTick500(int32_t now) {
     // registry crews + the partner, then report any watched
     // officer who has died since (once per officer).
     {
-        Ped crew[11];
+        Ped crew[21];
         int32_t cn = 0;
         for (int32_t i = 0; i < kBkSlotCount; ++i) {
             const BackupUnit& un = g_bk.units[i];
             if (!un.used) continue;
-            if (un.driver) crew[cn++] = un.driver;
-            if (un.pax) crew[cn++] = un.pax;
+            for (int32_t ord = 0; ord < 4; ++ord) {
+                const Ped o = BackupUnitOfficer(un, ord);
+                if (o) crew[cn++] = o;
+            }
         }
         if (g_bk.partnerPed) crew[cn++] = g_bk.partnerPed;
+        const int32_t watchCap = 24;
         for (int32_t i = 0; i < cn; ++i) {
             bool known = false;
-            for (int32_t w = 0; w < 12; ++w)
+            for (int32_t w = 0; w < watchCap; ++w)
                 if (u.downWatch[w] == crew[i]) {
                     known = true;
                     break;
                 }
             if (!known) {
-                for (int32_t w = 0; w < 12; ++w) {
+                for (int32_t w = 0; w < watchCap; ++w) {
                     if (!u.downWatch[w]) {
                         u.downWatch[w] = crew[i];
                         u.downDead[w] = false;
@@ -7257,7 +9282,7 @@ void PursuitLevelTick500(int32_t now) {
                 }
             }
         }
-        for (int32_t w = 0; w < 12; ++w) {
+        for (int32_t w = 0; w < watchCap; ++w) {
             Ped p = u.downWatch[w];
             if (!p) continue;
             if (!ENTITY::DOES_ENTITY_EXIST(p)) {
@@ -7677,6 +9702,22 @@ void PursuitDeployTick500(int32_t now) {
             // their park slots on their own arrival.
             PursuitDeployPlaceProps();
             u.depStage = 2;
+            // Blip variety N5 (2026-11-14): the block point
+            // itself is marked — the red objective (145) at the
+            // block frame; the units wear their type faces.
+            // Retires in PursuitDeployCleanup.
+            ProbeStopNatives();
+            if (g_sn.blipCoord) {
+                u.depBlip = HUD::ADD_BLIP_FOR_COORD(
+                    MakeVec(u.depX, u.depY, u.depZ));
+                if (u.depBlip) {
+                    BlipGraveyardForget(u.depBlip);
+                    BlipSetSprite(u.depBlip,
+                                  145); // OBJECTIVE_RED
+                    if (g_sn.blipColour)
+                        HUD::SET_BLIP_COLOUR(u.depBlip, 1);
+                }
+            }
             Notify("Roadblock deployed");
             return;
         }
@@ -7810,6 +9851,11 @@ void PursuitPitTick500(Ped officer, int32_t now) {
                 if (g_tmn.tyreBurst) {
                     VEHICLE::SET_VEHICLE_TYRE_BURST(p.veh, 0,
                                                     true, 1000.0f);
+                    // BF1 (B-21): the burst-tyre speed mult
+                    // takes effect now, not at the next
+                    // phase change.
+                    p.tyreBurst = true;
+                    PursuitDriveIssueFor(p);
                     Notify("Clean PIT - tyre out!");
                 }
             } else {
@@ -7890,9 +9936,41 @@ void PursuitCarFireTick500(PursuitSuspect& s, Ped officer) {
         return;
     if (TASK::IS_DRIVEBY_TASK_UNDERNEATH_DRIVING_TASK(s.ped))
         return;
+    // BF1 (B-2): a passenger has no driving task of his own,
+    // so the underneath query reads absent for him even while
+    // his drive-by is live — the issued latch + the shooting
+    // witness stop this 500 ms beat re-issuing the same task
+    // every beat. The re-issue fires only when he stopped
+    // shooting and the officer is back inside the abort range.
+    if (s.passenger && s.carFireIssued) {
+        ProbePursuitNatives();
+        if (g_pun.shooting && PED::IS_PED_SHOOTING(s.ped))
+            return;
+        Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+        Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.ped, true);
+        if (PursuitDist2D(sp, op) >= kPuCarFireAbortRange)
+            return;
+    }
     TASK::TASK_DRIVE_BY(s.ped, officer, 0, MakeVec(0, 0, 0),
                         kPuCarFireAbortRange, kPuCarFireFrequency,
                         true, 0);
+    s.carFireIssued = true;
+    // Batch 2 (BF2, B-24): issuance is confirmed by an
+    // immediate poll, not by the task call's return (TASK
+    // natives return void) — a drive-by already firing on
+    // this first poll posts the line now and sets the seen
+    // latch, so the observation watch never re-posts it;
+    // the observation poll keeps watching for a burst that
+    // starts later, and a drive-by that never fires is
+    // never claimed.
+    if (!s.carFireShotsSeen) {
+        ProbePursuitNatives();
+        if (g_pun.shooting && PED::IS_PED_SHOOTING(s.ped)) {
+            s.carFireShotsSeen = true;
+            Notify("Shots fired - driver fleeing!");
+            StopLogCp("scenario=shoot car (shots observed)");
+        }
+    }
 }
 // The car branch's shots-fired confirmation (post-v0.9 audit
 // Finding 1, 2026-10-30): the stop journalled the OUTCOME at
@@ -8011,6 +10089,57 @@ void PursuitTick500(Ped officer, int32_t now) {
             if (!u.active) return;
             continue;
         }
+        // BF1 (B-12): the bailed suspect's on-foot exits.
+        // Pass 3 skips bailed suspects, so the foot
+        // surrender's claim retry lives here, beside the
+        // gates that already run for him.
+        if (s.bailed) {
+            if (s.surrendered) {
+                if (PursuitClaimSuspect(s)) {
+                    PursuitResolveSuspect(i, kPuEndArrested);
+                    if (!u.active) return;
+                }
+                continue;
+            }
+            if (!s.fighting && s.fightOnClose &&
+                g_p2n.inAnyVeh &&
+                !PED::IS_PED_IN_ANY_VEHICLE(officer, false)) {
+                // The fight branch: the officer closed on
+                // foot inside PC's 8.5 m ring and the bail's
+                // roll said this suspect turns — one helper
+                // call, the callout's own combat.
+                Vector3 op = ENTITY::GET_ENTITY_COORDS(officer,
+                                                       true);
+                Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.ped,
+                                                       true);
+                if (PursuitDist2D(sp, op) < kPuFightRange) {
+                    s.fighting = true;
+                    s.exhaustAt = 0;
+                    CalloutCombatPed(s.ped, officer);
+                    StopLogCp("pursuit: suspect turned and "
+                              "fought");
+                    continue;
+                }
+            }
+            // The exhaustion exit: the run is over, he stops
+            // and surrenders — the boxed claim path (B-3)
+            // takes him from here.
+            if (s.exhaustAt && now >= s.exhaustAt) {
+                s.exhaustAt = 0;
+                s.surrendered = true;
+                if (g_cun.handsUp)
+                    TASK::TASK_HANDS_UP(s.ped, -1, officer, -1,
+                                        0);
+                Notify("Suspect exhausted - surrendering");
+                StopLogCp("pursuit: suspect exhausted - "
+                          "surrendering");
+                if (PursuitClaimSuspect(s)) {
+                    PursuitResolveSuspect(i, kPuEndArrested);
+                    if (!u.active) return;
+                }
+                continue;
+            }
+        }
     }
     // Phase advance (time-driven; the seam's escalation flag
     // rides phase 3 — the Backup heli rule reads it there).
@@ -8098,6 +10227,32 @@ void PursuitTick500(Ped officer, int32_t now) {
                 Notify("Suspect is on the spike strip!");
             }
         }
+        // The burst confirmation (2026-11-14): the proximity
+        // watch above says he REACHED the strip; this read
+        // says it WORKED — the first road wheel the tyre
+        // state reports burst (the TM strip layer's own
+        // already-burst read, IS_VEHICLE_TYRE_BURST) posts
+        // the confirmation once per suspect, feed and log.
+        // Without it a crossing whose burst the TM footprint
+        // (±1.2 m across the strip's centreline) never
+        // engaged looked exactly like a hit, and a hit
+        // looked exactly like nothing — his report.
+        if (s.stripHit && !s.stripBurst && g_pun.tyreCheck) {
+            static constexpr int32_t kStripWheels[4] = {0, 1, 4,
+                                                        5};
+            for (int32_t w : kStripWheels) {
+                if (VEHICLE::IS_VEHICLE_TYRE_BURST(s.veh, w,
+                                                   true)) {
+                    s.stripBurst = true;
+                    Notify("Spike hit - suspect's tyres are out");
+                    StopLogCp("pursuit: spike hit");
+                    // BF1 (B-21): the burst-tyre speed mult
+                    // takes effect now.
+                    PursuitDriveIssueFor(s);
+                    break;
+                }
+            }
+        }
         // Disabled -> bail (prep section 1).
         bool wrecked = false;
         if (g_pun.driveable &&
@@ -8107,7 +10262,11 @@ void PursuitTick500(Ped officer, int32_t now) {
             VEHICLE::GET_VEHICLE_ENGINE_HEALTH(s.veh) <= 0.0f)
             wrecked = true;
         if (wrecked) {
-            PursuitBailSuspect(i);
+            // BF1 (B-18): the surrender roll before the bail.
+            if (!PursuitBailRollSurrender(i, kPuBailWrecked,
+                                          officer))
+                PursuitBailSuspect(i);
+            if (!u.active) return;
             continue;
         }
         if (speed < 0.5f) {
@@ -8121,7 +10280,12 @@ void PursuitTick500(Ped officer, int32_t now) {
         if (s.stripHit && speed < 4.0f) {
             if (!s.slowSince) s.slowSince = now;
             else if (now - s.slowSince > 5000) {
-                PursuitBailSuspect(i);
+                // BF1 (B-18): the surrender roll before the
+                // bail.
+                if (!PursuitBailRollSurrender(i, kPuBailStrip,
+                                              officer))
+                    PursuitBailSuspect(i);
+                if (!u.active) return;
                 continue;
             }
         } else {
@@ -8187,8 +10351,10 @@ void PursuitTick500(Ped officer, int32_t now) {
                                            false);
             if (g_sn.fwdSpeed)
                 VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
+            // BF1 (B-3): INDEFINITE — the standoff's own shape
+            // — until the proximity-gated claim lands.
             if (g_cun.handsUp)
-                TASK::TASK_HANDS_UP(s.ped, 8000, officer, -1, 0);
+                TASK::TASK_HANDS_UP(s.ped, -1, officer, -1, 0);
             Notify("Suspect is boxed in - surrendering");
             if (PursuitClaimSuspect(s)) {
                 PursuitResolveSuspect(i, kPuEndArrested);
@@ -8201,7 +10367,11 @@ void PursuitTick500(Ped officer, int32_t now) {
         // he runs.
         if (stillMs >= 8000 && !boxed &&
             PursuitDist2D(sp, op) < 25.0f) {
-            PursuitBailSuspect(i);
+            // BF1 (B-18): the surrender roll before the bail.
+            if (!PursuitBailRollSurrender(i, kPuBailPinned,
+                                          officer))
+                PursuitBailSuspect(i);
+            if (!u.active) return;
             continue;
         }
         PursuitCarFireTick500(s, officer);
@@ -8281,10 +10451,27 @@ bool PursuitLatchSelfTest() {
     // The evading charges resolve by name in the penal pack.
     if (PursuitFindCharge("Fleeing Traffic Stop") < 0) ok = false;
     if (PursuitFindCharge("Evading Arrest") < 0) ok = false;
+    // X-7: the name a suspect files is chosen from HIS OWN
+    // latch origin — the stop latch earns the fleeing-stop
+    // charge; the callout latch (and any unknown origin)
+    // earns the generic evading charge. Pinned as charge
+    // indices so the mapping itself is what is tested.
+    if (PursuitFindCharge(PursuitEvadingChargeName(
+            kPuOriginStop)) !=
+        PursuitFindCharge("Fleeing Traffic Stop"))
+        ok = false;
+    if (PursuitFindCharge(PursuitEvadingChargeName(
+            kPuOriginCallout)) !=
+        PursuitFindCharge("Evading Arrest"))
+        ok = false;
+    if (PursuitFindCharge(PursuitEvadingChargeName(0)) !=
+        PursuitFindCharge("Evading Arrest"))
+        ok = false;
     return ok;
 }
-// (2) The phase profile table + PIT chance ladder + the stats
-// store's pack/unpack roundtrip.
+// (2) The phase clock + PIT chance ladder + the stats store's
+// pack/unpack roundtrip + the BF1 capability model, surrender
+// table and proximity/fight numbers.
 bool PursuitPhaseSelfTest() {
     bool ok = true;
     if (PursuitPhaseAt(0) != 1) ok = false;
@@ -8292,12 +10479,49 @@ bool PursuitPhaseSelfTest() {
     if (PursuitPhaseAt(30000) != 2) ok = false;
     if (PursuitPhaseAt(89999) != 2) ok = false;
     if (PursuitPhaseAt(90000) != 3) ok = false;
-    if (!(kPursuitPhases[0].speed < kPursuitPhases[1].speed &&
-          kPursuitPhases[1].speed < kPursuitPhases[2].speed))
+    // BF1 (B-21): the per-suspect capability model replaces
+    // the phase ladder's speeds — the cap is rolled 20–50
+    // (ChaseData) at the latch, the style cut is the shipped
+    // phase-2 speed (33), the burst-tyre mult is 0.15.
+    if (kPuCapSpeedMin != 20.0f || kPuCapSpeedMax != 50.0f ||
+        !(kPuCapSpeedMin < kPuCapSpeedMax))
         ok = false;
-    if (kPursuitPhases[0].style != 786469) ok = false;
-    if (kPursuitPhases[1].style != 786468 ||
-        kPursuitPhases[2].style != 786468)
+    if (PursuitCapStyleFor(20.0f) != 786469) ok = false;
+    if (PursuitCapStyleFor(32.9f) != 786469) ok = false;
+    if (PursuitCapStyleFor(33.0f) != 786468) ok = false;
+    if (PursuitCapStyleFor(50.0f) != 786468) ok = false;
+    if (PursuitDriveSpeedFor(40.0f, false) != 40.0f) ok = false;
+    if (kPuBurstTyreMult != 0.15f) ok = false;
+    const float burstSpeed = PursuitDriveSpeedFor(40.0f, true);
+    if (!(burstSpeed > 5.9f && burstSpeed < 6.1f)) ok = false;
+    PursuitSuspect dflt;
+    if (dflt.capSpeed != 26.0f || dflt.capStyle != 786469 ||
+        dflt.tyreBurst || dflt.passenger || dflt.carFireIssued ||
+        dflt.exhaustAt != 0 || dflt.fightOnClose || dflt.fighting)
+        ok = false;
+    // BF1 (B-18): the surrender-roll table.
+    if (PursuitSurrenderRollPct(kPuBailWrecked, 1) != 50)
+        ok = false;
+    if (PursuitSurrenderRollPct(kPuBailStrip, 1) != 25)
+        ok = false;
+    if (PursuitSurrenderRollPct(kPuBailPinned, 1) != 5)
+        ok = false;
+    if (PursuitSurrenderRollPct(kPuBailPinned, 2) != 25)
+        ok = false;
+    if (PursuitSurrenderRollPct(kPuBailPinned, 3) != 50)
+        ok = false;
+    if (PursuitSurrenderRollPct(0, 1) != 0) ok = false;
+    // BF1 (B-3/B-12/B-2): the claim range is the custody verb
+    // range; the fight ring is PC's 8.5 m; the exhaustion run
+    // is PC's 25–50 s; the passenger armed roll is 1-in-4.
+    if (kPuClaimRange != 3.0f) ok = false;
+    if (kPuFightRange != 8.5f) ok = false;
+    if (kPuExhaustRunMinMs != 25000 ||
+        kPuExhaustRunMaxMs != 50000)
+        ok = false;
+    if (!PursuitPassengerArmed(0)) ok = false;
+    if (PursuitPassengerArmed(1) || PursuitPassengerArmed(2) ||
+        PursuitPassengerArmed(3))
         ok = false;
     if (PursuitPitChancePct(1) != 0) ok = false;
     if (PursuitPitChancePct(2) != 25 || PursuitPitChancePct(3) != 40)
@@ -8317,6 +10541,41 @@ bool PursuitPhaseSelfTest() {
              back.lost != 4 || back.pits != 5)
         ok = false;
     if (PursuitStatsUnpack(w, 3, back)) ok = false;
+    // X-7b: each ending's durable outcome — arrested counts
+    // a win, lost / given-up a loss, wrecked neither.
+    if (PursuitStatsOutcomeFor(kPuEndArrested) != 1) ok = false;
+    if (PursuitStatsOutcomeFor(kPuEndLost) != 2) ok = false;
+    if (PursuitStatsOutcomeFor(kPuEndGivenUp) != 2) ok = false;
+    if (PursuitStatsOutcomeFor(kPuEndWrecked) != 0) ok = false;
+    if (PursuitStatsOutcomeFor(0) != 0) ok = false;
+    // DECISION 5: PC's tactic selection truth table
+    // (EnhancedPursuitAI.cs:80-95) — either side on foot is
+    // Fullout; both seated: ahead + under 40 m is Slightly,
+    // over 130 m is Fullout, everything else Safe — plus
+    // the per-tactic aggressiveness (:160-183).
+    if (PursuitTacticSelect(false, false, 10.0f) != kTacticFullout)
+        ok = false;
+    if (PursuitTacticSelect(false, true, 200.0f) != kTacticFullout)
+        ok = false;
+    if (PursuitTacticSelect(true, true, 39.5f) != kTacticSlightly)
+        ok = false;
+    if (PursuitTacticSelect(true, true, 40.0f) != kTacticSafe)
+        ok = false;
+    if (PursuitTacticSelect(true, false, 40.0f) != kTacticSafe)
+        ok = false;
+    if (PursuitTacticSelect(true, true, 100.0f) != kTacticSafe)
+        ok = false;
+    if (PursuitTacticSelect(true, false, 130.0f) != kTacticSafe)
+        ok = false;
+    if (PursuitTacticSelect(true, false, 130.5f) != kTacticFullout)
+        ok = false;
+    if (PursuitTacticSelect(true, true, 131.0f) != kTacticFullout)
+        ok = false;
+    if (PursuitTacticAggressiveness(kTacticSafe) != 0.1f) ok = false;
+    if (PursuitTacticAggressiveness(kTacticSlightly) != 0.5f)
+        ok = false;
+    if (PursuitTacticAggressiveness(kTacticFullout) != 1.0f)
+        ok = false;
     return ok;
 }
 // (3) Tier 2 descriptor counts + builder shapes (the unlock:

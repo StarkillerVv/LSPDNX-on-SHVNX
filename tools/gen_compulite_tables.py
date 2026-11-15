@@ -110,6 +110,20 @@ for g in root.findall("ChargeGroup"):
 if len(charge_groups) != 22 or len(charges) != 255:
     fail(f"charges: got {len(charges)} in {len(charge_groups)} groups, "
          "expected 255 in 22")
+
+# DEVIATION from the pack (StarkillerVv's pick 2026-11-14,
+# Decision 6): the pack carries revoke_chance 500 for
+# "(F)Hit and Run (Victim Injured)", which the C++ consumer
+# clamps to always-revoke. The shipped table carries 100
+# instead — the normal felony revoke rate (the modal value
+# among the pack's traffic felonies, and the rate the
+# sibling "(F)Hit and Run (Victim Died)" carries). Applied
+# here, after parsing, so a regeneration keeps the deviation
+# instead of silently restoring the spike.
+REVOKE_OVERRIDES = {"(F)Hit and Run (Victim Injured)": 100}
+for d in charges:
+    if d["name"] in REVOKE_OVERRIDES:
+        d["revoke"] = REVOKE_OVERRIDES[d["name"]]
 for d in charges:
     if not (0 < d["fine"] <= 2_000_000):
         fail(f"{d['name']}: fine out of model range")
@@ -253,6 +267,22 @@ firsts.append(acc)
 L.append("    " + ", ".join(str(v) for v in firsts) + "};")
 L.append("inline constexpr ClChargeDef kClCharges[kClChargeCount] = {")
 for d in charges:
+    if d["name"] in REVOKE_OVERRIDES:
+        L.append("    // DEVIATION from the pack (his pick "
+                 "2026-11-14, Decision")
+        L.append("    // 6): the pack carries revokeChance 500 "
+                 "here, which the")
+        L.append("    // consumer clamps to always-revoke; the "
+                 "row carries 100")
+        L.append("    // instead — the normal felony revoke "
+                 "rate (the modal")
+        L.append("    // value among the table's traffic "
+                 "felonies, and the rate")
+        L.append("    // its own sibling \"(F)Hit and Run "
+                 "(Victim Died)\" carries).")
+        L.append("    // tools/gen_compulite_tables.py applies "
+                 "the same override,")
+        L.append("    // so a regeneration keeps it.")
     L.append(f"    {{{cstr(d['name'])}, {d['fine']}, {d['group']}, "
              f"{d['probation']}, {d['jmin']}, {d['jmax']}, {d['susp']}, "
              f"{d['smin']}, {d['smax']}, {d['revoke']}}},")

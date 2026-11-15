@@ -10,8 +10,8 @@
 
 struct InvWeaponDef { uint32_t weapon; int32_t ammo; uint32_t comp[3]; int32_t compCount; };
 struct InventoryDef { const char* script; const InvWeaponDef* weapons; int32_t weaponCount; uint32_t stunWeapon; int32_t armor; };
-struct LoadoutPedDef { uint32_t model; int32_t inventory; }; // inventory: kInventories idx or -1
-struct LoadoutDef { const char* name; const LoadoutPedDef* peds; int32_t pedCount; const uint32_t* vehicles; int32_t vehicleCount; };
+struct LoadoutPedDef { uint32_t model; int32_t inventory; int32_t chance; }; // inventory: kInventories idx or -1; chance: agency.xml entry chance, 0 = absent
+struct LoadoutDef { const char* name; const LoadoutPedDef* peds; int32_t pedCount; const uint32_t* vehicles; int32_t vehicleCount; int32_t chance; int32_t numPedsMin; int32_t numPedsMax; }; // chance: loadout chance, -1 = absent; numPeds: agency.xml NumPeds (absent = 1..1)
 struct AgencyLoadoutsDef { const LoadoutDef* items; int32_t count; int32_t inventory; }; // inventory: agency-level default or -1
 
 inline const InvWeaponDef kInv_patrol[] = {
@@ -46,248 +46,248 @@ static const int32_t kInventoryCount = 5;
 
 inline const uint32_t kVeh_lspd_0[] = { 0x79FBB0C5u /* police */, 0x9F05F101u /* police2 */, 0x71FA16EAu /* police3 */, 0x9C32EB57u /* police5 */, 0x4A78B890u /* polimpaler5 */, 0x9EF6AEC7u /* poldorado */, 0x568BD0B6u /* polimpaler6 */ };
 inline const LoadoutPedDef kPed_lspd_0[] = {
-    {0x705E61F2u, 0}, // mp_m_freemode_01 inv=patrol
-    {0x705E61F2u, 1}, // mp_m_freemode_01 inv=patrol_stun
-    {0x9C9EFFD8u, 0}, // mp_f_freemode_01 inv=patrol
-    {0x9C9EFFD8u, 1}, // mp_f_freemode_01 inv=patrol_stun
+    {0x705E61F2u, 0, 60}, // mp_m_freemode_01 inv=patrol chance=60
+    {0x705E61F2u, 1, 10}, // mp_m_freemode_01 inv=patrol_stun chance=10
+    {0x9C9EFFD8u, 0, 25}, // mp_f_freemode_01 inv=patrol chance=25
+    {0x9C9EFFD8u, 1, 5}, // mp_f_freemode_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lspd_1[] = { 0x1B38E955u /* policet */, 0x8BD565B8u /* polcaracara */ };
 inline const LoadoutPedDef kPed_lspd_1[] = {
-    {0x705E61F2u, -1}, // mp_m_freemode_01
+    {0x705E61F2u, -1, 100}, // mp_m_freemode_01 chance=100
 };
 inline const uint32_t kVeh_lspd_2[] = { 0xB1412350u /* polterminus */ };
 inline const LoadoutPedDef kPed_lspd_2[] = {
-    {0x705E61F2u, 0}, // mp_m_freemode_01 inv=patrol
-    {0x705E61F2u, 1}, // mp_m_freemode_01 inv=patrol_stun
-    {0x9C9EFFD8u, 0}, // mp_f_freemode_01 inv=patrol
-    {0x9C9EFFD8u, 1}, // mp_f_freemode_01 inv=patrol_stun
+    {0x705E61F2u, 0, 60}, // mp_m_freemode_01 inv=patrol chance=60
+    {0x705E61F2u, 1, 10}, // mp_m_freemode_01 inv=patrol_stun chance=10
+    {0x9C9EFFD8u, 0, 25}, // mp_f_freemode_01 inv=patrol chance=25
+    {0x9C9EFFD8u, 1, 5}, // mp_f_freemode_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lspd_3[] = { 0xB67633E6u /* polgauntlet */, 0xD1E0B7D7u /* poldominator10 */, 0x79C12D73u /* polcoquette4 */ };
 inline const LoadoutPedDef kPed_lspd_3[] = {
-    {0x705E61F2u, 0}, // mp_m_freemode_01 inv=patrol
-    {0x705E61F2u, 1}, // mp_m_freemode_01 inv=patrol_stun
-    {0x9C9EFFD8u, 0}, // mp_f_freemode_01 inv=patrol
-    {0x9C9EFFD8u, 1}, // mp_f_freemode_01 inv=patrol_stun
+    {0x705E61F2u, 0, 60}, // mp_m_freemode_01 inv=patrol chance=60
+    {0x705E61F2u, 1, 10}, // mp_m_freemode_01 inv=patrol_stun chance=10
+    {0x9C9EFFD8u, 0, 25}, // mp_f_freemode_01 inv=patrol chance=25
+    {0x9C9EFFD8u, 1, 5}, // mp_f_freemode_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lspd_4[] = { 0x678DD3EAu /* polgreenwood */, 0x70B8833Au /* polfaction2 */ };
 inline const LoadoutPedDef kPed_lspd_4[] = {
-    {0x705E61F2u, 0}, // mp_m_freemode_01 inv=patrol
-    {0x705E61F2u, 1}, // mp_m_freemode_01 inv=patrol_stun
-    {0x9C9EFFD8u, 0}, // mp_f_freemode_01 inv=patrol
-    {0x9C9EFFD8u, 1}, // mp_f_freemode_01 inv=patrol_stun
+    {0x705E61F2u, 0, 60}, // mp_m_freemode_01 inv=patrol chance=60
+    {0x705E61F2u, 1, 10}, // mp_m_freemode_01 inv=patrol_stun chance=10
+    {0x9C9EFFD8u, 0, 25}, // mp_f_freemode_01 inv=patrol chance=25
+    {0x9C9EFFD8u, 1, 5}, // mp_f_freemode_01 inv=patrol_stun chance=5
 };
 inline const LoadoutDef kLoadouts_lspd[] = {
-    {"Patrol Unit", kPed_lspd_0, 4, kVeh_lspd_0, 7},
-    {"Transport Unit", kPed_lspd_1, 1, kVeh_lspd_1, 2},
-    {"Off Road Unit", kPed_lspd_2, 4, kVeh_lspd_2, 1},
-    {"High Speed Unit", kPed_lspd_3, 4, kVeh_lspd_3, 3},
-    {"Classic Unit", kPed_lspd_4, 4, kVeh_lspd_4, 2},
+    {"Patrol Unit", kPed_lspd_0, 4, kVeh_lspd_0, 7, -1, 2, 2},
+    {"Transport Unit", kPed_lspd_1, 1, kVeh_lspd_1, 2, -1, 1, 2},
+    {"Off Road Unit", kPed_lspd_2, 4, kVeh_lspd_2, 1, 5, 1, 2},
+    {"High Speed Unit", kPed_lspd_3, 4, kVeh_lspd_3, 3, 3, 1, 2},
+    {"Classic Unit", kPed_lspd_4, 4, kVeh_lspd_4, 2, 3, 2, 2},
 };
 
 inline const uint32_t kVeh_lssd_0[] = { 0x9BAA707Cu /* sheriff */, 0x9C32EB57u /* police5 */, 0x4A78B890u /* polimpaler5 */, 0x9EF6AEC7u /* poldorado */, 0x568BD0B6u /* polimpaler6 */ };
 inline const LoadoutPedDef kPed_lssd_0[] = {
-    {0xB144F9B9u, 0}, // s_m_y_sheriff_01 inv=patrol
-    {0xB144F9B9u, 1}, // s_m_y_sheriff_01 inv=patrol_stun
-    {0x4161D042u, 0}, // s_f_y_sheriff_01 inv=patrol
-    {0x4161D042u, 1}, // s_f_y_sheriff_01 inv=patrol_stun
+    {0xB144F9B9u, 0, 60}, // s_m_y_sheriff_01 inv=patrol chance=60
+    {0xB144F9B9u, 1, 15}, // s_m_y_sheriff_01 inv=patrol_stun chance=15
+    {0x4161D042u, 0, 20}, // s_f_y_sheriff_01 inv=patrol chance=20
+    {0x4161D042u, 1, 5}, // s_f_y_sheriff_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lssd_1[] = { 0xB1412350u /* polterminus */, 0x8BD565B8u /* polcaracara */ };
 inline const LoadoutPedDef kPed_lssd_1[] = {
-    {0xB144F9B9u, 0}, // s_m_y_sheriff_01 inv=patrol
-    {0xB144F9B9u, 1}, // s_m_y_sheriff_01 inv=patrol_stun
-    {0x4161D042u, 0}, // s_f_y_sheriff_01 inv=patrol
-    {0x4161D042u, 1}, // s_f_y_sheriff_01 inv=patrol_stun
+    {0xB144F9B9u, 0, 60}, // s_m_y_sheriff_01 inv=patrol chance=60
+    {0xB144F9B9u, 1, 15}, // s_m_y_sheriff_01 inv=patrol_stun chance=15
+    {0x4161D042u, 0, 20}, // s_f_y_sheriff_01 inv=patrol chance=20
+    {0x4161D042u, 1, 5}, // s_f_y_sheriff_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lssd_2[] = { 0xB67633E6u /* polgauntlet */, 0xD1E0B7D7u /* poldominator10 */, 0x79C12D73u /* polcoquette4 */ };
 inline const LoadoutPedDef kPed_lssd_2[] = {
-    {0xB144F9B9u, 0}, // s_m_y_sheriff_01 inv=patrol
-    {0xB144F9B9u, 1}, // s_m_y_sheriff_01 inv=patrol_stun
-    {0x4161D042u, 0}, // s_f_y_sheriff_01 inv=patrol
-    {0x4161D042u, 1}, // s_f_y_sheriff_01 inv=patrol_stun
+    {0xB144F9B9u, 0, 60}, // s_m_y_sheriff_01 inv=patrol chance=60
+    {0xB144F9B9u, 1, 15}, // s_m_y_sheriff_01 inv=patrol_stun chance=15
+    {0x4161D042u, 0, 20}, // s_f_y_sheriff_01 inv=patrol chance=20
+    {0x4161D042u, 1, 5}, // s_f_y_sheriff_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_lssd_3[] = { 0x678DD3EAu /* polgreenwood */, 0x70B8833Au /* polfaction2 */ };
 inline const LoadoutPedDef kPed_lssd_3[] = {
-    {0x705E61F2u, 0}, // mp_m_freemode_01 inv=patrol
-    {0x705E61F2u, 1}, // mp_m_freemode_01 inv=patrol_stun
-    {0x9C9EFFD8u, 0}, // mp_f_freemode_01 inv=patrol
-    {0x9C9EFFD8u, 1}, // mp_f_freemode_01 inv=patrol_stun
+    {0x705E61F2u, 0, 60}, // mp_m_freemode_01 inv=patrol chance=60
+    {0x705E61F2u, 1, 10}, // mp_m_freemode_01 inv=patrol_stun chance=10
+    {0x9C9EFFD8u, 0, 25}, // mp_f_freemode_01 inv=patrol chance=25
+    {0x9C9EFFD8u, 1, 5}, // mp_f_freemode_01 inv=patrol_stun chance=5
 };
 inline const LoadoutDef kLoadouts_lssd[] = {
-    {"Patrol Unit", kPed_lssd_0, 4, kVeh_lssd_0, 5},
-    {"Off Road Unit", kPed_lssd_1, 4, kVeh_lssd_1, 2},
-    {"High Speed Unit", kPed_lssd_2, 4, kVeh_lssd_2, 3},
-    {"Classic Unit", kPed_lssd_3, 4, kVeh_lssd_3, 2},
+    {"Patrol Unit", kPed_lssd_0, 4, kVeh_lssd_0, 5, -1, 1, 2},
+    {"Off Road Unit", kPed_lssd_1, 4, kVeh_lssd_1, 2, 5, 1, 2},
+    {"High Speed Unit", kPed_lssd_2, 4, kVeh_lssd_2, 3, 3, 1, 2},
+    {"Classic Unit", kPed_lssd_3, 4, kVeh_lssd_3, 2, 4, 2, 2},
 };
 
 inline const uint32_t kVeh_sahp_0[] = { 0xFDEFAEC3u /* policeb */, 0x8D780D37u /* policeb2 */ };
 inline const LoadoutPedDef kPed_sahp_0[] = {
-    {0x739B1EF5u, 2}, // s_m_y_hwaycop_01 inv=biker
+    {0x739B1EF5u, 2, 0}, // s_m_y_hwaycop_01 inv=biker
 };
 inline const uint32_t kVeh_sahp_1[] = { 0x9C32EB57u /* police5 */, 0x4A78B890u /* polimpaler5 */, 0x9EF6AEC7u /* poldorado */ };
 inline const LoadoutPedDef kPed_sahp_1[] = {
-    {0x739B1EF5u, 0}, // s_m_y_hwaycop_01 inv=patrol
+    {0x739B1EF5u, 0, 0}, // s_m_y_hwaycop_01 inv=patrol
 };
 inline const uint32_t kVeh_sahp_2[] = { 0xB1412350u /* polterminus */, 0x8BD565B8u /* polcaracara */ };
 inline const LoadoutPedDef kPed_sahp_2[] = {
-    {0xB144F9B9u, 0}, // s_m_y_sheriff_01 inv=patrol
-    {0xB144F9B9u, 1}, // s_m_y_sheriff_01 inv=patrol_stun
-    {0x4161D042u, 0}, // s_f_y_sheriff_01 inv=patrol
-    {0x4161D042u, 1}, // s_f_y_sheriff_01 inv=patrol_stun
+    {0xB144F9B9u, 0, 60}, // s_m_y_sheriff_01 inv=patrol chance=60
+    {0xB144F9B9u, 1, 15}, // s_m_y_sheriff_01 inv=patrol_stun chance=15
+    {0x4161D042u, 0, 20}, // s_f_y_sheriff_01 inv=patrol chance=20
+    {0x4161D042u, 1, 5}, // s_f_y_sheriff_01 inv=patrol_stun chance=5
 };
 inline const uint32_t kVeh_sahp_3[] = { 0xB67633E6u /* polgauntlet */, 0xD1E0B7D7u /* poldominator10 */, 0x79C12D73u /* polcoquette4 */ };
 inline const LoadoutPedDef kPed_sahp_3[] = {
-    {0x739B1EF5u, 0}, // s_m_y_hwaycop_01 inv=patrol
+    {0x739B1EF5u, 0, 0}, // s_m_y_hwaycop_01 inv=patrol
 };
 inline const uint32_t kVeh_sahp_4[] = { 0x678DD3EAu /* polgreenwood */, 0x70B8833Au /* polfaction2 */ };
 inline const LoadoutPedDef kPed_sahp_4[] = {
-    {0x739B1EF5u, 0}, // s_m_y_hwaycop_01 inv=patrol
+    {0x739B1EF5u, 0, 0}, // s_m_y_hwaycop_01 inv=patrol
 };
 inline const LoadoutDef kLoadouts_sahp[] = {
-    {"Motor Unit", kPed_sahp_0, 1, kVeh_sahp_0, 2},
-    {"Patrol Unit", kPed_sahp_1, 1, kVeh_sahp_1, 3},
-    {"Off Road Unit", kPed_sahp_2, 4, kVeh_sahp_2, 2},
-    {"High Speed Unit", kPed_sahp_3, 1, kVeh_sahp_3, 3},
-    {"Classic Unit", kPed_sahp_4, 1, kVeh_sahp_4, 2},
+    {"Motor Unit", kPed_sahp_0, 1, kVeh_sahp_0, 2, -1, 1, 1},
+    {"Patrol Unit", kPed_sahp_1, 1, kVeh_sahp_1, 3, -1, 1, 2},
+    {"Off Road Unit", kPed_sahp_2, 4, kVeh_sahp_2, 2, 5, 1, 2},
+    {"High Speed Unit", kPed_sahp_3, 1, kVeh_sahp_3, 3, 5, 1, 1},
+    {"Classic Unit", kPed_sahp_4, 1, kVeh_sahp_4, 2, 5, 2, 2},
 };
 
 inline const uint32_t kVeh_nysp_0[] = { 0xA46462F7u /* policeold1 */, 0x95F4C618u /* policeold2 */ };
 inline const LoadoutPedDef kPed_nysp_0[] = {
-    {0x1AE8BB58u, -1}, // s_m_m_snowcop_01
-    {0x1AE8BB58u, -1}, // s_m_m_snowcop_01
+    {0x1AE8BB58u, -1, 0}, // s_m_m_snowcop_01
+    {0x1AE8BB58u, -1, 0}, // s_m_m_snowcop_01
 };
 inline const LoadoutDef kLoadouts_nysp[] = {
-    {"Patrol Unit", kPed_nysp_0, 2, kVeh_nysp_0, 2},
+    {"Patrol Unit", kPed_nysp_0, 2, kVeh_nysp_0, 2, -1, 1, 2},
 };
 
 inline const uint32_t kVeh_lspd_swat_0[] = { 0x79FBB0C5u /* police */ };
 inline const LoadoutPedDef kPed_lspd_swat_0[] = {
-    {0x5E3DA4A4u, -1}, // s_m_y_cop_01
-    {0x5E3DA4A4u, -1}, // s_m_y_cop_01
-    {0x5E3DA4A4u, -1}, // s_m_y_cop_01
+    {0x5E3DA4A4u, -1, 70}, // s_m_y_cop_01 chance=70
+    {0x5E3DA4A4u, -1, 15}, // s_m_y_cop_01 chance=15
+    {0x5E3DA4A4u, -1, 15}, // s_m_y_cop_01 chance=15
 };
 inline const LoadoutDef kLoadouts_lspd_swat[] = {
-    {"SWAT Unit", kPed_lspd_swat_0, 3, kVeh_lspd_swat_0, 1},
+    {"SWAT Unit", kPed_lspd_swat_0, 3, kVeh_lspd_swat_0, 1, -1, 2, 2},
 };
 
 inline const uint32_t kVeh_lssd_swat_0[] = { 0x72935408u /* sheriff2 */ };
 inline const LoadoutPedDef kPed_lssd_swat_0[] = {
-    {0xB144F9B9u, -1}, // s_m_y_sheriff_01
+    {0xB144F9B9u, -1, 0}, // s_m_y_sheriff_01
 };
 inline const LoadoutDef kLoadouts_lssd_swat[] = {
-    {"SWAT Unit", kPed_lssd_swat_0, 1, kVeh_lssd_swat_0, 1},
+    {"SWAT Unit", kPed_lssd_swat_0, 1, kVeh_lssd_swat_0, 1, -1, 2, 2},
 };
 
 inline const uint32_t kVeh_noose_0[] = { 0x9DC66994u /* fbi2 */ };
 inline const LoadoutPedDef kPed_noose_0[] = {
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0x705E61F2u, -1, 80}, // mp_m_freemode_01 chance=80
+    {0x9C9EFFD8u, -1, 20}, // mp_f_freemode_01 chance=20
 };
 inline const LoadoutDef kLoadouts_noose[] = {
-    {"SWAT Unit", kPed_noose_0, 2, kVeh_noose_0, 1},
+    {"SWAT Unit", kPed_noose_0, 2, kVeh_noose_0, 1, -1, 4, 4},
 };
 
 inline const uint32_t kVeh_lspd_asu_0[] = { 0x1517D4D9u /* polmav */ };
 inline const LoadoutPedDef kPed_lspd_asu_0[] = {
-    {0xAB300C07u, -1}, // s_m_y_pilot_01
+    {0xAB300C07u, -1, 0}, // s_m_y_pilot_01
 };
 inline const LoadoutDef kLoadouts_lspd_asu[] = {
-    {"Air Unit", kPed_lspd_asu_0, 1, kVeh_lspd_asu_0, 1},
+    {"Air Unit", kPed_lspd_asu_0, 1, kVeh_lspd_asu_0, 1, -1, 2, 2},
 };
 
 inline const uint32_t kVeh_noose_asu_0[] = { 0x2F03547Bu /* buzzard */ };
 inline const LoadoutPedDef kPed_noose_asu_0[] = {
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0x705E61F2u, -1, 80}, // mp_m_freemode_01 chance=80
+    {0x9C9EFFD8u, -1, 20}, // mp_f_freemode_01 chance=20
 };
 inline const LoadoutDef kLoadouts_noose_asu[] = {
-    {"Air Unit", kPed_noose_asu_0, 2, kVeh_noose_asu_0, 1},
+    {"Air Unit", kPed_noose_asu_0, 2, kVeh_noose_asu_0, 1, -1, 4, 4},
 };
 
 inline const uint32_t kVeh_lsfd_0[] = { 0x45D56ADAu /* ambulance */ };
 inline const LoadoutPedDef kPed_lsfd_0[] = {
-    {0xB353629Eu, -1}, // s_m_m_paramedic_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0xB353629Eu, -1, 50}, // s_m_m_paramedic_01 chance=50
+    {0x705E61F2u, -1, 15}, // mp_m_freemode_01 chance=15
+    {0x705E61F2u, -1, 10}, // mp_m_freemode_01 chance=10
+    {0x9C9EFFD8u, -1, 15}, // mp_f_freemode_01 chance=15
+    {0x9C9EFFD8u, -1, 10}, // mp_f_freemode_01 chance=10
 };
 inline const LoadoutDef kLoadouts_lsfd[] = {
-    {"Rescue Ambulance", kPed_lsfd_0, 5, kVeh_lsfd_0, 1},
+    {"Rescue Ambulance", kPed_lsfd_0, 5, kVeh_lsfd_0, 1, -1, 2, 2},
 };
 
 inline const uint32_t kVeh_lsfd_fire_0[] = { 0x73920F8Eu /* firetruk */ };
 inline const LoadoutPedDef kPed_lsfd_fire_0[] = {
-    {0xB6B1EDA8u, -1}, // s_m_y_fireman_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0xB6B1EDA8u, -1, 40}, // s_m_y_fireman_01 chance=40
+    {0x705E61F2u, -1, 40}, // mp_m_freemode_01 chance=40
+    {0x9C9EFFD8u, -1, 20}, // mp_f_freemode_01 chance=20
 };
 inline const uint32_t kVeh_lsfd_fire_1[] = { 0x73920F8Eu /* firetruk */ };
 inline const LoadoutPedDef kPed_lsfd_fire_1[] = {
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0x705E61F2u, -1, 80}, // mp_m_freemode_01 chance=80
+    {0x9C9EFFD8u, -1, 20}, // mp_f_freemode_01 chance=20
 };
 inline const LoadoutDef kLoadouts_lsfd_fire[] = {
-    {"Fire Truck", kPed_lsfd_fire_0, 3, kVeh_lsfd_fire_0, 1},
-    {"Fire Truck (SCBA)", kPed_lsfd_fire_1, 2, kVeh_lsfd_fire_1, 1},
+    {"Fire Truck", kPed_lsfd_fire_0, 3, kVeh_lsfd_fire_0, 1, -1, 2, 2},
+    {"Fire Truck (SCBA)", kPed_lsfd_fire_1, 2, kVeh_lsfd_fire_1, 1, -1, 4, 4},
 };
 
 inline const uint32_t kVeh_fib_0[] = { 0x432EA949u /* fbi */, 0x9DC66994u /* fbi2 */ };
 inline const LoadoutPedDef kPed_fib_0[] = {
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0x705E61F2u, -1, 15}, // mp_m_freemode_01 chance=15
+    {0x705E61F2u, -1, 40}, // mp_m_freemode_01 chance=40
+    {0x9C9EFFD8u, -1, 5}, // mp_f_freemode_01 chance=5
+    {0x9C9EFFD8u, -1, 30}, // mp_f_freemode_01 chance=30
 };
 inline const uint32_t kVeh_fib_1[] = { 0x432EA949u /* fbi */, 0x9DC66994u /* fbi2 */ };
 inline const LoadoutPedDef kPed_fib_1[] = {
-    {0x7B8B434Bu, -1}, // s_m_m_fibsec_01
-    {0x382121C8u, -1}, // ig_stevehains
+    {0x7B8B434Bu, -1, 99}, // s_m_m_fibsec_01 chance=99
+    {0x382121C8u, -1, 1}, // ig_stevehains chance=1
 };
 inline const uint32_t kVeh_fib_2[] = { 0x9DC66994u /* fbi2 */ };
 inline const LoadoutPedDef kPed_fib_2[] = {
-    {0x8D8F1B10u, 4}, // s_m_y_swat_01 inv=swat
+    {0x8D8F1B10u, 4, 0}, // s_m_y_swat_01 inv=swat
 };
 inline const LoadoutDef kLoadouts_fib[] = {
-    {"Investigation Team", kPed_fib_0, 4, kVeh_fib_0, 2},
-    {"Response Team", kPed_fib_1, 2, kVeh_fib_1, 2},
-    {"SWAT Team", kPed_fib_2, 1, kVeh_fib_2, 1},
+    {"Investigation Team", kPed_fib_0, 4, kVeh_fib_0, 2, -1, 2, 2},
+    {"Response Team", kPed_fib_1, 2, kVeh_fib_1, 2, -1, 2, 2},
+    {"SWAT Team", kPed_fib_2, 1, kVeh_fib_2, 1, -1, 4, 4},
 };
 
 inline const uint32_t kVeh_iaa_0[] = { 0x432EA949u /* fbi */, 0x9DC66994u /* fbi2 */ };
 inline const LoadoutPedDef kPed_iaa_0[] = {
-    {0x625D6958u, -1}, // s_m_m_ciasec_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
-    {0xEB51D959u, -1}, // ig_karen_daniels
+    {0x625D6958u, -1, 49}, // s_m_m_ciasec_01 chance=49
+    {0x705E61F2u, -1, 25}, // mp_m_freemode_01 chance=25
+    {0x9C9EFFD8u, -1, 25}, // mp_f_freemode_01 chance=25
+    {0xEB51D959u, -1, 1}, // ig_karen_daniels chance=1
 };
 inline const LoadoutDef kLoadouts_iaa[] = {
-    {"Response Team", kPed_iaa_0, 4, kVeh_iaa_0, 2},
+    {"Response Team", kPed_iaa_0, 4, kVeh_iaa_0, 2, -1, 2, 2},
 };
 
 inline const LoadoutPedDef kPed_doa_0[] = {
-    {0x621E6BFDu, -1}, // u_m_m_doa_01
+    {0x621E6BFDu, -1, 0}, // u_m_m_doa_01
 };
 inline const LoadoutDef kLoadouts_doa[] = {
-    {"Agent", kPed_doa_0, 1, nullptr, 0},
+    {"Agent", kPed_doa_0, 1, nullptr, 0, -1, 1, 1},
 };
 
 inline const uint32_t kVeh_saspa_0[] = { 0x885F3671u /* pbus */ };
 inline const LoadoutPedDef kPed_saspa_0[] = {
-    {0x56C96FC6u, -1}, // s_m_m_prisguard_01
-    {0x705E61F2u, -1}, // mp_m_freemode_01
-    {0x9C9EFFD8u, -1}, // mp_f_freemode_01
+    {0x56C96FC6u, -1, 50}, // s_m_m_prisguard_01 chance=50
+    {0x705E61F2u, -1, 25}, // mp_m_freemode_01 chance=25
+    {0x9C9EFFD8u, -1, 25}, // mp_f_freemode_01 chance=25
 };
 inline const LoadoutDef kLoadouts_saspa[] = {
-    {"Prison Bus", kPed_saspa_0, 3, kVeh_saspa_0, 1},
+    {"Prison Bus", kPed_saspa_0, 3, kVeh_saspa_0, 1, -1, 1, 1},
 };
 
 inline const uint32_t kVeh_sapr_0[] = { 0x2C33B46Eu /* pranger */, 0x9C32EB57u /* police5 */, 0xB1412350u /* polterminus */, 0x8BD565B8u /* polcaracara */ };
 inline const LoadoutPedDef kPed_sapr_0[] = {
-    {0xEF7135AEu, -1}, // s_m_y_ranger_01
-    {0x9FC7F637u, -1}, // s_f_y_ranger_01
+    {0xEF7135AEu, -1, 0}, // s_m_y_ranger_01
+    {0x9FC7F637u, -1, 0}, // s_f_y_ranger_01
 };
 inline const LoadoutDef kLoadouts_sapr[] = {
-    {"Patrol Unit", kPed_sapr_0, 2, kVeh_sapr_0, 4},
+    {"Patrol Unit", kPed_sapr_0, 2, kVeh_sapr_0, 4, -1, 1, 1},
 };
 
 // Agency short names (agency.xml <ShortName>), kAgencies order.

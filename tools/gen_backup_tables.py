@@ -102,7 +102,7 @@ def main():
             bike = u
 
     def division(unit_elem, region):
-        """-> (spawnDist, [(veh, w, pax)], [(ped, w)]) or None."""
+        """-> (spawnDist, [(veh, w, pax)], [(ped, w)], k9name) or None."""
         if unit_elem is None:
             return None
         reg_elem = None
@@ -112,13 +112,16 @@ def main():
                 break
         if reg_elem is None:
             return None
-        vehs, peds, dist = {}, {}, None
+        vehs, peds, dist, k9name = {}, {}, None, None
         for div in reg_elem:
             if div.tag != "VehicleDivision":
                 continue
             dc = int(div.attrib.get("chance", "100"))
             if dist is None and div.attrib.get("spawn_distance"):
                 dist = int(div.attrib["spawn_distance"])
+            # B-9 (EXTENDED-SCAN X-12): the division's own dog.
+            if k9name is None and div.attrib.get("k9_model"):
+                k9name = div.attrib["k9_model"].strip().upper()
             vel = div.find("Vehicles")
             if vel is not None:
                 for v in vel:
@@ -141,7 +144,7 @@ def main():
         vl = sorted(vehs.items(), key=lambda kv: -kv[1][0])[:4]
         pl = sorted(peds.items(), key=lambda kv: -kv[1])[:3]
         return (dist, [(n, w, px) for n, (w, px) in vl],
-                [(n, w) for n, w in pl])
+                [(n, w) for n, w in pl], k9name)
 
     lines = []
     lines.append("// Single-definition tables (inline) - see docs/TABLES.md.")
@@ -193,6 +196,10 @@ def main():
     lines.append("    uint32_t vehModel[4]; int32_t vehWeight[4]; "
                  "int32_t vehPax[4];")
     lines.append("    uint32_t pedModel[3]; int32_t pedWeight[3];")
+    lines.append("    uint32_t dogModel;  // B-9: the K9 division's own")
+    lines.append("    // k9_model (PR DefaultRegions); 0 = no dog data")
+    lines.append("    // (non-K9 rows); the K9 row always resolves,")
+    lines.append("    // falling back to the UB/PR default SHEPHERD.")
     lines.append("};")
     lines.append("inline const BackupDivDef kBackupDivs[kBkTypeCount]"
                  "[kBkRegionCount] = {")
@@ -206,7 +213,24 @@ def main():
                 d = division(pr_units.get("StateK9Patrol"), prreg)
             if d is None:
                 d = division(pr_units.get("LocalPatrol"), prreg)
-            dist, vl, pl = d if d else (250, [], [])
+            dist, vl, pl, k9name = d if d else (250, [], [], None)
+            # B-9: the K9 row's dog comes from the K9 divisions
+            # themselves — the supplying division first, then the
+            # other K9 division for the region (PR's NY/Cayo local
+            # divisions name no dog; the state ones name none
+            # either), then the UB/PR documented default.
+            dog = "0u"
+            if en == "kBkK9":
+                name = k9name
+                if name is None:
+                    for alt in ("LocalK9Patrol", "StateK9Patrol"):
+                        da = division(pr_units.get(alt), prreg)
+                        if da is not None and da[3] is not None:
+                            name = da[3]
+                            break
+                if name is None:
+                    name = "SHEPHERD"
+                dog = f"0x{joaat('a_c_' + name.lower()):08X}u"
             vm = [f"0x{joaat(n):08X}u" for n, _, _ in vl] + \
                  ["0u"] * (4 - len(vl))
             vw = [str(w) for _, w, _ in vl] + ["0"] * (4 - len(vl))
@@ -217,7 +241,8 @@ def main():
             lines.append(
                 f"        {{ {dist}, {{ {', '.join(vm)} }}, "
                 f"{{ {', '.join(vw)} }}, {{ {', '.join(vp)} }}, "
-                f"{{ {', '.join(pm)} }}, {{ {', '.join(pw)} }} }},"
+                f"{{ {', '.join(pm)} }}, {{ {', '.join(pw)} }}, "
+                f"{dog} }},"
                 f"  // {reg}")
         lines.append("    },")
     lines.append("};")

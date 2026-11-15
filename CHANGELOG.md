@@ -5,6 +5,48 @@ All notable changes to LSPDNX, per release.
 <!-- Convention (StarkillerVv, 2026-10-29): welcome-screen version
 badge changes are never listed as changelog entries. -->
 
+## v0.9.5 — 2026-11-14
+
+Build `e8c56d0e` (1,216,512 B, ModuleId `dd6d8b40`), badge build on
+the Batch 2 callout-behaviour tip `560e1b55`. Status:
+source-reviewed; cumulative hardware acceptance still HOLD —
+gameplay fixes are being worked through, and this is a
+pre-release.
+
+- **Callout-behaviour fixes 1–14.** The callout scene layer
+  reworked end to end: scenes engage on arrival (A2 core);
+  robbers aim at the clerk from spawn; fights, bar fights and
+  shots-fired are already in progress on arrival; the loiter
+  layer (nobody stands as a statue anymore); the presentation
+  layer and roadside spawn placement; cruising spawns patrol;
+  the three leftover scene types finished; and the Batch 2
+  lifecycles — pursuit (passengers latch, surrender waits for a
+  walk-up, the post-bail run ends tired or fighting), stop
+  subjects (rolls on walk-up, passengers ordered out one at a
+  time), driver orders, EMS/coroner (heal in place, re-scan
+  every 5 s), backup on scene, custody/transport NPCs.
+- **Owner binding (G-D1).** A pulled-over driver is the
+  registered owner of the car, except stolen cars and the rare
+  borrowed-car case (~1 in 25 each); ALPR flags stamped on a
+  phantom owner migrate onto the bound driver.
+- **Blip rework.** The A6 orange callout blip is the wanted star
+  (sprite 58) and the on-duty car marks sprite 56.
+- **Phone-draw leak fixed** — menus no longer draw inside the
+  phone screen; **recording-prompt flag fix** (the release
+  selector's flag at 23145) and the final default DLS configs are
+  in this line too.
+- Retirements from the 2026-11-14 refresh stand: `pullover=`
+  (gate is the siren sounding) and `yield=` are gone from the
+  engine and the editor; old files load with them ignored.
+  Reports: `docs/reports/CALLOUT-BEHAVIOUR-FIX1-A2-REPORT.md`
+  through `docs/reports/CALLOUT-BEHAVIOUR-FIX14-CUSTODY-TRANSPORT-REPORT.md`,
+  `docs/reports/OWNER-BINDING-REPORT.md`,
+  `docs/reports/BLIP-VARIETY-REPORT.md`,
+  `docs/reports/PHONE-DRAW-LEAK-REPORT.md`,
+  `docs/reports/PROMPT-FIX-23145-REPORT.md`,
+  `docs/reports/FINAL-DEFAULTS-2026-11-14-REPORT.md`,
+  `docs/reports/V095-BADGE-REPORT.md`.
+
 ## v0.9.4 — 2026-11-10
 
 The accumulated line since v0.9.3: the Phase 4 lighting migration,

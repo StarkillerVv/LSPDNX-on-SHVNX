@@ -45,95 +45,99 @@ struct BackupDivDef {
     int32_t spawnDist;
     uint32_t vehModel[4]; int32_t vehWeight[4]; int32_t vehPax[4];
     uint32_t pedModel[3]; int32_t pedWeight[3];
+    uint32_t dogModel;  // B-9: the K9 division's own
+    // k9_model (PR DefaultRegions); 0 = no dog data
+    // (non-K9 rows); the K9 row always resolves,
+    // falling back to the UB/PR default SHEPHERD.
 };
 inline const BackupDivDef kBackupDivs[kBkTypeCount][kBkRegionCount] = {
     {  // kBkLocalPatrol
-        { 250, { 0x71FA16EAu, 0x79FBB0C5u, 0x9F05F101u, 0u }, { 34, 33, 33, 0 }, { 25, 40, 25, 0 }, { 0x705E61F2u, 0x5E3DA4A4u, 0x9C9EFFD8u }, { 220, 50, 25 } },  // LosSantosCity
-        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 40, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // LosSantosCounty
-        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 33, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // BlaineCounty
-        { 150, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 25, 25, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 33, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x71FA16EAu, 0x79FBB0C5u, 0x9F05F101u, 0u }, { 34, 33, 33, 0 }, { 25, 40, 25, 0 }, { 0x705E61F2u, 0x5E3DA4A4u, 0x9C9EFFD8u }, { 220, 50, 25 }, 0u },  // LosSantosCity
+        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 40, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0u },  // LosSantosCounty
+        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 33, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0u },  // BlaineCounty
+        { 150, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 25, 25, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 150, { 0x9BAA707Cu, 0x72935408u, 0u, 0u }, { 50, 50, 0, 0 }, { 33, 25, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkStatePatrol
-        { 250, { 0x8A63C7B9u, 0xFDEFAEC3u, 0u, 0u }, { 70, 30, 0, 0 }, { 25, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 250, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 25, 25, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x8A63C7B9u, 0xFDEFAEC3u, 0u, 0u }, { 70, 30, 0, 0 }, { 25, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 250, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 25, 25, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 250, { 0xFDEFAEC3u, 0x8A63C7B9u, 0u, 0u }, { 60, 40, 0, 0 }, { 0, 25, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkLocalSWAT
-        { 250, { 0x9DC66994u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 150, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 100, 100, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x9DC66994u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 150, { 0xA46462F7u, 0x95F4C618u, 0u, 0u }, { 75, 25, 0, 0 }, { 100, 100, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 150, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkNooseSWAT
-        { 150, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 150, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 200, { 0xB822A1AAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkK9
-        { 250, { 0x71FA16EAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x5E3DA4A4u, 0x15F8700Du, 0u }, { 90, 10, 0 } },  // LosSantosCity
-        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // LosSantosCounty
-        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // BlaineCounty
-        { 250, { 0x95F4C618u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x71FA16EAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x5E3DA4A4u, 0x15F8700Du, 0u }, { 90, 10, 0 }, 0x431FC24Cu },  // LosSantosCity
+        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0x9563221Du },  // LosSantosCounty
+        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0x9563221Du },  // BlaineCounty
+        { 250, { 0x95F4C618u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x1AE8BB58u, 0u, 0u }, { 100, 0, 0 }, 0x431FC24Cu },  // NorthYankton
+        { 250, { 0x72935408u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0xB144F9B9u, 0x4161D042u, 0u }, { 90, 10, 0 }, 0x9563221Du },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0x431FC24Cu },  // CayoPerico
     },
     {  // kBkBike
-        { 250, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 150, { 0xFDEFAEC3u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0x739B1EF5u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkLocalAir
-        { 250, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 150, { 0x1517D4D9u, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xAB300C07u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkNooseAir
-        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 250, { 0x2F03547Bu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0x8D8F1B10u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkAmbulance
-        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 250, { 0x45D56ADAu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB353629Eu, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkFiretruck
-        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 250, { 0x73920F8Eu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xB6B1EDA8u, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
     {  // kBkCoroner
-        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCity
-        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 } },  // LosSantosCounty
-        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 } },  // BlaineCounty
-        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 } },  // NorthYankton
-        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 } },  // MountChiliad
-        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 } },  // CayoPerico
+        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCity
+        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 }, 0u },  // LosSantosCounty
+        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 }, 0u },  // BlaineCounty
+        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 }, 0u },  // NorthYankton
+        { 250, { 0xCFB3870Cu, 0u, 0u, 0u }, { 100, 0, 0, 0 }, { 100, 0, 0, 0 }, { 0xD47303ACu, 0u, 0u }, { 100, 0, 0 }, 0u },  // MountChiliad
+        { 250, { 0x132D5A1Au, 0x711D4738u, 0u, 0u }, { 70, 30, 0, 0 }, { 33, 60, 0, 0 }, { 0xB3F3EE34u, 0u, 0u }, { 100, 0, 0 }, 0u },  // CayoPerico
     },
 };
 

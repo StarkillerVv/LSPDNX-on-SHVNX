@@ -387,7 +387,7 @@ DlsPickStore* g_dlsPickStore = nullptr;
 // (0 = 8 m, 1 = 12 m, 2 = 18 m), w[1] follow style (0 Cautious,
 // 1 Normal, 2 Assertive), w[2] mimic side (0 Right, 1 Left),
 // w[3] reposition (0 New Spot, 1 Behind Me). Defaults are the
-// original LSPDNX's own values, so an untouched install
+// original the original LSPDNX's own values, so an untouched install
 // behaves exactly like the original. Every knob wires to a real
 // branch in the pullover machinery — see the section 12 table.
 CpStore* g_cpStore = nullptr;
@@ -1652,7 +1652,7 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.9.4"; // his version
+constexpr const char* kWelcomeVersion = "v0.9.5"; // his version
 // designation (2026-10-29): the frozen v0.9 candidate is the
 // release of record; this update is 0.9.1, shown on the welcome
 // home page as the badge in WelcomeBuildPanel (his order).
@@ -2161,6 +2161,60 @@ bool WelcomeSelfTest(int32_t& elemsOut, int32_t& censusOut) {
     return ok;
 }
 
+// ----- Script GFX render-target pin (phone draw leak) -----
+// Every script draw item (rect, sprite, text) is stamped at
+// creation with the ambient CScriptHud::scriptTextRenderID,
+// and each render pass draws only the items stamped with its
+// own target id (game script/script_hud.cpp: SetCommonValues
+// stamps m_RenderID = scriptTextRenderID; DrawScriptGraphics
+// is called with RTI_MainScreen for the main passes and with
+// RTI_PhoneScreen for the phone-screen pass, renderer/
+// RenderPhases/RenderPhaseStd.cpp). Real scripts are protected
+// by CScriptHud::BeforeThreadUpdate(), which resets the id to
+// RTI_MainScreen before EVERY script thread update
+// (script_hud.cpp: "Called before every script thread is
+// updated"). A SHVNX plugin is NOT a script thread update: the
+// host dispatches plugin fibers from its VM-tick hook AFTER
+// the host script's tick returns, outside the Before/After
+// bracket — so plugin draws inherit whatever id the ambient
+// state holds. While the phone is up, the phone UI flow leaves
+// RTI_PhoneScreen in the global, and every LSPDNX draw was
+// stamped with it: rendered into the phone's screen instead of
+// the main screen (StarkillerVv, 2026-11-14; the the original
+// build and the MG menu, both real script threads, never
+// leaked). The fix replicates BeforeThreadUpdate for the
+// plugin: once per loop iteration, before any draw, set the
+// render id back to the default (main screen) target through
+// the game's own natives — SET_TEXT_RENDER_ID
+// (0xcf0e3bb302eac0ea, commands_hud.cpp CommandSetTextRenderId;
+// dev_ng commands_hud.sch; SDK natives.h) fed by
+// GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID
+// (0x56555a9ed8b80dfd, returns RTI_MainScreen). Both natives
+// are probe-gated; a miss leaves the pin inert. Draws stay
+// visible in place with the phone open, and nothing of ours is
+// stamped with the phone target again. TheFeed posts are
+// engine feed objects, not stamped script items — they never
+// entered the phone target and are untouched.
+constexpr uint64_t kHashSetTextRenderId = 0xcf0e3bb302eac0eaULL;
+constexpr uint64_t kHashGetDefaultScriptRenderTargetRenderId =
+    0x56555a9ed8b80dfdULL;
+bool g_gfxPinProbed = false;
+bool g_gfxPinLive = false;
+void ScriptGfxRenderIdTick() {
+    if (!g_gfxPinProbed) {
+        g_gfxPinProbed = true;
+        g_gfxPinLive =
+            nativeIsAvailable(kHashSetTextRenderId) &&
+            nativeIsAvailable(kHashGetDefaultScriptRenderTargetRenderId);
+        StopLogCp(g_gfxPinLive
+                      ? "gfx render id: main-screen pin live"
+                      : "gfx render id: pin natives unavailable, inert");
+    }
+    if (g_gfxPinLive)
+        HUD::SET_TEXT_RENDER_ID(
+            HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID());
+}
+
 void Run() {
     DutyStore dutyStore;
     CivStore civStore;
@@ -2230,10 +2284,20 @@ void Run() {
     SelfTest test;
     uint32_t lastSaveCheck = 0;
     for (;;) {
+        // First act of the frame: pin the script GFX render id
+        // to the main screen (see the pin's block above) so no
+        // draw issued anywhere below can be stamped with the
+        // phone's render target while the phone is up.
+        ScriptGfxRenderIdTick();
         if (HUD::IS_PAUSE_MENU_ACTIVE()) {
             WAIT(100);
             continue;
         }
+        // The play clock (Decision 2): played seconds for the
+        // licence-consequence terms. The pause menu never
+        // reaches this line, and the game timer itself freezes
+        // across loads and the MP transition.
+        PlayClockTick();
         // While LB is held, keep the phone controls away from the game:
         // D-pad Up is the phone button, and LB + Up is the menu combo —
         // the suppression has to be live in the frames before the Up
@@ -2353,6 +2417,31 @@ void Run() {
             SaveStationLog();
         }
         DutyPhoneTick();
+        // The recording prompt pair ("A Start Recording /
+        // Y Turn On Action Replay") never posts while the mod
+        // is loaded (StarkillerVv, 2026-11-14: "Just remove it
+        // from the game when mod is loaded"): the selector's
+        // replay-feed disable flag is re-asserted every frame
+        // on the main tick path — car, on foot, menus open, any
+        // DLS mode — gated only on a live player. The function
+        // itself (dls_mem.cpp) keeps the null-retire behaviour:
+        // a null global pointer retires the leg quietly after
+        // one logged line. This call replaced the 32d63cf0
+        // driving-context call inside DlsTick, whose gating
+        // context was convicted as the reason the pair survived
+        // (see docs/PHONE-DRAW-LEAK-REPORT.md); the D-pad Down
+        // INPUT BLOCK in the car is a separate feature and is
+        // unchanged.
+        {
+            Ped ped = 0;
+            if (PlayerReady(ped)) ReplayPromptSuppress();
+        }
+        DutyTaxiHailTick(); // the taxi hail's on-duty suppression,
+                         // beside the phone's (menu.cpp)
+        DutyCarLockTick(); // the duty car's anti-theft door lock,
+                         // managed on the same cadence (menu.cpp)
+        DutyCarBlipTick(); // the duty car's map mark while the
+                         // officer is on foot (blip variety N3)
         CompuLiteTick(); // the shell: opener + open-state input/draw
                          // (after the phone suppression, so its
                          // D-pad Up read rides the disabled ids)

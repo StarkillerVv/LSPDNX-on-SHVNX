@@ -248,7 +248,15 @@ inline constexpr ClChargeDef kClCharges[kClChargeCount] = {
     {"(F)Fleeing Traffic Stop", 1000, 18, 50, 6, 12, 100, 12, 24, 0},
     {"(F)Fleeing Police Resulting in Inj/Prop Damage or Death", 1000, 18, 0, 60, 180, 0, 12, 24, 100},
     {"(F)Hit and Run (Victim Died)", 1000, 18, 0, 60, 180, 0, 12, 24, 100},
-    {"(F)Hit and Run (Victim Injured)", 1000, 18, 10, 60, 120, 100, 12, 24, 500},
+    // DEVIATION from the pack (his pick 2026-11-14, Decision
+    // 6): the pack carries revokeChance 500 here, which the
+    // consumer clamps to always-revoke; the row carries 100
+    // instead — the normal felony revoke rate (the modal
+    // value among the table's traffic felonies, and the rate
+    // its own sibling "(F)Hit and Run (Victim Died)" carries).
+    // tools/gen_compulite_tables.py applies the same override,
+    // so a regeneration keeps it.
+    {"(F)Hit and Run (Victim Injured)", 1000, 18, 10, 60, 120, 100, 12, 24, 100},
     {"(F)Hit and Run (No Injury)", 1000, 18, 50, 12, 60, 100, 12, 24, 0},
     {"(M)Driving Under the Influence (Alcohol)", 1000, 19, 50, 6, 12, 100, 12, 24, 0},
     {"(F)Driving Under the Influence (Alcohol 2nd Offense)", 1000, 19, 50, 12, 60, 0, 12, 24, 100},
@@ -638,6 +646,23 @@ inline constexpr ClItemDef kClVehItems[kClVehItemCount] = {
 // recorded as (closest by name/tier; DUI - Drugs shares
 // the pack's single DUI citation). The recorded fine is
 // the offence's own — the stop's behaviour is unchanged.
-inline constexpr int32_t kClOffenceCitation[15] = {
-    15, 16, 17, 31, 24, 42, 48, 37, 45, 45, 63, 61, 44, 55, 59};
+// G-D3 (2026-11-14): the table grows with the picker's new
+// Driving While Revoked row (index 13) — it records as
+// citation 44, "DWLS/R With Knowlege (VEH § 14610)", the
+// pack's single suspended/REVOKED citation, the same entry
+// Driving While Suspended (index 12) already files under;
+// the pack carries Revoked separately only as a felony
+// charge ("(F)Driving While License Revoked"), which stays
+// reachable through CompuTeLink's File Charge as before.
+// Fail-to-provide (2026-11-14): the table grows with the
+// picker's appended row (index 16) — it records as citation
+// 45, "Driving under the Influence (VEH § 23153)", the
+// closest DUI-family citation, because the pack carries
+// fail-to-provide ONLY as misdemeanour charge 185
+// ("(M)Failure/Refusing to Provide Blood or Breath
+// Sample"), which stays reachable through CompuTeLink's
+// File Charge as before (the G-D3 Revoked shape).
+inline constexpr int32_t kClOffenceCitation[17] = {
+    15, 16, 17, 31, 24, 42, 48, 37, 45, 45, 63, 61, 44, 44, 55, 59,
+    45};
 

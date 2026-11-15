@@ -100,9 +100,12 @@ enum EventType {
     EV_TICKET = 9,          // a = driver ped, b = persona slot (walk-up citation, phase 3 section 17)
     // Stop The Ped outcomes (phase 3 section 18): a = driver ped,
     // b = result code per event (clean/negative is always 0).
-    EV_BREATHALYZER = 10,   // b: 0 sober (0.00), 1 under the limit, 2 over the limit
+    EV_BREATHALYZER = 10,   // b: 0 sober (0.00), 1 under the limit, 2 over the limit, 3 refused (fail to provide)
     EV_DRUG_SWAB = 11,      // b: 0 negative, 1 positive
-    EV_FRISK = 12,          // b: 0 nothing found, 1 contraband found
+    EV_FRISK = 12,          // b: 0 no contraband in the press's
+                            // haul, 1 contraband found (DECISION 4:
+                            // a haul always turns out items; the
+                            // code speaks of contraband only)
     EV_VEHICLE_SEARCH = 13, // b = area * 2 + found (area 0-4, section 20;
                             // section 18's plain 0/1 result encoding is
                             // superseded — the area is part of the result)

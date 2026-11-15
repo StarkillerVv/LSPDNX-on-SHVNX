@@ -147,6 +147,11 @@ constexpr int32_t kCtrlCharacterWheel = 19,  // INPUT_CHARACTER_WHEEL (D-pad Dow
                   kCtrlReload = 45,          // INPUT_RELOAD (B)
                   kCtrlTalk = 46,            // INPUT_TALK (D-pad Right)
                   kCtrlDetonate = 47;        // INPUT_DETONATE (D-pad Left)
+constexpr int32_t kCtrlContext = 51;         // INPUT_CONTEXT (the context-
+                  // intention button: the taxi hail's press, taxiLauncher.sc's
+                  // "Press ~INPUT_CONTEXT~ to hail a Taxi" TXM_H01 intention;
+                  // id counted in the game's control_mapping.psc from the
+                  // INPUT_TALK=46 anchor this table already carries)
 constexpr int32_t kCtrlThrowGrenade = 58,    // INPUT_THROW_GRENADE (LB tap)
                   kCtrlVehAim = 68,          // INPUT_VEH_AIM (LB, drive-by)
                   kCtrlVehAttack = 69,       // INPUT_VEH_ATTACK (RB, drive-by)
@@ -215,7 +220,7 @@ inline constexpr const char* kStpQuestionNames[3] = {"Licence", "Destination",
 // controls: on this pad the secondary start/stop control reads
 // held while D-pad Down is held, so holding Down to scroll a
 // menu surfaced the prompt with no menu input involved (his
-// photo, 2026-10-19 22:12). The the original build's own menu
+// photo, 2026-10-19 22:12). The original build's own menu
 // capture disabled exactly 288 / 289 / 302 against the same
 // leak (lspdnx/globals.sc, LSPDNX_MENU_CAPTURE_INPUT); the
 // rewrite's capture never carried them. The whole family is
@@ -685,6 +690,7 @@ struct Phase2Natives {
     bool setSiren = false, setInd = false, lightsState = false;
     bool setLights = false, setFullbeam = false; // headlight control
     bool vehIn = false, seatPed = false, inAnyVeh = false;
+    bool inVeh = false; // IS_PED_IN_VEHICLE (a named vehicle)
     bool createVeh = false, groundVeh = false, delVeh = false,
          mission = false, plate = false;
     bool freezePos = false, engineOn = false, doorsLocked = false;
@@ -1166,6 +1172,35 @@ void RecDob(uint32_t seed, int32_t& d, int32_t& m, int32_t& y);
 // always a persona from the can-be-wanted class.
 bool PersonaSeedCarries(uint32_t seed);
 bool PersonaSeedFirearmLicensed(uint32_t seed);
+// Contraband (extended scan X-6, 2026-11-14): the same
+// seed-derivation idiom — a category bitmask (bit 0 drugs,
+// bit 1 illicit goods) present on the carry rate's class of
+// personas (1 in 8), stamped at generation like the firearm
+// traits. The Questions page's over-denial reads it; the
+// frisk and vehicle-search rolls are seeded by it.
+uint32_t PersonaSeedContraband(uint32_t seed);
+// Impairment derivation (extended scan X-1, 2026-11-14): the
+// shipped stop distribution as a pure function of its four
+// draws — a in [0,100): a >= 85 over the limit (8 + overDraw,
+// overDraw in [0,8)), a >= 70 under it (3 + underDraw,
+// underDraw in [0,5)), else sober; drugs = drugDraw < 20.
+// GeneratePersona rolls it once per persona; the boot
+// self-test pins the bracket edges.
+void PersonaImpairFromRolls(int32_t a, int32_t overDraw,
+                            int32_t underDraw, int32_t drugDraw,
+                            int32_t& bac, int32_t& drugs);
+// Fail-to-provide (Traffic Policer, ini FailToProvideChance
+// = 15): the refusal trait's pure gate — a draw in [0,100)
+// under 15 refuses. Rolled once at generation beside the
+// impairment draws; pinned in the boot battery.
+bool PersonaImpairRefuses(int32_t refuseDraw);
+// G-D2 (2026-11-14): the per-person seed mix (pure; defined
+// beside the two derivations above). Generation folds the
+// first-sighting position sum, the ped's model hash and a
+// never-reused generation counter into the seed, so identity
+// is per-person, not per-place.
+uint32_t PersonaSeedMix(uint32_t posSum, uint32_t model,
+                        uint32_t counter);
 
 
 extern bool g_mrpdMpEntered;
@@ -1194,6 +1229,11 @@ float Dist3(const Vector3& a, const Vector3& b);
 void EmsSuggestionText(StrBuf& out);
 bool BlipHandleIsLive(Blip h);
 void ProbeCalloutNatives();
+// The A2 arrest gate's ped-level form (callouts.cpp):
+// true when ped is the live A2 armed single whose engage
+// has not resolved — arrest-claim paths refuse him until
+// a ring (or the Drop verb) resolves the engage.
+bool CalloutPedArrestGated(Ped ped);
 
 Vector3 CalloutOffset(Vector3 a, float heading, float fwd, float side);
 void DrawDispatchBox(float bottom, float w, int32_t rows,
@@ -1224,6 +1264,27 @@ void HeadlightTick();
 
 void ApplyPendingAgency();
 void GeneratePersona(PersonaRec& p);
+// The write-path persona seam (extended scan X-4,
+// 2026-11-14): PersonaEnsureSlot only RESERVES — generation
+// is deferred to the core tick — so a writer that ensures
+// and reads in the same call writes to a record that does
+// not exist yet and the write lands nowhere (first-contact
+// callout flees took no wanted; custody's seed link could
+// silently never land). PersonaEnsureGenerated ensures AND
+// generates synchronously; it is for tick-context WRITE
+// paths only (callout / pursuit / custody writers) — read
+// paths and the API handlers keep the lazy form. Returns
+// the slot, or -1 on a genuine failure (pool full, or the
+// ped no longer exists).
+int32_t PersonaEnsureGenerated(int32_t ped);
+// The impairment setter (extended scan X-1): force a ped's
+// persona alcohol / drug levels — the DUI checkpoint's
+// seeding and the DUI callout variants author impaired
+// drivers through here (Traffic Policer's
+// SetPedAlcoholLevel shape). Ensure-generates first; false
+// when no persona can be had.
+bool PersonaForceImpairment(int32_t ped, int32_t bac,
+                            bool drugs);
 void MrpdIplTick();
 void MrpdWantedTick();
 void SaveStationLog();
@@ -1253,7 +1314,8 @@ bool ContactWindowLive();
 uint32_t& SubAskMask();
 bool& SubBreathDone();
 bool& SubFriskFound();
-int32_t& SubFriskItem();
+int32_t& SubFriskCount();
+int32_t* SubFriskItems();
 bool& SubIdRequested();
 int32_t& SubImpairBac();
 bool& SubImpairDrugs();
@@ -1263,6 +1325,7 @@ uint32_t& SubOffenceMask();
 bool& SubOrderedOut();
 int32_t& SubQuestionIdx();
 bool& SubSwabDone();
+bool& SubTestRefused();
 bool& SubTicketIssued();
 bool& SubVehInsValid();
 bool& SubVehRecRolled();

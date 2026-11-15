@@ -6,6 +6,7 @@
 #include "dls.h"
 #include "menu.h"
 #include "pullover.h"
+#include "doorlock.h"
 #include "custody.h"
 #include "duty.h"
 #include "compulite_tables.h"
@@ -121,11 +122,18 @@ bool& SubBreathDone() {
 bool& SubSwabDone() {
     return g_contact.active ? g_contact.swabDone : g_stop.swabDone;
 }
+bool& SubTestRefused() {
+    return g_contact.active ? g_contact.testRefused
+                            : g_stop.testRefused;
+}
 bool& SubFriskFound() {
     return g_contact.active ? g_contact.friskFound : g_stop.friskFound;
 }
-int32_t& SubFriskItem() {
-    return g_contact.active ? g_contact.friskItem : g_stop.friskItem;
+int32_t& SubFriskCount() {
+    return g_contact.active ? g_contact.friskCount : g_stop.friskCount;
+}
+int32_t* SubFriskItems() {
+    return g_contact.active ? g_contact.friskItems : g_stop.friskItems;
 }
 uint32_t& SubAskMask() {
     return g_contact.active ? g_contact.askMask : g_stop.askMask;
@@ -220,6 +228,12 @@ bool ContactCustodyContext(Ped ped, bool ready) {
     if (!ContactBaseOk(ped, ready)) return false;
     if (!g_contact.ped || !ENTITY::DOES_ENTITY_EXIST(g_contact.ped))
         return false;
+    // The custody resolver's own measure decides for a seated
+    // subject: it reads his VEHICLE (CustodyEntryPos), so a
+    // prisoner seated in the car beside the officer resolves
+    // here exactly as the bind that opened on him did.
+    if (CustodySubjectPed(kWalkupRange) == g_contact.ped)
+        return true;
     const Vector3 pp = ENTITY::GET_ENTITY_COORDS(ped, false);
     const Vector3 dp = ENTITY::GET_ENTITY_COORDS(g_contact.ped, false);
     return StopDist2D(pp, dp) <= kWalkupRange;
@@ -1193,8 +1207,13 @@ void PedMenuFooter(StrBuf& out) {
 // (MenuTick gives the page no dispatch) — page 12's shape,
 // one family over, mirrored verbatim: family 2 membership,
 // the ped context gate, B closes, LB/RB cycle to it.
-constexpr int32_t kPedInfoRows = 7;
-int32_t PedInfoRowCount() { return kPedInfoRows; }
+// X-13: the stop's latched occupants append one row each
+// below the seven (StopReadoutRow's rows 7+).
+constexpr int32_t kPedInfoRows = 7; // the driver readouts;
+// X-13 appends one row per latched occupant of the stop
+int32_t PedInfoRowCount() {
+    return kPedInfoRows + StopOccupantRowCount();
+}
 void PedInfoRow(int32_t row, const char*& label, StrBuf& value) {
     StopReadoutRow(row, label, value);
 }
@@ -1288,6 +1307,28 @@ void PulloverTick() {
     // sequence outlives its stop by design, the aim standoff
     // lives inside one.
     StopScenarioTick(ped, ready, now);
+    // Batch 2 (BF2, B-4): the scenario roll's new trigger —
+    // the roll is pending from the arrival and runs on the
+    // first tick the officer reaches the window on foot
+    // (StopWalkupContext: phase 2, driver seated, officer
+    // on foot within kWalkupRange). The wanted driver flees
+    // in front of the officer, not at the park. A stop that
+    // never gets a walk-up ends unrolled; the roll's own
+    // custody guard clears a pending roll whose driver was
+    // claimed meanwhile.
+    if (s.scenarioPending) {
+        if (CustodyHasEntry(s.driver)) {
+            s.scenarioPending = false;
+        } else if (StopWalkupContext(ped, ready)) {
+            s.scenarioPending = false;
+            (void)StopScenarioRoll();
+        }
+    }
+    // Batch 2 (BF2, B-15/B-5): the walk-back and seize
+    // machines outlive their stop by design — the same
+    // every-phase placement as the scenario machines above.
+    StopWalkBackTick(now);
+    StopSeizeTick(now);
     if (s.phase == 0) {
         // Idle: sticky targeting + the initiation window (LSPDFR's
         // gesture, the original's AUTO_PULLOVER). Context gates, as
@@ -1604,10 +1645,15 @@ void PulloverTick() {
         // while a Custom Pullover driving mode owns the car
         // (follow driving, mimic) — the original's own gate: its
         // stopped glue ran only when neither CP mode was on.
+        // FIX11: also skipped while a red-light run maneuver is
+        // live (s.hornRunUntil) — the hold's speed pin and task
+        // refresh would fight the GO_FORWARD temp action.
         const bool cpDriving =
             (s.cpMode == kCpModeFollow && s.followState == 0) ||
             s.cpMode == kCpModeMimic;
-        if (!cpDriving) {
+        const bool hornRunning =
+            s.hornRunUntil != 0 && now < s.hornRunUntil;
+        if (!cpDriving && !hornRunning) {
             if (g_sn.fwdSpeed)
                 VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
             if (now - s.holdAt >= 2000) {
@@ -1632,15 +1678,76 @@ void PulloverTick() {
                         !CustodyPedBusy(s.driver) &&
                         !StopStandoffActive())
                         TASK::TASK_STAND_STILL(s.driver, 999999);
-                } else if (g_sn.tempAct) {
-                    TASK::TASK_VEHICLE_TEMP_ACTION(s.driver, s.veh,
-                                                   kTempActWait, 10000);
+                    // Batch 2 (BF2, B-5): the ped-form hold
+                    // stand-stills the outed occupants too —
+                    // one stand-still per man on foot, on the
+                    // same cadence. Skipped while the felony
+                    // stop owns the occupants, and for an
+                    // occupant custody already claims.
+                    if (g_sn.standStill && !BackupFelonyActive()) {
+                        for (int32_t i = 0; i < s.occupantCount;
+                             ++i) {
+                            const Ped occ = s.occupantPed[i];
+                            if (!occ ||
+                                !ENTITY::DOES_ENTITY_EXIST(occ))
+                                continue;
+                            if (CustodyHasEntry(occ)) continue;
+                            if (g_p2n.inAnyVeh &&
+                                !PED::IS_PED_IN_ANY_VEHICLE(occ,
+                                                           false))
+                                TASK::TASK_STAND_STILL(occ, 999999);
+                        }
+                    }
+                } else {
+                    // Batch 2 (BF2, B-16): the seated hold
+                    // tasks the driver the way the arrivals do
+                    // now — the seated idle anim first, the
+                    // temp-action wait only when no anim can
+                    // play.
+                    StopSeatedHoldTask(s.driver, s.veh);
+                    // Batch 2 (BF2, B-5): the hold refreshes
+                    // each still-seated latched passenger's
+                    // wait on the same 2 s cadence. Skipped
+                    // while the felony stop owns the occupants,
+                    // and for an occupant custody claims.
+                    if (g_sn.tempAct && !BackupFelonyActive()) {
+                        for (int32_t i = 0; i < s.occupantCount;
+                             ++i) {
+                            const Ped occ = s.occupantPed[i];
+                            if (!occ ||
+                                !ENTITY::DOES_ENTITY_EXIST(occ))
+                                continue;
+                            if (CustodyHasEntry(occ)) continue;
+                            if (g_p2n.inAnyVeh &&
+                                PED::IS_PED_IN_ANY_VEHICLE(occ,
+                                                           false))
+                                TASK::TASK_VEHICLE_TEMP_ACTION(
+                                    occ, s.veh, kTempActWait, 10000);
+                        }
+                    }
                 }
             }
         }
         if (ready && playerDist > kStopAbandonStopped) {
-            StopEnd(kStopAbandoned);
-            return;
+            // EXTFIX-B6: judge a mimic stop on the distance
+            // AFTER the CP tick — its catch-up (StopCpTick,
+            // above) may have closed the separation this very
+            // frame, and the tick-top measurement predates the
+            // relocation. A mimic car still beyond the distance
+            // after the catch-up attempt abandons exactly as
+            // shipped; every other mode keeps the tick-top
+            // measurement untouched.
+            if (s.cpMode == kCpModeMimic) {
+                const Vector3 pp2 =
+                    ENTITY::GET_ENTITY_COORDS(ped, false);
+                const Vector3 vp2 =
+                    ENTITY::GET_ENTITY_COORDS(s.veh, false);
+                playerDist = StopDist2D(pp2, vp2);
+            }
+            if (playerDist > kStopAbandonStopped) {
+                StopEnd(kStopAbandoned);
+                return;
+            }
         }
     }
     // The order-out menu switch (section 27, StarkillerVv
@@ -1688,7 +1795,7 @@ void PulloverTick() {
 //   - LSPDFR 0.4.9 core (the decomp corpus): NO offence or
 //     citation table exists in it — its Persona carries only a
 //     Citations count. Nothing to take.
-//   - The original LSPDNX: a citation is a flat $150
+//   - The original the original LSPDNX: a citation is a flat $150
 //     with no offences at all (LSPDNX_TRAFFIC_ISSUE_TICKET takes
 //     a bare amount; its radar lock and ped ticket both use
 //     150). That $150 is the scale anchor for the fines below.
@@ -1724,12 +1831,34 @@ void StopRollVehRecord() {
     // rows say "No vehicle" instead of reading them.)
     const Vehicle v = SubjectVeh();
     if (!v) return;
-    if (RecVehicleAdoptFor(v, SubVehInsValid(), SubVehRegValid()))
+    if (RecVehicleAdoptFor(v, SubVehInsValid(), SubVehRegValid())) {
+        // G-D1 stop binding (the rebind point the derivation
+        // sweep named): a record created before this driver was
+        // bound — ALPR or computer first contact on the parked
+        // car — moves onto him here, ALPR state migrating
+        // first. The paperwork truth above is untouched.
+        char plate[16];
+        if (VehPlateOf(v, plate, 16))
+            VehRecBindSlotPersona(
+                VehRecFindFor(
+                    plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v))),
+                SubjectPersona(), true);
         return;
+    }
     if (!g_sn.randomInt) return;
     SubVehInsValid() = MISC::GET_RANDOM_INT_IN_RANGE(0, 100) >= 15;
     SubVehRegValid() = MISC::GET_RANDOM_INT_IN_RANGE(0, 100) >= 10;
     RecVehiclePublishFor(v, SubVehInsValid(), SubVehRegValid());
+    // The publish just created the record (the adopt above
+    // missed): the same stop binding, on the fresh record.
+    {
+        char plate[16];
+        if (VehPlateOf(v, plate, 16))
+            VehRecBindSlotPersona(
+                VehRecFindFor(
+                    plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v))),
+                SubjectPersona(), true);
+    }
 }
 
 // How an offence becomes known. Asserted offences are the
@@ -1745,6 +1874,8 @@ enum OffenceEvidence : int32_t {
     kOffLicence = 3,      // the persona's licence state (ID in)
     kOffInsurance = 4,    // the vehicle record (ID in)
     kOffRegistration = 5, // the vehicle record (ID in)
+    kOffFailToProvide = 6, // this stop's breath attempt was
+                           // refused (the persona's trait)
 };
 
 struct OffenceDef {
@@ -1771,30 +1902,112 @@ constexpr OffenceDef kOffences[] = {
     {"DUI - Alcohol", "dui-alcohol", 750, kOffDuiAlcohol, -1, -1},
     {"DUI - Drugs", "dui-drugs", 750, kOffDuiDrugs, -1, -1},
     // Licence states (api.h PF_LICENSE): 0 None and 1 Unlicensed
-    // both mean he has no licence to drive on.
+    // both mean he has no licence to drive on. State 5 (Revoked)
+    // is the court's own write (RecProcessCase) and the readout
+    // renders it — G-D3 (2026-11-14): it was the one state the
+    // picker could never detect, so a revoked driver could
+    // never be charged; its row sits with the licence states,
+    // priced above Suspended as the heaviest of them (the
+    // dataset carries it as a felony charge, revokeChance 100;
+    // the citation it files is the pack's DWLS/R — see
+    // kClOffenceCitation).
     {"Driving Unlicensed", "unlicensed", 300, kOffLicence, 1, 0},
     {"Expired Licence", "expired-licence", 150, kOffLicence, 2, -1},
     {"Driving While Suspended", "suspended", 500, kOffLicence, 4, -1},
+    {"Driving While Revoked", "revoked", 750, kOffLicence, 5, -1},
     {"No Insurance", "no-insurance", 400, kOffInsurance, -1, -1},
     {"Expired Registration", "expired-reg", 150, kOffRegistration, -1, -1},
+    // Fail-to-provide (his pick 2026-11-14, Traffic
+    // Policer's offence): detected when this encounter's
+    // breath attempt was refused. Appended LAST so every
+    // shipped offence id (the journal value, the mask bit)
+    // keeps its number. Priced at the dataset's own $1000 —
+    // the pack carries the offence as misdemeanour CHARGE
+    // 185, "(M)Failure/Refusing to Provide Blood or Breath
+    // Sample"; the picker's currency is citations and the
+    // citation table carries no fail-to-provide entry, so
+    // the row files under the DUI citation 45 (the G-D3
+    // Revoked shape) and the charge itself stays reachable
+    // through CompuTeLink's File Charge.
+    {"Fail to Provide Sample", "fail-provide", 1000, kOffFailToProvide, -1, -1},
 };
 constexpr int32_t kOffenceCount =
     int32_t(sizeof(kOffences) / sizeof(kOffences[0]));
 constexpr int32_t kOffUnlicensed = 10; // the two-state licence row
 
+// The licence leg's match, pure (G-D3): a licence state
+// detects the row whose licenseA names it, or licenseB when
+// the row carries a second state (the Unlicensed row's
+// {1, 0}). Factored out of StopOffenceDetected so the boot
+// battery can pin the whole state space — generation writes
+// {2, 3, 4}, the court writes 5, ALPR migration can land
+// 0/1 on a driver — against the table itself.
+bool OffenceLicenceMatch(const OffenceDef& o, int32_t license) {
+    return license == o.licenseA ||
+           (o.licenseB >= 0 && license == o.licenseB);
+}
+// The offence table's boot pin (G-D3): the picker covers
+// every licence state the world can present — above all 5
+// (Revoked), the court's write, which no row detected
+// before this pin's row existed — each licence row detects
+// exactly its own states, and the Revoked row files under
+// the pack's DWLS/R citation (kClOffenceCitation 44, the
+// suspended/revoked citation — the same entry Suspended
+// files under, the pack's own grouping).
+bool StopOffencesSelfTest() {
+    if (kOffenceCount != 17) return false;
+    // Fail-to-provide (2026-11-14): the appended row carries
+    // its own evidence kind and files under the DUI citation
+    // (the citation table has no fail-to-provide entry; the
+    // pack's own entry is charge 185 — see the row's note).
+    {
+        const int32_t ftp = kOffenceCount - 1;
+        if (kOffences[ftp].evidence != kOffFailToProvide)
+            return false;
+        if (kClOffenceCitation[ftp] != 45) return false;
+        if (kOffences[ftp].fine != 1000) return false;
+    }
+    int32_t revoked = -1;
+    for (int32_t i = 0; i < kOffenceCount; ++i)
+        if (kOffences[i].evidence == kOffLicence &&
+            kOffences[i].licenseA == 5)
+            revoked = i;
+    if (revoked < 0) return false;
+    if (!OffenceLicenceMatch(kOffences[revoked], 5)) return false;
+    if (OffenceLicenceMatch(kOffences[revoked], 4)) return false;
+    if (kClOffenceCitation[revoked] != 44) return false;
+    // The neighbouring rows keep their exact states: no other
+    // licence row may claim 5, and the shipped pairs stand.
+    for (int32_t i = 0; i < kOffenceCount; ++i) {
+        if (i == revoked || kOffences[i].evidence != kOffLicence)
+            continue;
+        if (OffenceLicenceMatch(kOffences[i], 5)) return false;
+    }
+    if (!OffenceLicenceMatch(kOffences[kOffUnlicensed], 0) ||
+        !OffenceLicenceMatch(kOffences[kOffUnlicensed], 1) ||
+        OffenceLicenceMatch(kOffences[kOffUnlicensed], 5))
+        return false;
+    return true;
+}
+
 bool StopOffenceDetected(int32_t id) {
     const OffenceDef& o = kOffences[id];
     switch (o.evidence) {
         case kOffDuiAlcohol:
-            return SubBreathDone() && SubImpairBac() >= 8;
+            // A refused attempt produced NO reading — the
+            // DUI row may not detect off a level the officer
+            // never obtained; the refusal has its own row.
+            return SubBreathDone() && !SubTestRefused() &&
+                   SubImpairBac() >= 8;
+        case kOffFailToProvide:
+            return SubTestRefused();
         case kOffDuiDrugs:
             return SubSwabDone() && SubImpairDrugs();
         case kOffLicence: {
             if (!SubIdRequested()) return false;
             const PersonaRec* p = SubjectPersona();
             if (!p || !p->ready) return false;
-            return p->license == o.licenseA ||
-                   (o.licenseB >= 0 && p->license == o.licenseB);
+            return OffenceLicenceMatch(o, p->license);
         }
         case kOffInsurance:
             return SubIdRequested() && SubVehRecRolled() &&
@@ -2151,6 +2364,12 @@ VehPageBind g_vehBind;
 // is frozen, so the memory lives here, officer-side, like
 // MarkerPlace; eight cars is a session's worth of roadside
 // searches, recycled oldest-first.
+// X-9 (extended scan P4 F-2, 2026-11-14): this is the ONE
+// vehicle-search memory now — a coupled (in-stop) search
+// writes through to it on every mark, and StopBegin seeds
+// the stop's fields from it, so a car's standalone and
+// in-stop encounters share one searched/found truth
+// instead of rolling independently at the boundary.
 struct VehSearchMem {
     char plate[16];
     uint32_t searched;
@@ -2244,7 +2463,9 @@ constexpr const char* kSearchAreaLog[kSearchAreaCount] = {
 // search still feeds the stop — vehFoundMask is the Questions
 // page's contraband truth); standalone, the binding's working
 // copy, written through to the car's session memory on every
-// mark.
+// mark. Coupled marks write through to the same memory too,
+// and the stop's fields were seeded from it at StopBegin
+// (X-9) — one memory, both directions.
 uint32_t VehSearchedMask() {
     return VehBindCoupled() ? g_stop.vehSearchedMask
                             : g_vehBind.searchedMask;
@@ -2257,6 +2478,38 @@ int32_t VehAreaItemAt(int32_t area) {
     return VehBindCoupled() ? g_stop.vehAreaItem[area]
                             : g_vehBind.areaItem[area];
 }
+// Find-or-allocate the memory slot for a plate: a plate
+// already known keeps its slot; a new plate takes an empty
+// slot or recycles the oldest, zeroed and stamped. This is
+// the memory's ONE allocation path, called only from
+// VehSearchMark (both branches) — the construction the
+// reverse pass verified (allocation inside the mark, a
+// stored index never written under a different plate: a
+// binding's memSlot is reset at every bind, and a mark
+// only ever runs under its own binding).
+int32_t VehSearchMemSlotFor(const char* plate) {
+    int32_t slot = -1, oldest = 0;
+    for (int32_t i = 0; i < kVehSearchMemCap; ++i) {
+        VehSearchMem& m = g_vehSearchMem[i];
+        if (m.plate[0] && PlateEq(m.plate, plate)) return i;
+        if (!m.plate[0]) { slot = i; break; }
+        if (m.usedAt < g_vehSearchMem[oldest].usedAt)
+            oldest = i;
+    }
+    if (slot < 0) slot = oldest; // full: recycle the oldest
+    VehSearchMem& m = g_vehSearchMem[slot];
+    m.searched = 0;
+    m.found = 0;
+    for (int32_t a = 0; a < 5; ++a) m.item[a] = 0;
+    int32_t i = 0;
+    while (plate[i] && i < 15) {
+        m.plate[i] = plate[i];
+        ++i;
+    }
+    m.plate[i] = '\0';
+    m.usedAt = MISC::GET_GAME_TIMER();
+    return slot;
+}
 void VehSearchMark(int32_t area, bool found, int32_t item) {
     const uint32_t bit = 1u << area;
     if (VehBindCoupled()) {
@@ -2264,6 +2517,25 @@ void VehSearchMark(int32_t area, bool found, int32_t item) {
         if (found) {
             g_stop.vehFoundMask |= bit;
             g_stop.vehAreaItem[area] = item;
+        }
+        // X-9 write-through: the coupled mark ALSO lands
+        // in the plate memory, whole. The stop's fields
+        // were seeded from that memory at StopBegin, so
+        // the stop's state is the memory's state plus this
+        // stop's marks — writing it back loses nothing,
+        // and the next encounter (either kind) inherits it.
+        char plate[16];
+        plate[0] = '\0';
+        if (VehPlateOf(g_stop.veh, plate,
+                       int32_t(sizeof(plate))) &&
+            plate[0]) {
+            VehSearchMem& m =
+                g_vehSearchMem[VehSearchMemSlotFor(plate)];
+            m.searched = g_stop.vehSearchedMask;
+            m.found = g_stop.vehFoundMask;
+            for (int32_t a = 0; a < 5; ++a)
+                m.item[a] = g_stop.vehAreaItem[a];
+            m.usedAt = MISC::GET_GAME_TIMER();
         }
         return;
     }
@@ -2273,33 +2545,51 @@ void VehSearchMark(int32_t area, bool found, int32_t item) {
         g_vehBind.areaItem[area] = item;
     }
     if (!g_vehBind.plate[0]) return; // no key, no memory
-    if (g_vehBind.memSlot < 0) {
-        int32_t slot = -1, oldest = 0;
-        for (int32_t i = 0; i < kVehSearchMemCap; ++i) {
-            if (!g_vehSearchMem[i].plate[0]) { slot = i; break; }
-            if (g_vehSearchMem[i].usedAt <
-                g_vehSearchMem[oldest].usedAt)
-                oldest = i;
-        }
-        if (slot < 0) slot = oldest; // full: recycle the oldest
-        VehSearchMem& m = g_vehSearchMem[slot];
-        m.plate[0] = '\0';
-        m.searched = 0;
-        m.found = 0;
-        for (int32_t a = 0; a < 5; ++a) m.item[a] = 0;
-        int32_t i = 0;
-        while (g_vehBind.plate[i] && i < 15) {
-            m.plate[i] = g_vehBind.plate[i];
-            ++i;
-        }
-        m.plate[i] = '\0';
-        g_vehBind.memSlot = slot;
-    }
+    if (g_vehBind.memSlot < 0)
+        g_vehBind.memSlot = VehSearchMemSlotFor(g_vehBind.plate);
     VehSearchMem& m = g_vehSearchMem[g_vehBind.memSlot];
     m.searched = g_vehBind.searchedMask;
     m.found = g_vehBind.foundMask;
     m.item[area] = g_vehBind.areaItem[area];
     m.usedAt = MISC::GET_GAME_TIMER();
+}
+// X-9's read half: StopBegin seeds the stop's search
+// fields from the plate memory (declared in pullover.h).
+// A pure read — no allocation, no usedAt touch.
+void VehSearchMemSeedStop() {
+    Pullover& s = g_stop;
+    if (!s.veh) return;
+    char plate[16];
+    plate[0] = '\0';
+    if (!VehPlateOf(s.veh, plate, int32_t(sizeof(plate))) ||
+        !plate[0])
+        return;
+    for (int32_t i = 0; i < kVehSearchMemCap; ++i) {
+        const VehSearchMem& m = g_vehSearchMem[i];
+        if (m.plate[0] && PlateEq(m.plate, plate)) {
+            s.vehSearchedMask = m.searched;
+            s.vehFoundMask = m.found;
+            for (int32_t a = 0; a < 5; ++a)
+                s.vehAreaItem[a] = m.item[a];
+            return;
+        }
+    }
+}
+// X-6 (extended scan, 2026-11-14): whose contraband seeds a
+// Vehicle-page search — the coupled stop's driver, or the
+// standalone car's seated driver when he has a resolved
+// persona. No driver (or no persona), no seed: the shipped
+// flat rate stands.
+bool VehSearchDriverContraband() {
+    PersonaRec* p = nullptr;
+    if (VehBindCoupled()) {
+        p = StopDriverPersona();
+    } else if (g_vehBind.veh && g_p2n.seatPed) {
+        const Ped drv = VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+            g_vehBind.veh, -1, false);
+        if (drv) p = FindPersona(int32_t(drv));
+    }
+    return p && p->ready && p->contraband != 0;
 }
 void StopSearchArea(int32_t area) {
     Pullover& s = g_stop;
@@ -2323,8 +2613,13 @@ void StopSearchArea(int32_t area) {
     }
     bool found = false;
     int32_t item = 0;
+    // X-6: seeded by the driver's contraband truth — 50% per
+    // compartment when he carries, the shipped 20% when not.
+    const int32_t findPct = VehSearchDriverContraband()
+                                ? kSearchFindPctSeeded
+                                : kSearchFindPct;
     if (g_sn.randomInt &&
-        MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < kSearchFindPct) {
+        MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < findPct) {
         found = true;
         item = MISC::GET_RANDOM_INT_IN_RANGE(0, kClVehDrawCount);
     }
@@ -2376,9 +2671,33 @@ constexpr int32_t kSvcDriveTimeoutMs = 120000; // absolute enroute
                                                // watchdog judges)
 constexpr int32_t kSvcPauseMs = 2500;         // the loading pause
 constexpr int32_t kSvcDepartMs = 40000;       // depart release cap
-constexpr float kSvcSpawnBack = 70.0f;  // spawn behind the car
+constexpr float kSvcSpawnBack = 70.0f;  // the offset fallback's
+                                        // spawn distance
 constexpr float kSvcArriveDist = 9.0f;  // en route -> pause
 constexpr float kSvcDespawnDist = 130.0f;
+// The service drive mode (2026-11-14, the tow pass): the
+// shipped kFollowFootFlags (DF_StopForCars | DF_StopForPeds,
+// nothing else) makes the truck WAIT behind whatever blocks
+// its lane instead of steering around it — the transport
+// machine's convicted inching class, whose fix (kPtxDriveMode
+// in custody.cpp) added the same two bits. The service drive
+// adds DF_SteerAroundStationaryCars (8) and
+// DF_SteerAroundObjects (32) (dev_ng commands_vehicle.sch
+// DRIVINGMODE); PC's tow drives with its DriveAround flags
+// set (Arrest Manager's driveToEntity).
+constexpr int32_t kSvcDriveMode = kFollowFootFlags | 8 | 32;
+// The spawn solve's bands (2026-11-14, PC's GetSpawnPoint
+// discipline — Arrest Manager's SceneManager): candidate
+// street nodes are sampled on a ring around the target car
+// and must land inside the distance band, on the car's own
+// level (the Z band is what keeps a deck above the car from
+// passing), and clear of the officer.
+constexpr float kSvcSpawnRingM = 65.0f;  // sample ring radius
+constexpr float kSvcSpawnMinM = 40.0f;   // node band, near edge
+constexpr float kSvcSpawnMaxM = 95.0f;   // node band, far edge
+constexpr float kSvcSpawnLevelM = 4.0f;  // |dz| band: spawn solve
+                                         // and the relocate pick
+constexpr float kSvcArriveLevelM = 3.5f; // |dz| band, arrival
 // The arrival watchdog (2026-10-20, the transport machine's
 // pattern and numbers): the enroute leg is judged on distance
 // progress, not a flat clock — beating the best-so-far by
@@ -2388,15 +2707,22 @@ constexpr float kSvcDespawnDist = 130.0f;
 // the tow in place (register G-14).
 constexpr int32_t kSvcStuckMs = 18000;  // no-progress window
 constexpr float kSvcProgressM = 5.0f;   // progress that restarts it
-constexpr int32_t kSvcMaxReloc = 2;     // node relocates, then fallback
+constexpr int32_t kSvcMaxReloc = 1;     // node repositions before
+                                        // the close placement
 constexpr float kSvcNodeMaxM = 25.0f;   // a node farther than this
                                         // from the car is no node
 // The G-14 watchdog constants, pinned exactly (K-03, 2026-10-20):
 // the no-progress window, the progress that restarts it, the
 // relocate budget, and the 120 s absolute enroute backstop.
+// Amended 2026-11-14 (the tow pass, StarkillerVv's order): the
+// relocate budget is 1 — one node reposition, then the close
+// placement at the car (PC's ladder), then the loud
+// unreachable failure; the G-14 ladder's last resort, an
+// in-place completion that deleted the car and claimed the
+// tow, is removed.
 bool SvcPinsSelfTest() {
     return kSvcStuckMs == 18000 && kSvcProgressM == 5.0f &&
-           kSvcMaxReloc == 2 && kSvcDriveTimeoutMs == 120000;
+           kSvcMaxReloc == 1 && kSvcDriveTimeoutMs == 120000;
 }
 // The service object: officer-side machinery like MarkerPlace,
 // NOT stop state — the handover ends the stop through StopEnd
@@ -2430,6 +2756,10 @@ void StopServiceRelease() {
     g_svc.driver = 0;
 }
 void StopServiceReset() {
+    // Blip variety N1: the responder's mark never outlives the
+    // call — every exit funnels through this reset, so its
+    // removal here is the failsafe behind the handover's own.
+    StopRemoveBlip(g_svc.blip);
     g_svc.stage = kSvcNone;
     g_svc.kind = 0;
     g_svc.model = 0;
@@ -2474,10 +2804,27 @@ void StopServiceFail() {
     StopServiceReset();
     Notify("Service unavailable");
 }
-// The handover: after the pause beside the car (or, as the
-// last resort after the arrival watchdog's relocates are
-// spent, a stuck responder completing in place rather than
-// soft-locking the stop), the responder takes the car. The
+// The unreachable outcome (2026-11-14, the tow pass): the
+// responder had its reposition and its close placement and
+// still never arrived. PC never fakes this — Arrest Manager
+// tells the player the car can't be reached and cancels. So:
+// a named line in the log, a plain answer in the feed, the
+// truck released, the service slot freed, and the target car
+// LEFT WHERE IT STANDS (the shipped ladder deleted it in
+// place and reported a tow that never happened).
+void StopServiceUnreachable() {
+    StopServiceLog("fail reason=unreachable");
+    Notify(g_svc.kind == 1 ? "Tow truck couldn't reach the vehicle"
+                           : "Insurance couldn't reach the vehicle");
+    StopServiceRelease();
+    StopServiceReset();
+}
+// The handover: after the pause beside the car, the
+// responder takes the car. (The watchdog's spent ladder used
+// to complete here in place; since the 2026-11-14 tow pass
+// that outcome is StopServiceUnreachable — a loud failure —
+// and this function runs only on a real arrival, so its
+// `arrived` argument is always true.) The
 // TOW take is a real attach: ATTACH_VEHICLE_TO_TOW_TRUCK
 // verifies in dev_ng (commands_vehicle.sch:3465,
 // 0xad0c529621854370) AND MG ships a call site — its tow-hook
@@ -2486,15 +2833,18 @@ void StopServiceFail() {
 // its hook, bone -1 and MG's offset, exactly as shipped. The
 // INSURANCE take stays a delete-in-place — "loaded": the
 // verified call site is a tow hook, and a flatbed load is not
-// that native's shipped use. The timeout path also deletes in
-// place (the responder never arrived; there is nothing beside
-// the car to hook it to). If the attach probe is missing the
-// tow falls back to the same delete. The stop ends with the
+// that native's shipped use. If the attach probe is missing
+// the tow falls back to the same delete. The stop ends with the
 // service's reason; the stop's driver is released on foot by
 // StopEnd's normal teardown (which also marks the stop car
 // no-longer-needed, so an attached car is the game's to clean
 // up with its truck).
 void StopServiceHandover(bool arrived) {
+    // Blip variety N1: the mark's span is the run in — request
+    // to arrival. The handover is the arrival; the mark
+    // retires here (the reset's removal is the failsafe for
+    // every path that never arrives).
+    StopRemoveBlip(g_svc.blip);
     const int32_t kind = g_svc.kind;
     const Vehicle car = g_svc.target; // captured at request: a
                                       // coupled StopEnd zeroes the
@@ -2506,12 +2856,42 @@ void StopServiceHandover(bool arrived) {
     // reason (the checkpoint's DUI tow arrives here); a
     // standalone handover just takes the car — there is no stop
     // to end.
+    // Batch 2 (BF2, B-5): the seize/wander half — the car's
+    // latched occupants get out and wander where it was
+    // seized (PC's Tasks.Wander on a seized vehicle). Armed
+    // BEFORE the coupled StopEnd zeroes the latched set, on
+    // the service's own target car; a standalone handover
+    // arms nothing (no stop, no latched occupants).
+    StopSeizeWander(car);
     if (g_svc.coupled)
         StopEnd(kind == 1 ? kStopTowed : kStopInsured);
     bool attached = false;
     if (kind == 1 && arrived && g_sn.attachTow && car &&
         ENTITY::DOES_ENTITY_EXIST(car) && truck &&
         ENTITY::DOES_ENTITY_EXIST(truck)) {
+        // PC's hook discipline, copied (Arrest Manager's
+        // VehicleManager::towVehicle — the working tow): the
+        // game command behind the attach checks no geometry
+        // at all (commands_vehicle.cpp, CommandAttachVehicle-
+        // ToTowTruck: it finds the tow-arm gadget and attaches
+        // from wherever the car sits), so the caller stages
+        // the car — PC sets it 7 m behind the truck with its
+        // heading aligned to the truck's, and only then
+        // attaches. The shipped code attached from wherever
+        // the truck stopped inside the 9 m arrival radius,
+        // with the car at whatever angle it was parked at.
+        if (g_sn.offset) {
+            const Vector3 hook =
+                ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+                    truck, MakeVec(0.0f, -7.0f, 0.0f));
+            ENTITY::SET_ENTITY_COORDS(car, hook, false, false,
+                                      false, true);
+            if (g_sn.setHeading)
+                ENTITY::SET_ENTITY_HEADING(
+                    car, ENTITY::GET_ENTITY_HEADING(truck));
+            if (g_p2n.groundVeh)
+                VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(car, 5.0f);
+        }
         // MG's shipped arguments, verbatim: bone -1 (the hook),
         // offset (0.0, -1.5, 0.0) behind it.
         VEHICLE::ATTACH_VEHICLE_TO_TOW_TRUCK(
@@ -2544,6 +2924,31 @@ bool VehDriverSeated(Vehicle veh) {
     if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv)) return false;
     return PED::IS_PED_IN_ANY_VEHICLE(drv, false);
 }
+// The coupled service gate's own question (2026-11-14 fix):
+// is the man this stop / contact is about still inside THE
+// CAR BEING TAKEN? The shipped gate asked StopDriverOut —
+// "not in ANY vehicle" — so a driver arrested and placed in
+// the back of the PATROL car failed it forever: the tow of
+// HIS car refused with "order the driver out first" while he
+// sat in custody behind the officer (his 2026-11-14 run,
+// seed 281). The service takes the car, not the man; a man
+// seated anywhere else — the patrol car's back seat above
+// all — is out of the target as far as the service cares.
+// The test is IS_PED_IN_VEHICLE against the target itself
+// (dev_ng commands_ped.sch:3248, 0xf6f5d18ef8eab859; SDK
+// natives.h:15432; game commands_ped.cpp:464 + registration
+// :13618) — a per-vehicle read, never the sticky
+// GET_VEHICLE_PED_IS_IN. A driver genuinely sitting in his
+// own car still refuses, unchanged. Probe miss: the shipped
+// StopDriverOut test stands (the conservative reading).
+bool StopServiceDriverOutOf(Vehicle target) {
+    const Ped man = g_contact.active ? g_contact.ped : g_stop.driver;
+    if (!man || !ENTITY::DOES_ENTITY_EXIST(man)) return true;
+    if (!target || !ENTITY::DOES_ENTITY_EXIST(target)) return true;
+    ProbePhase2Natives();
+    if (!g_p2n.inVeh) return StopDriverOut();
+    return !PED::IS_PED_IN_VEHICLE(man, target, false);
+}
 void StopServiceRequestFor(int32_t kind, Vehicle target,
                            bool coupled) {
     if (g_svc.stage != kSvcNone) {
@@ -2555,10 +2960,14 @@ void StopServiceRequestFor(int32_t kind, Vehicle target,
         return;
     }
     if (coupled) {
-        // The shipped driver-out gate: the service takes the
-        // car, not the man (the checkpoint's DUI tow arrives
-        // with the driver ordered out and custody-claimed).
-        if (!StopDriverOut()) {
+        // The driver-out gate: the service takes the car, not
+        // the man (the checkpoint's DUI tow arrives with the
+        // driver ordered out and custody-claimed). The test is
+        // against the TARGET car (StopServiceDriverOutOf): a
+        // driver placed in the patrol car's back seat is out
+        // of his own car and the service runs — the shipped
+        // any-vehicle form of this gate refused that tow.
+        if (!StopServiceDriverOutOf(target)) {
             Notify(kind == 1 ? "Tow - order the driver out first"
                              : "Insurance - order the driver out "
                                 "first");
@@ -2667,12 +3076,21 @@ void StopServiceRelocate(int32_t now, bool fallback) {
     if (!fallback && g_sn.nodeHead) {
         Vector3 node;
         float nh = 0.0f;
+        // The level band (2026-11-14, the tow pass): a node on
+        // the deck above the car is within 25 m on the map and
+        // a level away in the world — it is no node for this
+        // car. PC's close-spawn solve rejects on the same
+        // |dz| test.
         if (PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
                 tp, &node, &nh, 1, 3.0f, 0.0f) &&
             StopDist2D(node, tp) <= kSvcNodeMaxM) {
-            sp = node;
-            sh = nh;
-            placed = true;
+            float ndz = node.z - tp.z;
+            if (ndz < 0.0f) ndz = -ndz;
+            if (ndz <= kSvcSpawnLevelM) {
+                sp = node;
+                sh = nh;
+                placed = true;
+            }
         }
     }
     if (!placed) {
@@ -2702,9 +3120,94 @@ void StopServiceRelocate(int32_t now, bool fallback) {
     if (g_sn.driveToCoord)
         TASK::TASK_VEHICLE_DRIVE_TO_COORD(
             g_svc.driver, truck, dp, 13.0f, 0, g_svc.model,
-            kFollowFootFlags, 2.0f, 4.0f);
+            kSvcDriveMode, 2.0f, 4.0f);
     g_svc.wdBest = StopDist2D(sp, dp);
     g_svc.wdAt = now;
+}
+// The spawn solve (2026-11-14, the tow pass — PC's discipline
+// copied from Arrest Manager's SceneManager::GetSpawnPoint
+// and its acceptance loop): the responder spawns ON A STREET
+// NODE at drive-in distance from the target car, never from a
+// raw offset in the car's own frame. PC samples street
+// positions around the target and accepts one only when the
+// straight-line distance is past its spawn band's near edge
+// (its SceneManagementSpawnDistance − 15), the road travel
+// distance is sane, and the node heading faces the job; its
+// close-spawn fallback rejects any point more than 3 m off
+// the car's level. The shipped spawn — an offset 70 m behind
+// the car in the car's frame, ground-snapped, no road, level
+// or clearance test anywhere, and the car's own position as
+// the probe-miss fallback — put the truck on top of a parked
+// callout car (StarkillerVv's 2026-11-14 run: "spawned right
+// over it") and left it no sane approach.
+// The solve, in order:
+//   0 — a vehicle node sampled on the kSvcSpawnRingM ring
+//       around the car (8 bearings), inside the distance band
+//       [kSvcSpawnMinM, kSvcSpawnMaxM], within the level band,
+//       and at least 15 m from the officer when his position
+//       is known. First passing node wins; its heading is the
+//       road's own.
+//   1 — the node nearest the car itself, if it stands at
+//       least 15 m clear of the car, on its level, and at
+//       least 10 m from the officer (a car beside a quiet
+//       street still gets a road spawn).
+//   2 — the shipped offset point (node deserts, probe miss):
+//       70 m behind the car in its frame, target heading.
+int32_t StopServiceSpawnSolve(Vehicle tgt, Ped ped, bool ready,
+                              Vector3& outPos, float& outHeading) {
+    const Vector3 tp = ENTITY::GET_ENTITY_COORDS(tgt, false);
+    if (g_sn.nodeHead) {
+        const float kHalfPi = 1.57079633f;
+        for (int32_t b = 0; b < 8; ++b) {
+            const float ang = float(b) * (kHalfPi * 0.5f);
+            const Vector3 probe = MakeVec(
+                tp.x + DoorSin(ang) * kSvcSpawnRingM,
+                tp.y + DoorCos(ang) * kSvcSpawnRingM, tp.z);
+            Vector3 node;
+            float nh = 0.0f;
+            if (!PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+                    probe, &node, &nh, 1, 3.0f, 0.0f))
+                continue;
+            const float d = StopDist2D(node, tp);
+            if (d < kSvcSpawnMinM || d > kSvcSpawnMaxM) continue;
+            float dz = node.z - tp.z;
+            if (dz < 0.0f) dz = -dz;
+            if (dz > kSvcSpawnLevelM) continue;
+            if (ready && ped) {
+                const Vector3 op =
+                    ENTITY::GET_ENTITY_COORDS(ped, false);
+                if (StopDist2D(node, op) < 15.0f) continue;
+            }
+            outPos = node;
+            outHeading = nh;
+            return 0;
+        }
+        Vector3 node;
+        float nh = 0.0f;
+        if (PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+                tp, &node, &nh, 1, 3.0f, 0.0f)) {
+            float dz = node.z - tp.z;
+            if (dz < 0.0f) dz = -dz;
+            bool ok = StopDist2D(node, tp) >= 15.0f &&
+                      dz <= kSvcSpawnLevelM;
+            if (ok && ready && ped) {
+                const Vector3 op =
+                    ENTITY::GET_ENTITY_COORDS(ped, false);
+                ok = StopDist2D(node, op) >= 10.0f;
+            }
+            if (ok) {
+                outPos = node;
+                outHeading = nh;
+                return 1;
+            }
+        }
+    }
+    outPos = g_sn.offset
+        ? ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
+              tgt, MakeVec(0.0f, -kSvcSpawnBack, 0.0f))
+        : tp;
+    outHeading = ENTITY::GET_ENTITY_HEADING(tgt);
+    return 2;
 }
 void StopServiceTick(Ped ped, bool ready, int32_t now) {
     ProbeStopNatives();
@@ -2725,9 +3228,10 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
             }
             return;
         }
-        // Spawn ~70 m behind the target car, on the ground,
-        // facing its way — far enough to drive in, near enough
-        // to find the road point by the car's own frame.
+        // Spawn on the road, solved around the target car
+        // (StopServiceSpawnSolve — the PC discipline): a real
+        // vehicle node at drive-in distance, on the car's own
+        // level, clear of the car and the officer.
         if (!tgt || !ENTITY::DOES_ENTITY_EXIST(tgt)) {
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_svc.model);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kSvcDriverModel);
@@ -2735,13 +3239,14 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
             StopServiceReset();
             return;
         }
-        const Vector3 sp =
-            g_sn.offset
-                ? ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
-                      tgt, MakeVec(0.0f, -kSvcSpawnBack, 0.0f))
-                : ENTITY::GET_ENTITY_COORDS(tgt, false);
+        Vector3 sp;
+        float sHeading = 0.0f;
+        const int32_t spawnBranch =
+            StopServiceSpawnSolve(tgt, ped, ready, sp, sHeading);
         float gz = sp.z;
-        if (g_sn.groundZ) {
+        if (spawnBranch == 2 && g_sn.groundZ) {
+            // Only the offset fallback keeps the shipped
+            // ground snap; a node's z is already road level.
             float t = 0.0f;
             if (MISC::GET_GROUND_Z_FOR_3D_COORD(
                     MakeVec(sp.x, sp.y, sp.z + 5.0f), &t, false,
@@ -2749,8 +3254,8 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
                 gz = t;
         }
         Vehicle nv = VEHICLE::CREATE_VEHICLE(
-            g_svc.model, MakeVec(sp.x, sp.y, gz),
-            ENTITY::GET_ENTITY_HEADING(tgt), false, false, false);
+            g_svc.model, MakeVec(sp.x, sp.y, gz), sHeading, false,
+            false, false);
         STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(g_svc.model);
         if (!nv) {
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kSvcDriverModel);
@@ -2772,6 +3277,20 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
         g_svc.driver = drv;
         if (g_p2n.mission)
             ENTITY::SET_ENTITY_AS_MISSION_ENTITY(drv, true, true);
+        // Blip variety N1 (2026-11-14): the responder drives in
+        // under its trade icon — the tow truck (68) in orange
+        // for a tow, in white for the insurance carrier — from
+        // here to the handover.
+        if (g_sn.blipAdd) {
+            g_svc.blip = HUD::ADD_BLIP_FOR_ENTITY(nv);
+            if (g_svc.blip) {
+                BlipGraveyardForget(g_svc.blip);
+                BlipSetSprite(g_svc.blip, 68); // TOW_TRUCK
+                if (g_sn.blipColour)
+                    HUD::SET_BLIP_COLOUR(g_svc.blip,
+                                         g_svc.kind == 1 ? 51 : 4);
+            }
+        }
         if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(drv, true);
         if (g_sn.blockEvents)
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(drv, true);
@@ -2785,13 +3304,17 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
         g_svc.destZ = dp.z;
         if (g_sn.driveToCoord)
             TASK::TASK_VEHICLE_DRIVE_TO_COORD(
-                drv, nv, dp, 13.0f, 0, g_svc.model, kFollowFootFlags,
+                drv, nv, dp, 13.0f, 0, g_svc.model, kSvcDriveMode,
                 2.0f, 4.0f);
         g_svc.stage = kSvcEnroute;
         g_svc.at = now;
         g_svc.wdBest = StopDist2D(sp, dp);
         g_svc.wdAt = now;
         g_svc.reloc = 0;
+        StopServiceLog(spawnBranch == 0
+                           ? "spawn=node"
+                           : (spawnBranch == 1 ? "spawn=node-near"
+                                               : "spawn=offset"));
         StopServiceLog("stage=enroute");
         return;
     }
@@ -2824,16 +3347,27 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
         const Vector3 vp = ENTITY::GET_ENTITY_COORDS(g_svc.veh, false);
         const float d = StopDist2D(
             vp, MakeVec(g_svc.destX, g_svc.destY, g_svc.destZ));
-        if (d <= kSvcArriveDist) {
+        // Arrival is judged with a level band, not on the map
+        // alone (2026-11-14, the tow pass — PC's parking phase
+        // tests |dz| the same way): a truck on the deck above
+        // the car is inside 9 m in 2D and a level away in the
+        // world; the shipped 2D-only test called that arrived
+        // and attached across the levels.
+        float dzv = vp.z - g_svc.destZ;
+        if (dzv < 0.0f) dzv = -dzv;
+        if (d <= kSvcArriveDist && dzv <= kSvcArriveLevelM) {
             if (g_sn.fwdSpeed)
                 VEHICLE::SET_VEHICLE_FORWARD_SPEED(g_svc.veh, 0.0f);
             g_svc.stage = kSvcPause;
             g_svc.at = now;
+            StopServiceLog("stage=pause");
         } else if (now - g_svc.at > kSvcDriveTimeoutMs) {
             // The absolute backstop: the watchdog below does
             // the real judging; this only fires if a leg
-            // somehow outlives every window.
-            StopServiceHandover(false); // in place, no lock
+            // somehow outlives every window. The shipped
+            // backstop FAKE-COMPLETED here (the car deleted in
+            // place, a tow claimed); it fails loud now.
+            StopServiceUnreachable();
         } else if (d < g_svc.wdBest - kSvcProgressM) {
             // Material progress: the window restarts. A truck
             // closing slowly in traffic never trips the
@@ -2848,10 +3382,13 @@ void StopServiceTick(Ped ped, bool ready, int32_t now) {
                 ++g_svc.reloc;
                 StopServiceRelocate(now, true);
             } else {
-                // Placed at the car itself and still stuck:
-                // the shipped last resort — complete in place
-                // rather than soft-lock the call forever.
-                StopServiceHandover(false); // in place, no lock
+                // The ladder is spent — a fresh node and the
+                // close placement both failed to arrive (PC's
+                // two reposition steps). The shipped last
+                // resort completed in place here and claimed a
+                // tow that never happened; the call now fails
+                // loud and leaves the car where it stands.
+                StopServiceUnreachable();
             }
         }
         return;
@@ -2903,7 +3440,10 @@ bool VehBoundTicketed() {
     char plate[16];
     plate[0] = '\0';
     if (!VehPlateOf(v, plate, int32_t(sizeof(plate)))) return false;
-    const int32_t slot = VehRecFind(plate);
+    // G-D4: the bound car's OWN record (plate + its model) —
+    // a plate-twin's ticketed state must not light this row.
+    const int32_t slot =
+        VehRecFindFor(plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)));
     return slot >= 0 && g_vehRecs[slot].vehTicketed;
 }
 // Parking Ticket (VST-09, option A — auto-pick): one press
@@ -2948,8 +3488,19 @@ void VehParkingTicket() {
         StopLogCp("ticket=parking windshield noplate");
         return;
     }
-    VehRec& rec = g_vehRecs[VehRecSlotFor(
-        plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)))];
+    // G-D4: existed / the record are about THIS car (plate +
+    // model) — a same-plate record for another model neither
+    // suppresses this car's creation binding nor lends it a
+    // ticketed state.
+    const uint32_t vehModel = uint32_t(ENTITY::GET_ENTITY_MODEL(v));
+    const bool existed = VehRecFindFor(plate, vehModel) >= 0;
+    const int32_t vslot = VehRecSlotFor(plate, vehModel);
+    // G-D1 creation binding: a record first created here for a
+    // car with a seated driver files on that driver-as-owner
+    // (unless stolen); an existing record keeps its owner —
+    // the stop binding is the only rebind point.
+    if (!existed) VehRecBindSlotVehicleDriver(vslot, v, false);
+    VehRec& rec = g_vehRecs[vslot];
     if (rec.vehTicketed) {
         Notify("You have already given that vehicle a parking ticket");
         return;
@@ -3093,7 +3644,8 @@ void StopVehicleTick(Ped ped, bool ready) {
             const bool pedPage = g_stopRightArmPed;
             g_stopRightArmAt = 0;
             g_stopRightArmVeh = 0;
-            if (pedPage && StopPedContext(ped, ready)) {
+            if (pedPage && (StopPedContext(ped, ready) ||
+                            StopSeatedCustodyContext(ped, ready))) {
                 g_menu.open = true;
                 g_menu.page = 4;
                 g_menu.row = 0;
@@ -3140,7 +3692,52 @@ Vehicle StopVehicleCandidate(Ped ped) {
     if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) return 0;
     if (g_svc.stage != kSvcNone && v == g_svc.veh) return 0;
     const Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, false);
-    if (StopDist2D(pp, vp) > kPedRange) return 0;
+    if (StopDist2D(pp, vp) <= kPedRange) return v;
+    // The long-vehicle band (2026-11-14, his report: after
+    // the Money Truck pursuit, at the Stockade, "no menu
+    // open"): the centre measure above is the refusal — a
+    // Stockade's centre sits ~3.4 m from its rear bumper,
+    // beyond kPedRange, so an officer standing at the rear
+    // half of ANY vehicle longer than ~6 m is outside the
+    // zone however close to its body he stands, the probe
+    // (4.0 m) finds the truck and the verify refuses it,
+    // and neither the solo arm nor a driver contact can
+    // ever bind it there. (No ownership residue is
+    // involved: the solo path reads no callout/pursuit
+    // state, and the contact exclusions — CalloutVehOwned
+    // on the zeroed scene, PursuitVehOwned on the closed
+    // g_pu — both clear at their endings.) The band: within
+    // 1.0 m of the vehicle's own box — GET_MODEL_DIMENSIONS,
+    // the backup park-point idiom, model x = right / y =
+    // forward about the box centre — also counts as beside
+    // it. The centre test stands untouched, so every car
+    // the zone already serves behaves exactly as shipped;
+    // the band adds only the body of a long vehicle (and a
+    // hand's breadth at a short car's caps).
+    ProbePhase2Natives();
+    if (!g_p2n.modelDims) return 0;
+    Vector3 mn, mx;
+    MISC::GET_MODEL_DIMENSIONS(
+        uint32_t(ENTITY::GET_ENTITY_MODEL(v)), &mn, &mx);
+    const float hx = (mx.x - mn.x) * 0.5f;
+    const float hy = (mx.y - mn.y) * 0.5f;
+    if (hx <= 0.0f || hy <= 0.0f) return 0;
+    const float cox = (mn.x + mx.x) * 0.5f;
+    const float coy = (mn.y + mx.y) * 0.5f;
+    const float hRad = ENTITY::GET_ENTITY_HEADING(v) *
+                       0.017453292f;
+    const float fx = DoorSin(hRad), fy = DoorCos(hRad);
+    const float rx = fy, ry = -fx; // the right axis
+    const float cxp = vp.x + rx * cox + fx * coy;
+    const float cyp = vp.y + ry * cox + fy * coy;
+    const float dx = pp.x - cxp, dy = pp.y - cyp;
+    const float along = dx * fx + dy * fy;
+    const float across = dx * rx + dy * ry;
+    const float ax = (along < 0.0f ? -along : along) - hy;
+    const float ay = (across < 0.0f ? -across : across) - hx;
+    const float ox = ax > 0.0f ? ax : 0.0f;
+    const float oy = ay > 0.0f ? ay : 0.0f;
+    if (ox * ox + oy * oy > 1.0f) return 0; // > 1.0 m off the box
     return v;
 }
 bool StopVehicleSoloContext(Ped ped, bool ready, Vehicle& out) {
@@ -3216,7 +3813,8 @@ void StopVehicleSoloTick(Ped ped, bool ready) {
     // the stop's two plain contexts first (their ticks fire
     // later this same frame and must see the press untouched),
     // then the named Right owners DoorLock already yields over.
-    if (StopWalkupContext(ped, ready) || StopPedContext(ped, ready))
+    if (StopWalkupContext(ped, ready) || StopPedContext(ped, ready) ||
+        StopSeatedCustodyContext(ped, ready))
         return;
     if (DutyPointHolds() || GaragePromptHolds() || CustodyHolds() ||
         CalloutHolds() || ChkPromptHolds())
@@ -3231,7 +3829,12 @@ void StopVehicleSoloTick(Ped ped, bool ready) {
 void StopPedTick(Ped ped, bool ready) {
     if (g_menu.open || CompShellOpen() || g_place.active ||
         FleetTestActive()) return;
-    if (!StopPedContext(ped, ready)) return;
+    // The opener fires on the standing context OR the
+    // seated-custody context (the driver placed in the patrol
+    // car: the page opens so its Custody row can be reached —
+    // the standing-only rows keep their own context gates).
+    if (!StopPedContext(ped, ready) &&
+        !StopSeatedCustodyContext(ped, ready)) return;
     CornerHintPost("~INPUT_FRONTEND_RIGHT~ Speak with driver");
     if (StopPadJust(kCtrlRight)) {
         // The vehicle-menu zone defers this press into the
@@ -3265,7 +3868,10 @@ void StopPedTick(Ped ped, bool ready) {
 // (its own menu, below) — so this page is back to its flat 10
 // rows in every phase, and the stop has two End Stop doors
 // (this page's row 9 and the Traffic Stop page's Let Go).
-constexpr int32_t kPulloverMenuRows = 10;
+constexpr int32_t kPulloverMenuRows = 6; // FIX11: the four
+// Behaviour knobs are dead (Follow Dist. / Follow Style /
+// Mimic Side / Reposition) — the PC shape has no knob for
+// any of them; End Stop moves 9 -> 5.
 int32_t PulloverMenuRowCount() { return kPulloverMenuRows; }
 void PulloverMenuRow(int32_t row, const char*& label, StrBuf& value) {
     switch (row) {
@@ -3308,7 +3914,7 @@ void PulloverMenuRow(int32_t row, const char*& label, StrBuf& value) {
         }
         case 2:
             label = "Follow";
-            value.Add(!g_sn.followTask && !g_sn.driveToCoord
+            value.Add(!g_sn.driveToCoord
                           ? "Unavailable"
                           : g_stop.cpMode == kCpModeFollow ? "On"
                                                             : "Off");
@@ -3326,23 +3932,6 @@ void PulloverMenuRow(int32_t row, const char*& label, StrBuf& value) {
                                                      : "Place");
             break;
         case 5:
-            label = "Follow Dist.";
-            value.Num(CpFollowDistValue());
-            value.Add(" m");
-            break;
-        case 6:
-            label = "Follow Style";
-            value.Add(CpFollowStyleName());
-            break;
-        case 7:
-            label = "Mimic Side";
-            value.Add(CpMimicLeft() ? "Left" : "Right");
-            break;
-        case 8:
-            label = "Reposition";
-            value.Add(CpReposBehind() ? "Behind Me" : "New Spot");
-            break;
-        case 9:
             label = "End Stop";
             value.Add("Let go");
             break;
@@ -3355,29 +3944,16 @@ void PulloverMenuActivateRow(int32_t row) {
         case 2: StopCpSetFollow(g_stop.cpMode != kCpModeFollow); break;
         case 3: StopCpSetMimic(g_stop.cpMode != kCpModeMimic); break;
         case 4: StopPlaceBegin(); break;
-        case 9: StopEnd(kStopLetGo); break;
+        case 5: StopEnd(kStopLetGo); break;
         default: break;
     }
 }
 void PulloverMenuAdjustRow(int32_t row, int32_t dir) {
+    (void)dir; // FIX11: the knob rows are deleted; only the
+               // Follow/Mimic toggles remain, and they ignore dir.
     switch (row) {
         case 2: StopCpSetFollow(g_stop.cpMode != kCpModeFollow); break;
         case 3: StopCpSetMimic(g_stop.cpMode != kCpModeMimic); break;
-        case 5:
-            if (g_cpStore)
-                g_cpStore->SetDist((CpFollowDistIdx() + dir + 3) % 3);
-            break;
-        case 6:
-            if (g_cpStore)
-                g_cpStore->SetStyle((CpFollowStyleIdx() + dir + 3) % 3);
-            break;
-        case 7:
-            if (g_cpStore) g_cpStore->SetSide(CpMimicLeft() ? 0 : 1);
-            break;
-        case 8:
-            if (g_cpStore)
-                g_cpStore->SetRepos(CpReposBehind() ? 0 : 1);
-            break;
         default:
             break;
     }
@@ -3390,8 +3966,8 @@ void PulloverMenuFooter(StrBuf& out) {
     else if (g_stop.cpMode == kCpModeMarker)
         out.Add("Suspect parks at the marked position");
     else if (g_stop.phase == 2)
-        out.Add("Driver stopped - hold horn to reposition, End Stop "
-                "releases");
+        out.Add("Driver stopped - hold horn at a red light to make "
+                "him run it, End Stop releases");
     else
         out.Add("Vehicle is pulling over");
 }
@@ -3561,9 +4137,13 @@ void TrafficStopMenuFooter(StrBuf& out) {
 // Citations / Times Stopped / Insurance / Registration, all
 // behind the same stop-scoped "Not requested" reveal. Read-
 // only: no activate, no adjust (MenuTick gives the page no
-// dispatch).
-constexpr int32_t kTrafficStopInfoRows = 7;
-int32_t TrafficStopInfoRowCount() { return kTrafficStopInfoRows; }
+// dispatch). X-13: the stop's latched occupants append one
+// row each below the seven (StopReadoutRow's rows 7+).
+constexpr int32_t kTrafficStopInfoRows = 7; // the driver
+// readouts; X-13 appends one row per latched occupant
+int32_t TrafficStopInfoRowCount() {
+    return kTrafficStopInfoRows + StopOccupantRowCount();
+}
 void TrafficStopInfoRow(int32_t row, const char*& label, StrBuf& value) {
     StopReadoutRow(row, label, value);
 }

@@ -158,7 +158,8 @@ open, the game never sees the bumpers, D-pad, A or B.
   it was never promoted as-is — the line continued through v0.9.3
   to the v0.9.4 release. Current work is the PC-parity fix queue:
   the pursuit, custody and traffic gaps ranked against LSPDFR 0.4.9
-  and its addon set.
+  and its addon set — now shipped as **v0.9.5** with the
+  callout-behaviour fixes 1–14.
 
 ## Repository structure
 
@@ -205,7 +206,7 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 > installing.
 
 The easy way is the release's **full package**
-(`LSPDNX-v0.9.4-full.zip` on the v0.9.4 release page): extract it and
+(`LSPDNX-v0.9.5-full.zip` on the v0.9.5 release page): extract it and
 merge the `atmosphere/` and `switch/` folders onto the root of the
 SD card. It contains the LSPDNX plugin, the glyphs and the siren
 pack below, laid out in place. (SirenEditor is not in the package —

@@ -136,6 +136,18 @@ static bool PersonaSetApplies(Ped ped, int32_t field, int32_t value) {
                value;
 }
 
+// Behaviour fix 5: string equality for the presentation
+// anim table's boot pins (the battery compares the pure
+// table's dict / clip outputs against the cited pairs).
+static bool CoAnimStrEq(const char* a, const char* b) {
+    if (!a || !b) return a == b;
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
 void SelfTest::Step() {
         switch (stage) {
             case 0: {
@@ -871,7 +883,10 @@ void SelfTest::Step() {
                 // offence table itself lives below the self-test;
                 // the generator asserted the mapped names).
                 bool clMapOk = true;
-                for (int32_t i = 0; i < 15; ++i) {
+                for (int32_t i = 0;
+                     i < int32_t(sizeof(kClOffenceCitation) /
+                                 sizeof(kClOffenceCitation[0]));
+                     ++i) {
                     const int32_t idx = kClOffenceCitation[i];
                     if (idx < 0 || idx >= kClCitationCount ||
                         kClCitations[idx].fine <= 0)
@@ -1491,6 +1506,13 @@ void SelfTest::Step() {
                        StopTicketClassify(3, 0) == kStopTicketNone &&
                        StopTicketClassify(1, 1) == kStopTicketAll &&
                        StopTicketClassify(1, 0) == kStopTicketNone);
+                // G-D3 (2026-11-14): the offence picker's
+                // licence-state coverage — the court's Revoked
+                // state (5) is detectable by exactly its own
+                // row and files under the pack's DWLS/R
+                // citation; the shipped rows' states are
+                // unchanged (the pure table pin in ped_menus).
+                Check2(StopOffencesSelfTest());
                 // Flee/compliance replacement (2026-10-30):
                 // ScenarioClassify is the pure half of the
                 // scenario resolution — conditions in, outcome
@@ -1563,13 +1585,547 @@ void SelfTest::Step() {
                 // (both residues: 77 % 8 = 5, 77 % 11 = 0) is
                 // the unlicensed carrier, and a non-carrier
                 // holds no licence whatever his class.
+                // X-14 residue (2026-11-14), pinned on the
+                // same traits: CalloutOpenCarryHitClause is
+                // the pure half of the Open Carry verb's
+                // failed branch — trait values and the
+                // subject's own wanted flag in, clause
+                // decision out: the records-hit clause fires
+                // only for an unlicensed carrier who is
+                // himself wanted; an unlicensed carrier who
+                // is not wanted fails on the permit alone; a
+                // licensed carrier and a non-carrier never
+                // carry the clause whatever the wanted flag
+                // says. The (carries, unlicensed, wanted)
+                // cell is the clause's only home.
+                const char* fxDict = nullptr;
+                const char* fxClip = nullptr;
+                int32_t fxFlags = 0;
                 Check2(PersonaSeedCarries(5) &&
                        !PersonaSeedCarries(6) &&
                        !PersonaSeedCarries(0) &&
                        PersonaSeedFirearmLicensed(5) &&
                        PersonaSeedCarries(77) &&
                        !PersonaSeedFirearmLicensed(77) &&
-                       !PersonaSeedFirearmLicensed(6));
+                       !PersonaSeedFirearmLicensed(6) &&
+                       CalloutOpenCarryHitClause(true, false,
+                                                 true) &&
+                       !CalloutOpenCarryHitClause(true, false,
+                                                  false) &&
+                       !CalloutOpenCarryHitClause(true, true,
+                                                  true) &&
+                       !CalloutOpenCarryHitClause(true, true,
+                                                  false) &&
+                       !CalloutOpenCarryHitClause(false, false,
+                                                  true) &&
+                       !CalloutOpenCarryHitClause(false, false,
+                                                  false) &&
+                       !CalloutOpenCarryHitClause(false, true,
+                                                  true) &&
+                       !CalloutOpenCarryHitClause(false, true,
+                                                  false) &&
+                       // A/B box + shared lifetime
+                       // (2026-11-14): the rect function
+                       // reproduces both of his photo cases
+                       // from the composed lines alone —
+                       // the one-line-RP card (Suspicious
+                       // Parked Car: left 0.066, width
+                       // 0.149, bottom 0.750) and the
+                       // two-line-RP card (K9 Backup
+                       // Required: width 0.1455, bottom
+                       // 0.766) — and the duration seams
+                       // carry the game's own formulas
+                       // (MESSAGETEXT 13000 + 25/char,
+                       // TICKER 10000 + 25/char), with the
+                       // TU multiplier realising the one
+                       // shared lifetime on a real body
+                       // length (the K9 offer's 164 chars:
+                       // natural 17100 ms -> 17500 ms).
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .x > 0.0645f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .x < 0.0675f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .w > 0.1475f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .w < 0.1505f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .top > 0.7485f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .top < 0.7515f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: K9 Backup Required",
+                           "Skid Row - Code 3",
+                           "RP: unit requests K9 for a "
+                           "vehicle search")
+                               .w > 0.1440f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: K9 Backup Required",
+                           "Skid Row - Code 3",
+                           "RP: unit requests K9 for a "
+                           "vehicle search")
+                               .w < 0.1470f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: K9 Backup Required",
+                           "Skid Row - Code 3",
+                           "RP: unit requests K9 for a "
+                           "vehicle search")
+                               .top > 0.7645f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: K9 Backup Required",
+                           "Skid Row - Code 3",
+                           "RP: unit requests K9 for a "
+                           "vehicle search")
+                               .top < 0.7675f &&
+                       CalloutFeedMessageTextMs(150) == 16750 &&
+                       CalloutFeedTickerMs(159) == 13975 &&
+                       CalloutOfferTimeMultiplier(164) *
+                               17100.0f >
+                           17499.0f &&
+                       CalloutOfferTimeMultiplier(164) *
+                               17100.0f <
+                           17501.0f &&
+                       // A2 behaviour fix 1 (2026-11-14):
+                       // the armed single's rings + arrest
+                       // gate, pure halves — the flee
+                       // situation fires only inside 15 m on
+                       // foot; combat only inside 8.5 m;
+                       // surrender only inside 10 m; a
+                       // vehicle approach fires nothing at
+                       // any distance; an unrolled scene
+                       // never fires. The gate stands at
+                       // stage 0 for every rolled situation
+                       // and lifts on each of the three
+                       // resolutions (stages 1/2/3); it
+                       // never stands for an unrolled scene.
+                       CalloutA2RingAction(kA2SitFlee, 14.9f,
+                                           true) ==
+                           kA2RingFlee &&
+                       CalloutA2RingAction(kA2SitFlee, 15.0f,
+                                           true) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitFlee, 5.0f,
+                                           false) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitCombat, 8.4f,
+                                           true) ==
+                           kA2RingCombat &&
+                       CalloutA2RingAction(kA2SitCombat, 8.5f,
+                                           true) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitCombat, 5.0f,
+                                           false) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitSurrender,
+                                           9.9f, true) ==
+                           kA2RingSurrender &&
+                       CalloutA2RingAction(kA2SitSurrender,
+                                           10.0f, true) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitSurrender,
+                                           5.0f, false) ==
+                           kA2RingNone &&
+                       CalloutA2RingAction(kA2SitNone, 1.0f,
+                                           true) ==
+                           kA2RingNone &&
+                       CalloutA2ArrestGated(kA2SitSurrender,
+                                            0) &&
+                       CalloutA2ArrestGated(kA2SitFlee, 0) &&
+                       CalloutA2ArrestGated(kA2SitCombat, 0) &&
+                       !CalloutA2ArrestGated(kA2SitSurrender,
+                                             1) &&
+                       !CalloutA2ArrestGated(kA2SitFlee, 2) &&
+                       !CalloutA2ArrestGated(kA2SitCombat, 3) &&
+                       !CalloutA2ArrestGated(kA2SitNone, 0) &&
+                       // A2 behaviour fix 3 (2026-11-14):
+                       // the pair situations keep the shipped
+                       // weights at plan time — Fight (v3/v4)
+                       // 60 break-up / 40 brawl; Shots Fired
+                       // (v2) 40 shootout / 30 flee / 30
+                       // freeze; any other variant rolls no
+                       // pair situation. The brawling pair's
+                       // second act: 60 break up / 20 scatter
+                       // / 20 turn.
+                       CalloutA2PairSituationFor(3, 59) ==
+                           kA2PairSitBreakup &&
+                       CalloutA2PairSituationFor(3, 60) ==
+                           kA2PairSitBrawl &&
+                       CalloutA2PairSituationFor(4, 0) ==
+                           kA2PairSitBreakup &&
+                       CalloutA2PairSituationFor(4, 99) ==
+                           kA2PairSitBrawl &&
+                       CalloutA2PairSituationFor(2, 39) ==
+                           kA2PairSitShootout &&
+                       CalloutA2PairSituationFor(2, 40) ==
+                           kA2PairSitFlee &&
+                       CalloutA2PairSituationFor(2, 69) ==
+                           kA2PairSitFlee &&
+                       CalloutA2PairSituationFor(2, 70) ==
+                           kA2PairSitFreeze &&
+                       CalloutA2PairSituationFor(0, 50) ==
+                           kA2PairSitNone &&
+                       CalloutA2PairSituationFor(7, 50) ==
+                           kA2PairSitNone &&
+                       CalloutA2PairSecondAct(59) ==
+                           kA2PairActBreakup &&
+                       CalloutA2PairSecondAct(60) ==
+                           kA2PairActScatter &&
+                       CalloutA2PairSecondAct(79) ==
+                           kA2PairActScatter &&
+                       CalloutA2PairSecondAct(80) ==
+                           kA2PairActTurn &&
+                       CalloutA2PairSecondAct(99) ==
+                           kA2PairActTurn &&
+                       // A6 behaviour fix 4 (2026-11-14):
+                       // the Warrant For Arrest roll is
+                       // StarkillerVv's flee-heavy table
+                       // (D7: 55 run / 25 give up / 20
+                       // fight), boundaries pinned; the
+                       // warrant gate stands only for the
+                       // flee / combat draws and only while
+                       // the borrowed engage is unresolved
+                       // (stages 0/1) — the surrender draw
+                       // is never gated, and Check ID's
+                       // stages (2 comply / 3 fled) open
+                       // the gate whatever the roll was.
+                       CalloutA6WarrantSituationFor(0) ==
+                           kA2SitFlee &&
+                       CalloutA6WarrantSituationFor(54) ==
+                           kA2SitFlee &&
+                       CalloutA6WarrantSituationFor(55) ==
+                           kA2SitSurrender &&
+                       CalloutA6WarrantSituationFor(79) ==
+                           kA2SitSurrender &&
+                       CalloutA6WarrantSituationFor(80) ==
+                           kA2SitCombat &&
+                       CalloutA6WarrantSituationFor(99) ==
+                           kA2SitCombat &&
+                       CalloutA6WarrantGated(kA2SitFlee, 0) &&
+                       CalloutA6WarrantGated(kA2SitFlee, 1) &&
+                       CalloutA6WarrantGated(kA2SitCombat, 0) &&
+                       CalloutA6WarrantGated(kA2SitCombat, 1) &&
+                       !CalloutA6WarrantGated(kA2SitFlee, 2) &&
+                       !CalloutA6WarrantGated(kA2SitCombat, 3) &&
+                       !CalloutA6WarrantGated(kA2SitSurrender,
+                                              0) &&
+                       !CalloutA6WarrantGated(kA2SitSurrender,
+                                              1) &&
+                       !CalloutA6WarrantGated(kA2SitNone, 0) &&
+                       !CalloutA6WarrantGated(kA2SitNone, 1) &&
+                       // Behaviour fix 5 (2026-11-14): the
+                       // presentation anim table — every
+                       // kind resolves to its cited dict /
+                       // clip pair and its flags; the argue
+                       // and work kinds pick their clip by
+                       // iparam; non-presentation kinds
+                       // resolve to nothing (the executor
+                       // plans no anim for them).
+                       CalloutFxAnimFor(kCoFxArgueAnim, 0,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(
+                           fxDict,
+                           "oddjobs@assassinate@hotel@") &&
+                       CoAnimStrEq(fxClip, "idle_a") &&
+                       fxFlags == 1 &&
+                       CalloutFxAnimFor(kCoFxArgueAnim, 1,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(fxClip, "argue_b") &&
+                       CalloutFxAnimFor(kCoFxDrunkAnim, 0,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(fxDict,
+                                   "random@drunk_driver_1") &&
+                       CoAnimStrEq(fxClip, "drunk_idle") &&
+                       fxFlags == 1 &&
+                       CalloutFxAnimFor(kCoFxSleepAnim, 0,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(
+                           fxDict,
+                           "amb@world_human_sunbathe@female@back@base") &&
+                       CoAnimStrEq(fxClip, "base") &&
+                       fxFlags == 1 &&
+                       CalloutFxAnimFor(kCoFxWoundedAnim, 0,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(fxDict, "missfra2") &&
+                       CoAnimStrEq(fxClip, "lamar_base_idle") &&
+                       fxFlags == (1 | 262144) &&
+                       CalloutFxAnimFor(kCoFxWorkAnim, 0,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(
+                           fxDict,
+                           "amb@world_human_clipboard@male@idle_a") &&
+                       CoAnimStrEq(fxClip, "idle_a") &&
+                       fxFlags == 1 &&
+                       CalloutFxAnimFor(kCoFxWorkAnim, 1,
+                                        fxDict, fxClip,
+                                        fxFlags) &&
+                       CoAnimStrEq(fxDict,
+                                   "missheist_agency2aig_1") &&
+                       CoAnimStrEq(fxClip, "direct_traffic_c") &&
+                       !CalloutFxAnimFor(kCoFxWanderPed, 0,
+                                         fxDict, fxClip,
+                                         fxFlags) &&
+                       !CalloutFxAnimFor(kCoFxVandalAnim, 0,
+                                         fxDict, fxClip,
+                                         fxFlags) &&
+                       // Behaviour fix 6 (2026-11-14): the
+                       // spawn-placement classes (D2) — the
+                       // classifier mirrors the planner's
+                       // own branches: pure on-foot scenes
+                       // resolve to the road edge, mixed
+                       // scenes split (peds to the edge,
+                       // vehicles stay on the node), vehicle
+                       // scenes / stop tableaux / sheet
+                       // scenes keep the node; the
+                       // acceptance window keeps a resolved
+                       // point out of the lane (>= 2 m from
+                       // the node) and at the scene (<= 14 m,
+                       // within 4 m of the node's height),
+                       // boundaries pinned.
+                       CalloutSpotEdgeClass(kCoArchA1, 0, 1,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA1, 0, 2,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA1, 1, 12,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA1, 1, 3,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA1, 1, 14,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA1, 1, 15,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA1, 2, 17,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA1, 3, 0,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA1, 4, 4,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA1, 5, 19,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA1, 6, 20,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA1, 7, 88,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA2, 0, 24,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA2, 1, 27,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA2, 5, 29,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA2, 7, 82,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA2, 8, 91,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA2, 90, 92,
+                                            0) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 0, 49,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA6, 0, 50,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 1, 51,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA6, 1, 61,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA6, 1, 62,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA6, 2, 52,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA6, 3, 53,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 4, 55,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA6, 6, 57,
+                                            -1) ==
+                           kCoSpotMixed &&
+                       CalloutSpotEdgeClass(kCoArchA6, 7, 58,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA6, 8, 59,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 17, 78,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 22, 87,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA6, 90, 93,
+                                            1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA7, 1, 64,
+                                            -1) ==
+                           kCoSpotFoot &&
+                       CalloutSpotEdgeClass(kCoArchA7, 0, 63,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA3, 3, 90,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA4, 0, 34,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA5, 0, 43,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       CalloutSpotEdgeClass(kCoArchA8, 0, 67,
+                                            -1) ==
+                           kCoSpotKeep &&
+                       !CalloutEdgeAccept(0.0f, 0.0f, 0.0f) &&
+                       !CalloutEdgeAccept(1.9f, 0.0f, 0.0f) &&
+                       CalloutEdgeAccept(2.0f, 0.0f, 0.0f) &&
+                       CalloutEdgeAccept(0.0f, 14.0f, 0.0f) &&
+                       !CalloutEdgeAccept(0.0f, 14.1f, 0.0f) &&
+                       CalloutEdgeAccept(5.0f, 0.0f, 4.0f) &&
+                       !CalloutEdgeAccept(5.0f, 0.0f, 4.1f) &&
+                       !CalloutEdgeAccept(5.0f, 0.0f, -4.1f) &&
+                       // Behaviour fix 7 (2026-11-14, D3 +
+                       // D4): the cruising classification and
+                       // speeds, pure — the chase family (A6
+                       // v9–16, A4 v9–11) cruises at 18, the
+                       // parked pair (A4 v4/v8) at 10, A6
+                       // v17 is NOT reclassed (it already
+                       // rolls via stage 21), and nothing
+                       // outside the set cruises. The flee
+                       // mark's band: stages 21/22 always, a
+                       // stage-0 scene only while its cruise
+                       // stands, never stage 20 (the pursuit
+                       // owns the mark there).
+                       CalloutCruisesAtSpawn(kCoArchA6, 9) &&
+                       CalloutCruisesAtSpawn(kCoArchA6, 12) &&
+                       CalloutCruisesAtSpawn(kCoArchA6, 16) &&
+                       !CalloutCruisesAtSpawn(kCoArchA6, 17) &&
+                       !CalloutCruisesAtSpawn(kCoArchA6, 0) &&
+                       !CalloutCruisesAtSpawn(kCoArchA6, 22) &&
+                       CalloutCruisesAtSpawn(kCoArchA4, 9) &&
+                       CalloutCruisesAtSpawn(kCoArchA4, 10) &&
+                       CalloutCruisesAtSpawn(kCoArchA4, 11) &&
+                       CalloutCruisesAtSpawn(kCoArchA4, 4) &&
+                       CalloutCruisesAtSpawn(kCoArchA4, 8) &&
+                       !CalloutCruisesAtSpawn(kCoArchA4, 0) &&
+                       !CalloutCruisesAtSpawn(kCoArchA4, 3) &&
+                       !CalloutCruisesAtSpawn(kCoArchA4, 5) &&
+                       !CalloutCruisesAtSpawn(kCoArchA1, 0) &&
+                       !CalloutCruisesAtSpawn(kCoArchA2, 0) &&
+                       !CalloutCruisesAtSpawn(kCoArchA7, 0) &&
+                       CalloutCruiseIsPair(kCoArchA4, 4) &&
+                       CalloutCruiseIsPair(kCoArchA4, 8) &&
+                       !CalloutCruiseIsPair(kCoArchA4, 9) &&
+                       !CalloutCruiseIsPair(kCoArchA6, 10) &&
+                       CalloutCruiseSpeed(kCoArchA6, 10) ==
+                           18.0f &&
+                       CalloutCruiseSpeed(kCoArchA4, 9) ==
+                           18.0f &&
+                       CalloutCruiseSpeed(kCoArchA4, 4) ==
+                           10.0f &&
+                       CalloutCruiseSpeed(kCoArchA4, 8) ==
+                           10.0f &&
+                       CalloutCruiseSpeed(kCoArchA6, 17) ==
+                           0.0f &&
+                       CalloutCruiseSpeed(kCoArchA1, 0) ==
+                           0.0f &&
+                       CalloutFleeBlipBand(21, false) &&
+                       CalloutFleeBlipBand(22, false) &&
+                       CalloutFleeBlipBand(0, true) &&
+                       !CalloutFleeBlipBand(0, false) &&
+                       !CalloutFleeBlipBand(20, true) &&
+                       !CalloutFleeBlipBand(1, true) &&
+                       // Behaviour fix 8 (2026-11-14): the
+                       // knife pair's two PC branches and
+                       // the live-discovery gate, pure — the
+                       // mid-flee turn ring is 8.5 m for the
+                       // flee draw and 10 m for the attack
+                       // branch's second watch, 0 for
+                       // anything else; the victim branch's
+                       // stage-0 flee fires only inside 15 m
+                       // on foot; the discovery gate admits
+                       // only the sleeper (A1 v5, desc 19)
+                       // and the ATM robbery (A7 v1,
+                       // desc 64); the bench table holds 13
+                       // models, the ATM table 4, both
+                       // bounded outside their range.
+                       CalloutA2TurnRing(kA2SitFlee) == 8.5f &&
+                       CalloutA2TurnRing(kA2SitCombat) == 10.0f &&
+                       CalloutA2TurnRing(kA2SitSurrender) ==
+                           0.0f &&
+                       CalloutA2TurnRing(kA2SitNone) == 0.0f &&
+                       CalloutA2VictimAction(14.9f, true) ==
+                           kA2RingFlee &&
+                       CalloutA2VictimAction(15.0f, true) ==
+                           kA2RingNone &&
+                       CalloutA2VictimAction(5.0f, false) ==
+                           kA2RingNone &&
+                       CalloutObjectScene(kCoArchA1, 5, 19) &&
+                       CalloutObjectScene(kCoArchA7, 1, 64) &&
+                       !CalloutObjectScene(kCoArchA7, 0, 63) &&
+                       !CalloutObjectScene(kCoArchA1, 5, 20) &&
+                       !CalloutObjectScene(kCoArchA2, 0, 24) &&
+                       CalloutBenchModelCount() == 13 &&
+                       CalloutBenchModel(0) == 0x6BA514ACu &&
+                       CalloutBenchModel(12) == 0x4CECE57Bu &&
+                       CalloutBenchModel(13) == 0 &&
+                       CalloutAtmModelCount() == 4 &&
+                       CalloutAtmModel(0) == 0xCC179926u &&
+                       CalloutAtmModel(3) == 0x1E34B5C2u &&
+                       CalloutAtmModel(4) == 0);
                 // Illegal-carry discovery (2026-10-30):
                 // FriskFirearmFind is the pure half of
                 // StopFrisk's truth-find branch — trait
@@ -1589,7 +2145,52 @@ void SelfTest::Step() {
                        !FriskFirearmFind(1, 0, false) &&
                        !FriskFirearmFind(0, 0, true) &&
                        !FriskFirearmFind(0, 1, true) &&
-                       !FriskFirearmFind(1, 1, true));
+                       !FriskFirearmFind(1, 1, true) &&
+                       // DECISION 4 (2026-11-14): the
+                       // frisk yield shape's pure halves —
+                       // the tier bands at both weight sets
+                       // (clean Red <15, Yellow <45;
+                       // carrier Red <40, Yellow <75), the
+                       // haul size (2 + a 0..3 draw), and
+                       // the draw ranges being the shipped
+                       // table's own sev partition.
+                       FriskTierForDraw(0, false) == 0 &&
+                       FriskTierForDraw(14, false) == 0 &&
+                       FriskTierForDraw(15, false) == 1 &&
+                       FriskTierForDraw(44, false) == 1 &&
+                       FriskTierForDraw(45, false) == 2 &&
+                       FriskTierForDraw(99, false) == 2 &&
+                       FriskTierForDraw(0, true) == 0 &&
+                       FriskTierForDraw(39, true) == 0 &&
+                       FriskTierForDraw(40, true) == 1 &&
+                       FriskTierForDraw(74, true) == 1 &&
+                       FriskTierForDraw(75, true) == 2 &&
+                       FriskTierForDraw(99, true) == 2 &&
+                       FriskHaulCount(0) == 2 &&
+                       FriskHaulCount(1) == 3 &&
+                       FriskHaulCount(2) == 4 &&
+                       FriskHaulCount(3) == 5 &&
+                       FriskTablePartitionOk() &&
+                       // X-13 (2026-11-14): the occupant
+                       // presentation gate — a latched
+                       // occupant shows exactly when his
+                       // join still validates as his (Gate
+                       // D), and no occupant rows exist
+                       // outside a live stop (the boot
+                       // battery's own state: the menu
+                       // pins' == 7 counts above read the
+                       // same closed gate).
+                       StopOccupantRevealable(true, true, true,
+                                              7, 7) &&
+                       !StopOccupantRevealable(false, true,
+                                               true, 7, 7) &&
+                       !StopOccupantRevealable(true, false,
+                                               true, 7, 7) &&
+                       !StopOccupantRevealable(true, true,
+                                               false, 7, 7) &&
+                       !StopOccupantRevealable(true, true,
+                                               true, 8, 7) &&
+                       StopOccupantRowCount() == 0);
                 // F5 remedy (2026-10-30): the flee-exit
                 // gate both exit supervisors share — the
                 // decision over synthetic beat inputs, no
@@ -1601,7 +2202,10 @@ void SelfTest::Step() {
                 // stops it; and a custody claim stops it on
                 // EVERY beat — over a confirmed exit, over
                 // the expiry — so no flee is reachable past
-                // an arrest.
+                // an arrest. Folded into the same call: the
+                // mimic catch-up threshold (EXTFIX-B6) — due
+                // strictly past PC's 45 m, never at or inside
+                // it.
                 Check2(FleeExitGate(true, false, false, 0,
                                     3500) == kExitGateWait &&
                        FleeExitGate(true, false, false, 3499,
@@ -1618,7 +2222,163 @@ void SelfTest::Step() {
                        FleeExitGate(true, true, true, 10,
                                     3500) == kExitGateStop &&
                        FleeExitGate(true, true, false, 99999,
-                                    3500) == kExitGateStop);
+                                    3500) == kExitGateStop &&
+                       MimicCatchupDue(45.1f) &&
+                       !MimicCatchupDue(45.0f) &&
+                       !MimicCatchupDue(12.0f));
+                // Batch 2 (BF2, B-16): the seated driver's
+                // looping idle — the pure pair: sober leans
+                // toward the window (the taxi driver's own
+                // clip), drunk idles in his seat (the drunk
+                // driver's own clip), both AF_LOOPING.
+                const char* sbDict = nullptr;
+                const char* sbClip = nullptr;
+                int32_t sbFlags = 0;
+                const char* dkDict = nullptr;
+                const char* dkClip = nullptr;
+                int32_t dkFlags = 0;
+                Check2(StopSeatedAnimFor(false, sbDict, sbClip,
+                                         sbFlags) &&
+                       CoAnimStrEq(sbDict, "oddjobs@taxi@driver") &&
+                       CoAnimStrEq(sbClip, "leanover_idle") &&
+                       sbFlags == 1 &&
+                       StopSeatedAnimFor(true, dkDict, dkClip,
+                                         dkFlags) &&
+                       CoAnimStrEq(dkDict, "random@drunk_driver_2") &&
+                       CoAnimStrEq(dkClip, "driver_idle_m") &&
+                       dkFlags == 1);
+                // Batch 2 (BF2, B-15): the walk-back gate —
+                // pure: a held car, a man out of it and on
+                // foot, nobody owning him or aiming at him,
+                // within 25 m. Every failing term refuses.
+                Check2(StopWalkBackApplies(true, true, false, false,
+                                           25.0f) &&
+                       StopWalkBackApplies(true, true, false, false,
+                                           0.0f) &&
+                       !StopWalkBackApplies(true, true, false, false,
+                                            25.01f) &&
+                       !StopWalkBackApplies(false, true, false,
+                                            false, 1.0f) &&
+                       !StopWalkBackApplies(true, false, false,
+                                            false, 1.0f) &&
+                       !StopWalkBackApplies(true, true, true,
+                                            false, 1.0f) &&
+                       !StopWalkBackApplies(true, true, false,
+                                            true, 1.0f));
+                // Batch 2 (BF2, B-15): the re-seat's
+                // free-seat pick — pure, driver-first: his
+                // own seat when free, the passenger seats in
+                // order when it is not, -2 when every seat is
+                // taken.
+                Check2(StopWalkBackSeatFor(true, true, true,
+                                           true) == -1 &&
+                       StopWalkBackSeatFor(false, true, true,
+                                           true) == 0 &&
+                       StopWalkBackSeatFor(false, false, true,
+                                           true) == 1 &&
+                       StopWalkBackSeatFor(false, false, false,
+                                           true) == 2 &&
+                       StopWalkBackSeatFor(false, false, false,
+                                           false) == -2);
+                // FIX11 (S4-9): the walk-back arm's end
+                // predicate — pure: the release ends arm it
+                // for an ordered-out driver; fled / towed /
+                // lost never do, and a seated driver never
+                // walks back.
+                Check2(StopWalkBackArmEnd(kStopLetGo, true) &&
+                       StopWalkBackArmEnd(kStopSirenOff, true) &&
+                       StopWalkBackArmEnd(kStopAbandoned, true) &&
+                       StopWalkBackArmEnd(kStopDuty, true) &&
+                       !StopWalkBackArmEnd(kStopFled, true) &&
+                       !StopWalkBackArmEnd(kStopTowed, true) &&
+                       !StopWalkBackArmEnd(kStopLost, true) &&
+                       !StopWalkBackArmEnd(kStopLetGo, false));
+                // FIX11 (S4-9): Follow speed — the officer's
+                // speed clamped 6.5..17, and 17 whenever the
+                // gap exceeds 21 m.
+                Check2(StopFollowSpeedFor(10.0f, 5.0f) == 10.0f &&
+                       StopFollowSpeedFor(3.0f, 5.0f) == 6.5f &&
+                       StopFollowSpeedFor(20.0f, 5.0f) == 17.0f &&
+                       StopFollowSpeedFor(6.0f, 22.0f) == 17.0f &&
+                       StopFollowSpeedFor(6.5f, 21.0f) == 6.5f);
+                // FIX11 (S4-9): MimicMe's chase distance —
+                // length x 3.95, clamped 20..34 m (the middle
+                // value is a range pin: 6.0 x 3.95 is 23.7 in
+                // exact arithmetic, and float rounding must
+                // not be pinned to a literal).
+                Check2(StopMimicTargetDist(4.6f) == 20.0f &&
+                       StopMimicTargetDist(6.0f) > 23.0f &&
+                       StopMimicTargetDist(6.0f) < 24.0f &&
+                       StopMimicTargetDist(10.0f) == 34.0f);
+                // FIX11 (S4-9): MimicMe's speed — officer + 4,
+                // clamped 10..20 m/s.
+                Check2(StopMimicSpeedFor(8.0f) == 12.0f &&
+                       StopMimicSpeedFor(2.0f) == 10.0f &&
+                       StopMimicSpeedFor(20.0f) == 20.0f);
+                // FIX11 (S4-9): the marker's done rule — PC's
+                // "< 1.5 m", strictly less.
+                Check2(StopMarkerDone(1.4f) &&
+                       !StopMarkerDone(1.5f) &&
+                       !StopMarkerDone(3.0f));
+                // FIX11 (S4-9): the follow/mimic engage gate —
+                // the car must exist, the driver seated, and
+                // it stopped (<= 0.2 m/s). Every failing term
+                // refuses.
+                Check2(StopFollowSafetyOk(true, true, 0.0f) &&
+                       StopFollowSafetyOk(true, true, 0.2f) &&
+                       !StopFollowSafetyOk(true, true, 0.21f) &&
+                       !StopFollowSafetyOk(false, true, 0.0f) &&
+                       !StopFollowSafetyOk(true, false, 0.0f));
+                // FIX11 (S4-9): LockPlayerDoors' desired state
+                // — in the car, > 4 locks and < 0.2 unlocks;
+                // on foot, > 5.2 locks and < 3.5 unlocks;
+                // between the bounds the held state stands.
+                Check2(StopLockDesired(true, 5.0f, 0.0f, 0) == 2 &&
+                       StopLockDesired(true, 0.1f, 0.0f, 2) == 1 &&
+                       StopLockDesired(true, 2.0f, 0.0f, 2) == 2 &&
+                       StopLockDesired(true, 2.0f, 0.0f, 1) == 1 &&
+                       StopLockDesired(false, 0.0f, 6.0f, 0) == 2 &&
+                       StopLockDesired(false, 0.0f, 3.0f, 2) == 1 &&
+                       StopLockDesired(false, 0.0f, 4.0f, 2) == 2 &&
+                       StopLockDesired(false, 0.0f, 4.0f, 1) == 1);
+                // FIX11 (S4-9): the marker's D-pad step — 1 m
+                // in the officer's frame (facing north here):
+                // Up forward, Down back, Left west, Right east.
+                {
+                    float ox = 0.0f, oy = 0.0f;
+                    Check2(StopPlaceStepOffset(0, 0.0f, 1.0f, ox,
+                                               oy) &&
+                           ox == 0.0f && oy == 1.0f &&
+                           StopPlaceStepOffset(1, 0.0f, 1.0f, ox,
+                                               oy) &&
+                           ox == 0.0f && oy == -1.0f &&
+                           StopPlaceStepOffset(2, 0.0f, 1.0f, ox,
+                                               oy) &&
+                           ox == -1.0f && oy == 0.0f &&
+                           StopPlaceStepOffset(3, 0.0f, 1.0f, ox,
+                                               oy) &&
+                           ox == 1.0f && oy == 0.0f &&
+                           !StopPlaceStepOffset(4, 0.0f, 1.0f, ox,
+                                                oy));
+                }
+                // Batch 2 (BF2, B-24): the shoot-foot
+                // sequence's stage-0 decision — pure: out
+                // with a weapon to shoot at fires; out with
+                // nobody to shoot at flees; seated on the
+                // first window retries the exit alone; seated
+                // on the second flees.
+                Check2(StopShootFootStage0(true, true, false) ==
+                           kShootFootDecideFire &&
+                       StopShootFootStage0(true, true, true) ==
+                           kShootFootDecideFire &&
+                       StopShootFootStage0(true, false, false) ==
+                           kShootFootDecideFlee &&
+                       StopShootFootStage0(false, true, false) ==
+                           kShootFootDecideRetry &&
+                       StopShootFootStage0(false, true, true) ==
+                           kShootFootDecideFlee &&
+                       StopShootFootStage0(false, false, true) ==
+                           kShootFootDecideFlee);
                 // Report: capture the boot results for the file
                 // writer (the writer adds the DLS memory backend's
                 // live rows; Run() rewrites the file when they

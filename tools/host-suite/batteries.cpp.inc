@@ -1395,10 +1395,10 @@
                         {"police", 0x00000021u, 0x000864E1u, 6, 16},
                         {"sheriff", 0x00000021u, 0x00086421u, 6, 16},
                         {"police2", 0x00000021u, 0x000024E1u, 6, 10},
-                        {"police3", 0x00000009u, 0x00003999u, 4, 10},
+                        {"police3", 0x00000009u, 0x00003999u, 4, 12},
                         {"police4", 0x00030000u, 0x00032800u, 8, 14},
-                        {"fbi", 0x00030021u, 0x00032821u, 8, 13},
-                        {"fbi2", 0x00030021u, 0x00032821u, 8, 11},
+                        {"fbi", 0x00030021u, 0x00032821u, 8, 14},
+                        {"fbi2", 0x00030021u, 0x00032821u, 8, 12},
                         {"sheriff2", 0x00000021u, 0x00002721u, 6, 10},
                         {"pranger", 0x00000021u, 0x00002721u, 6, 10},
                         {"riot", 0x00000021u, 0x00002421u, 6, 10},
@@ -1738,10 +1738,16 @@
                            phase == 0x3F000000u);
                     // The authored-colour presence the white-
                     // lamp carve-out reads at apply time.
+                    // (2026-11-14 final defaults: police Stage 2
+                    // id 1 now authors LED red FF0300, so it is
+                    // the positive; id 2 authors nothing and
+                    // stays the negative control.)
                     HS_CHECK(DlsModeAuthorsColor(s1, 0) &&
                            DlsModeAuthorsColor(s1, 10) &&
+                           DlsModeAuthorsColor(
+                               embPolice.stages[2], 0) &&
                            !DlsModeAuthorsColor(
-                               embPolice.stages[2], 0));
+                               embPolice.stages[2], 1));
                 }
                 // Phase 4 amendment (2026-11-07): the
                 // direction x steady parity pin at the

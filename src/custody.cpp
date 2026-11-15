@@ -65,6 +65,13 @@
 // GET_IS_TASK_ACTIVE    (commands_task.sch:1770) 0x7f528e84564c4d10
 // UPDATE_TASK_HANDS_UP_DURATION (task.sch:1167) 0x46a203feec0ecef4
 // TASK_PLAY_ANIM        (commands_task.sch:1577) 0x49d97b076e3590ac
+// STOP_ANIM_TASK        (commands_task.sch:1694) 0x227b2dd85a708e68
+//   The cuffed-kneel layer's removal route; the layer
+//   itself rides AF_UPPERBODY (16) | AF_SECONDARY (32)
+//   from the same header's ANIM_FLAG enum (commands_
+//   task.sch:828-829) — the game's own arrest scripts
+//   play secondary upper-body anims the same way
+//   (re_prisonerlift.sc:870/874; re_arrests.sc:2337).
 // REQUEST_ANIM_DICT     (commands_streaming.sch:102) 0x8fb472886552d737
 // HAS_ANIM_DICT_LOADED  (commands_streaming.sch:107) 0x6f940c2636c076ad
 // IS_ENTITY_PLAYING_ANIM (commands_entity.sch:452) 0xfcf559c8631abed7
@@ -131,6 +138,7 @@ void ProbeCustodyNatives() {
     g_cun.delPed = nativeIsAvailable(0x05cb75c0837196f9ULL);
     g_cun.goToCoord = nativeIsAvailable(0x9603c0ec536c6425ULL);
     g_cun.maxPass = nativeIsAvailable(0xadd893bd545be5fcULL);
+    g_cun.stopAnim = nativeIsAvailable(0x227b2dd85a708e68ULL);
 }
 
 // ---------- dropoff data ------------------------------------------------------
@@ -164,6 +172,47 @@ constexpr float kCustodyCellsX = 464.44f;
 constexpr float kCustodyCellsY = -1007.45f;
 constexpr float kCustodyCellsZ = 25.56f;
 constexpr float kCustodyCellsHeading = 355.84f;
+// The walk-IN targets (2026-11-14 correction, his order:
+// "They should walk into the pd.."): where the booked pair
+// walks at the fade-in — the prisoner to an inside point,
+// the guard to a point just short of it, pulled back toward
+// the door with a lateral step, so he escorts from behind /
+// beside instead of queueing on the same point. One row per
+// dropoff above, same order. Derivation + evidence (full
+// table in docs/WALK-INTO-PD-REPORT.md): LSPDFR's own
+// stations.xml gives each station's entrance point + the
+// heading the officer takes standing at it; those headings
+// face OUT of the station (officer at the door, facing the
+// street), so the inside point is the entrance stepped
+// 4.0 m against its heading, and the guard's point is that
+// step pulled 2.4 m back toward the door plus 1.2 m
+// lateral. MRPD is the exception: the only station with a
+// real interior, and its inside point is the tree's proven
+// cells-corridor point above (Arrest Manager's walk-in
+// booking point) with the guard pulled back toward the
+// rear door the same way. The other four stations have NO
+// enterable interior in the game: their targets sit the
+// same few metres past the threshold line, and the pair
+// will in practice be stopped by the closed entrance door
+// — the delivery-at-the-door shape, flagged per station in
+// the report. Vinewood's entrance is its front (east) door,
+// ~107 m from the rear-lot dropoff — also flagged.
+struct CustodyBookInDef {
+    float px, py, pz; // the prisoner's inside point
+    float gx, gy, gz; // the guard's inside point
+};
+constexpr CustodyBookInDef kCustodyBookIn[5] = {
+    // Vinewood: entrance 638.50, 1.75, 82.80 @ h70
+    {634.74f, 3.12f, 82.80f, 637.41f, 3.43f, 82.80f},
+    // Downtown / MRPD: the cells corridor (see above)
+    {464.44f, -1007.45f, 25.56f, 467.03f, -1008.15f, 25.56f},
+    // Sandy Shores: entrance 1848.73, 3689.98, 34.27 @ h28
+    {1846.85f, 3693.51f, 34.27f, 1849.04f, 3691.95f, 34.27f},
+    // Paleto Bay: entrance -448.22, 6008.23, 31.72 @ h135
+    {-451.05f, 6005.40f, 31.72f, -450.20f, 6007.95f, 31.72f},
+    // LSIA: entrance -864.61, -2408.92, 14.03 @ h60
+    {-868.07f, -2406.92f, 14.03f, -865.39f, -2407.08f, 14.03f},
+};
 // Transport units + the booking guard (JOAATs cross-checked
 // against the tree's own model constants: towtruck/flatbed).
 constexpr uint32_t kCustodyVanCity = 0x1B38E955u;    // "policet"
@@ -292,13 +341,33 @@ int32_t PtxSeatFor(int32_t bus, int32_t order) {
 // members, no initializers (the state rule): .bss zero =
 // kCustFree.
 // Presentation flags (CustodyEntry::pflags): the arrest leg's
-// one-shot steps, each consumed exactly once per arrest.
+// one-shot steps, each consumed exactly once per arrest. The
+// pose bits outgrew the one-shot shape with the lifecycle fix
+// (2026-11-14): kPresPoseChecked is now the "cuffed" verdict
+// latch (the first PLAYING read of a presentation span) and
+// kPresPoseLost marks a loss episode the repair budget could
+// not recover (the "cuffed-nopose" line, logged once when the
+// episode is declared).
 constexpr int32_t kPresPairPlayed = 1;  // a_cuff/b_cuff issued
 constexpr int32_t kPresPairChecked = 2; // pair verify logged
 constexpr int32_t kPresPoseIssued = 4;  // cuffed idle issued
-constexpr int32_t kPresPoseChecked = 8; // pose verify logged
+constexpr int32_t kPresPoseChecked = 8; // "cuffed" verdict logged
 constexpr int32_t kPresPropSettled = 16; // prop on, or given up
 constexpr int32_t kGrabRetried = 32;    // grab re-attach spent
+constexpr int32_t kPresKneelLayer = 64;  // cuffed-kneel secondary
+                                         // layer applied (this
+                                         // kneel span)
+constexpr int32_t kPresPoseLost = 128;  // pose loss declared:
+                                        // repair budget spent
+                                        // unrecovered (this
+                                        // loss episode)
+// The cuffed-pose repair budget (lifecycle fix): re-issues
+// per continuous not-playing episode before the episode is
+// declared lost. At the 500 ms supervision cadence, six
+// re-issues span ~3 s — long enough to ride out a shove
+// reaction or the cuffing pair's tail, short enough that a
+// pose that truly cannot play is declared, not spammed.
+constexpr int32_t kPresPoseRepairMax = 6;
 CustodyEntry g_custody[kCustodyCap];
 constexpr float kCustodyRange = 3.0f;     // verb / opener range
 constexpr float kCustodyHoldRange = 4.5f; // the open page's hold
@@ -326,6 +395,28 @@ int32_t CustodyFind(Ped ped) {
     return -1;
 }
 bool CustodyHasEntry(Ped ped) { return CustodyFind(ped) >= 0; }
+bool CustodySeatedVehicle(Ped ped, Vehicle& vehOut) {
+    vehOut = 0;
+    const int32_t i = CustodyFind(ped);
+    if (i < 0) return false;
+    const CustodyEntry& e = g_custody[i];
+    if (e.state != kCustSeated || !e.veh ||
+        !ENTITY::DOES_ENTITY_EXIST(e.veh))
+        return false;
+    vehOut = e.veh;
+    return true;
+}
+// Where a custody entry is reached: a SEATED prisoner's
+// place is his vehicle — the officer does business at its
+// door (the menu subject scan and the verb context below
+// measure to the car). Every other state measures to the
+// ped, byte-identical to the shipped reads.
+Vector3 CustodyEntryPos(const CustodyEntry& e) {
+    if (e.state == kCustSeated && e.veh &&
+        ENTITY::DOES_ENTITY_EXIST(e.veh))
+        return ENTITY::GET_ENTITY_COORDS(e.veh, false);
+    return ENTITY::GET_ENTITY_COORDS(e.ped, false);
+}
 // Custody owns its peds' tasks outright (S2, custody page fix
 // 2026-10-19): the moving states AND the standing forms. The
 // stop hold's stand-still refresh must not re-issue over a
@@ -354,12 +445,24 @@ Ped CustodyHeldPed() {
             return g_custody[i].ped;
     return 0;
 }
-// Resolve the entry's record link lazily: PersonaEnsureSlot
-// defers generation to the core tick, so the seed (and gender)
-// land a beat after the claim.
+// Resolve the entry's record link: PersonaEnsureSlot defers
+// generation to the core tick, so the seed (and gender) land
+// a beat after the claim.
+// X-4 (extended scan, 2026-11-14): the link is a WRITE path
+// — booking writes through the seed it lands — so when the
+// slot holds this entry's own ped still ungenerated, the
+// link GENERATES him now instead of waiting on the tick; a
+// link that could silently never land left booking to
+// refuse with no reason on record. The Gate-C copy below is
+// unchanged.
 void CustodyEntryLink(CustodyEntry& e) {
     if (e.seed != 0 || e.personaSlot < 0 || e.personaSlot >= 16)
         return;
+    {
+        const PersonaRec& pre = g_core.personas[e.personaSlot];
+        if (pre.used && !pre.ready && pre.ped == e.ped)
+            PersonaEnsureGenerated(e.ped);
+    }
     const PersonaRec& p = g_core.personas[e.personaSlot];
     // G-06/07 Gate C (2026-10-28 gameplay audit): the slot
     // must be the ENTRY's own ped's record — the
@@ -539,7 +642,88 @@ void CustodyPlayCuffIdle(CustodyEntry& e) {
 void CustodyPresent(CustodyEntry& e, bool withPose) {
     if (!CustodyCuffWanted(e) || !e.ped) return;
     CustodyPropTry(e);
-    if (withPose) CustodyPlayCuffIdle(e);
+    if (withPose) {
+        // A fresh issuance starts a fresh repair episode
+        // (lifecycle fix): the budget and any declared loss
+        // belong to the issuance they followed, so every
+        // re-presentation site (the arrest package,
+        // CustodyToStanding, the grab, the escort take) hands
+        // CustodyPoseMaintain a clean span.
+        e.poseFix = 0;
+        e.pflags &= ~kPresPoseLost;
+        CustodyPlayCuffIdle(e);
+    }
+}
+// The cuffed pose's supervision (lifecycle fix, 2026-11-14).
+// Before this, CustodyArrestLeg verified the pose exactly
+// once, on the scan after the package: a miss (the idle
+// issued over the cuffing pair's tail, still registering —
+// or the verify probe itself unresolved, which read as a
+// miss) logged cuffed-nopose and fell back to
+// CustodyStandStill, whose CLEAR_PED_TASKS killed a merely
+// late pose outright; and a pass was trusted forever, so any
+// later task theft — the game's shove/stumble reaction above
+// all — left a cuffed entry standing with its arms free
+// until an unrelated verb (grab + release, through
+// CustodyToStanding) happened to re-issue it. This is the
+// repair: on the callers' own cadence, verify the issued
+// idle is ACTUALLY playing (the tree's verified read:
+// IS_ENTITY_PLAYING_ANIM with ANIM_DEFAULT = 3 — the arrest
+// leg's old verify, the Held leg's repair read) and re-issue
+// it when it is not. A pose that reads playing is never
+// re-issued, and a playing read closes the loss episode:
+// the "cuffed" verdict logs once per span (the
+// kPresPoseChecked latch) and the budget resets. Re-issues
+// spend a bounded budget per continuous loss episode
+// (kPresPoseRepairMax); the first not-playing read past the
+// spent budget declares the episode — one cuffed-nopose
+// line, the kPresPoseLost latch — and the repairs stand down
+// until the pose is seen playing again or the span restarts.
+// A dictionary that has not streamed in is not a loss: it is
+// requested and no budget is spent waiting for it (the
+// CustodyPlayCuffIdle gate, mirrored). A verify-probe miss
+// stands the repair down silently — unverifiable is not
+// failed. The destructive stand-still fallback does NOT live
+// here: it remains only at the arrest package, for a pose
+// that could never be issued at all. Callers gate the state:
+// the standing states whose package carries the pose (the
+// arrest leg for arrested / detained-cuffed, the transport
+// case for the pre-pickup standing wait). Postured entries
+// never reach it (the posture leg owns their arms, the
+// kneel layer included), nor do seated or escorted ones.
+void CustodyPoseMaintain(CustodyEntry& e) {
+    const Ped ped = e.ped;
+    if (!ped || !ENTITY::DOES_ENTITY_EXIST(ped)) return;
+    if (!CustodyCuffWanted(e) || !e.presented ||
+        !(e.pflags & kPresPoseIssued))
+        return;
+    ProbeCustodyNatives();
+    if (!g_cun.playingAnim) return; // cannot verify: stand down
+    if (ENTITY::IS_ENTITY_PLAYING_ANIM(ped, kCuffDict, "idle",
+                                       3)) { // ANIM_DEFAULT
+        if (!(e.pflags & kPresPoseChecked)) {
+            e.pflags |= kPresPoseChecked;
+            CustodyLog("cuffed", &e, ped);
+        }
+        e.poseFix = 0;
+        e.pflags &= ~kPresPoseLost;
+        return;
+    }
+    // Not playing: a loss episode.
+    if (e.pflags & kPresPoseLost) return; // declared already
+    if (e.poseFix >= kPresPoseRepairMax) {
+        e.pflags |= kPresPoseLost;
+        CustodyLog("cuffed-nopose", &e, ped);
+        return;
+    }
+    if (g_cun.hasDict &&
+        !STREAMING::HAS_ANIM_DICT_LOADED(kCuffDict)) {
+        if (g_cun.reqDict) STREAMING::REQUEST_ANIM_DICT(kCuffDict);
+        return; // streaming is not a loss; no budget spent
+    }
+    if (!g_cun.playAnim) return;
+    CustodyPlayCuffIdle(e);
+    ++e.poseFix;
 }
 // Strip the cuffed package itself: prop detach + delete, the
 // handcuffs flag (unless keepCuffs), the presentation fields.
@@ -551,6 +735,16 @@ void CustodyPresent(CustodyEntry& e, bool withPose) {
 // prisoner's prop is an independent entity and still dies here.
 void CustodyStripCuffs(CustodyEntry& e, bool keepCuffs) {
     ProbeCustodyNatives();
+    // The cuffed-kneel layer ends with the package: this
+    // strip is the one choke point every cuff teardown
+    // routes through (the uncuff verb, the terminal clears,
+    // the booking handoff), and it zeroes pflags below, so
+    // the layer's end is named before its bit dies. The
+    // anim tasks themselves are wiped by the callers (the
+    // verb's CLEAR_PED_TASKS on a standing entry, the
+    // exits' own task clears).
+    if ((e.pflags & kPresKneelLayer) && e.posture == kPostureKneel)
+        CustodyLog("kneel-layer-off", &e, e.ped);
     if (e.cuffsProp) {
         Object prop = e.cuffsProp;
         if (ENTITY::DOES_ENTITY_EXIST(prop)) {
@@ -567,6 +761,7 @@ void CustodyStripCuffs(CustodyEntry& e, bool keepCuffs) {
     e.animAt = 0;
     e.pflags = 0;
     e.watch = 0;
+    e.poseFix = 0;
 }
 // Tear the presentation down. EVERY custody exit routes through
 // here (CustodyClearEntry, both releasePed values): the grab
@@ -611,6 +806,8 @@ int32_t CustodyClaim(Ped ped, int32_t base) {
     e.gender = 0;
     e.veh = 0;
     e.seat = -1;
+    e.originVeh = 0;
+    e.walkStage = 0;
     e.relGroup = 0;
     e.blip = 0;
     e.at = 0;
@@ -622,9 +819,28 @@ int32_t CustodyClaim(Ped ped, int32_t base) {
     e.animAt = 0;
     e.pflags = 0;
     e.watch = 0;
+    e.poseFix = 0;
     e.posture = kPostureStanding;
     e.postureAt = 0;
     e.postureStage = 0;
+    // Batch 2 (BF2, B-15): the walk-back's own vehicle — the
+    // car the ped is in when claimed (never the officer's
+    // car); else the live stop's car when the ped is its
+    // driver; 0 when he has no car to walk back to.
+    e.originVeh = 0;
+    e.walkStage = 0;
+    {
+        Ped officer = 0;
+        PlayerReady(officer);
+        const Vehicle officerVeh =
+            officer ? OfficerVehicle(officer) : 0;
+        const Vehicle inVeh = OfficerVehicle(ped);
+        if (inVeh && inVeh != officerVeh)
+            e.originVeh = inVeh;
+        else if (g_stop.phase != 0 && ped == g_stop.driver &&
+                 g_stop.veh)
+            e.originVeh = g_stop.veh;
+    }
     CustodyEntryLink(e);
     ProbePhase2Natives();
     if (g_p2n.mission)
@@ -696,6 +912,8 @@ void CustodyClearEntry(int32_t idx, bool releasePed) {
     e.gender = 0;
     e.veh = 0;
     e.seat = -1;
+    e.originVeh = 0;
+    e.walkStage = 0;
     e.relGroup = 0;
     e.blip = 0;
     e.at = 0;
@@ -707,6 +925,7 @@ void CustodyClearEntry(int32_t idx, bool releasePed) {
     e.animAt = 0;
     e.pflags = 0;
     e.watch = 0;
+    e.poseFix = 0;
     e.posture = kPostureStanding;
     e.postureAt = 0;
     e.postureStage = 0;
@@ -761,7 +980,7 @@ Ped CustodySubjectPed(float range) {
         if (e.state == kCustFree || !e.ped ||
             !ENTITY::DOES_ENTITY_EXIST(e.ped))
             continue;
-        const Vector3 dp = ENTITY::GET_ENTITY_COORDS(e.ped, false);
+        const Vector3 dp = CustodyEntryPos(e);
         const float d = StopDist2D(pp, dp);
         if (d <= bestD) { bestD = d; best = e.ped; }
     }
@@ -780,7 +999,13 @@ bool CustodyVerbContext(Ped subject, Ped& officerOut) {
     if (!g_p2n.inAnyVeh) return false;
     if (PED::IS_PED_IN_ANY_VEHICLE(officer, false)) return false;
     const Vector3 pp = ENTITY::GET_ENTITY_COORDS(officer, false);
-    const Vector3 dp = ENTITY::GET_ENTITY_COORDS(subject, false);
+    // A seated subject is reached at his vehicle (the Take
+    // Out at the rear door is the standing case); every other
+    // subject measures to the ped, as shipped.
+    const int32_t idx = CustodyFind(subject);
+    const Vector3 dp =
+        idx >= 0 ? CustodyEntryPos(g_custody[idx])
+                 : ENTITY::GET_ENTITY_COORDS(subject, false);
     officerOut = officer;
     return StopDist2D(pp, dp) <= kCustodyRange;
 }
@@ -848,7 +1073,8 @@ bool CustodyHolds() {
                 if (e.state == kCustSeated ||
                     e.state == kCustEntering ||
                     e.state == kCustTransport ||
-                    e.state == kCustExiting)
+                    e.state == kCustExiting ||
+                    e.state == kCustWalkBack)
                     continue;
                 if (ENTITY::DOES_ENTITY_EXIST(e.ped) &&
                     Dist3(ENTITY::GET_ENTITY_COORDS(e.ped, false),
@@ -878,10 +1104,11 @@ bool CustodyTransportSeated(int32_t i);
 // picker's subjects include the persona pool's recent
 // encounters, so a booked prisoner stays reachable there).
 bool CustodyHasCharge(uint32_t seed) {
-    if (seed == 0) return false;
-    for (const auto& c : g_recCases)
-        if (c.used && c.seed == seed && c.kind == 1) return true;
-    return false;
+    // Decision 1's census, factored pure with the records
+    // (RecChargeCaseCountIn): charge cases (kind 1) on file
+    // for the person, any state — citations never qualify.
+    return RecChargeCaseCountIn(g_recCases, kRecCaseCap,
+                                seed) > 0;
 }
 // Booking can only write when the person's record exists (or
 // can be created): the sequences check this BEFORE they start,
@@ -890,16 +1117,31 @@ bool CustodyHasCharge(uint32_t seed) {
 // booking lands.
 bool CustodyRecordReady(CustodyEntry& e) {
     CustodyEntryLink(e);
-    if (e.seed == 0) return false;
+    if (e.seed == 0) {
+        // X-4: a refusal names its reason in the log — the
+        // seed link could not land for this entry's ped
+        // (pool full, or the ped is gone).
+        CustodyLog("record-refused-noseed", &e, e.ped);
+        return false;
+    }
     if (RecFind(e.seed) >= 0) return true;
-    return RecEnsure(e.seed, e.gender) >= 0;
+    if (RecEnsure(e.seed, e.gender) >= 0) return true;
+    // X-4: the durable store itself refused (full, no
+    // evictable record) — logged, like the no-seed refusal.
+    CustodyLog("record-refused-store", &e, e.ped);
+    return false;
 }
 // The booking write itself, shared by all three modes (guard
-// hand-over 0, cells 1, transport delivery 2): arrests + 1 on
-// the durable record, the journal entry, the stations.txt
-// line, the custody entry cleared (handoff form — the ped's
-// handle belongs to the choreography/machine from here). The
-// charges prompt posts after the clear, in the feed.
+// hand-over 0, cells 1, transport delivery 2): the journal
+// entry, the stations.txt line, the custody entry cleared
+// (handoff form — the ped's handle belongs to the
+// choreography/machine from here). The charges prompt posts
+// after the clear, in the feed. Decision 1 (his pick
+// 2026-11-14: "Only count it when at least one charge is
+// filed"): the arrests + 1 on the durable record lands ONLY
+// when a criminal charge case exists for the person —
+// booking itself proceeds exactly as before either way, and
+// the record is still ensured and saved.
 bool CustodyBookRecord(int32_t idx, int32_t mode) {
     if (idx < 0 || idx >= kCustodyCap) return false;
     CustodyEntry& e = g_custody[idx];
@@ -908,20 +1150,20 @@ bool CustodyBookRecord(int32_t idx, int32_t mode) {
     StrBuf name;
     CustodyName(&e, e.ped, name);
     const uint32_t seed = e.seed;
+    const bool charges = CustodyHasCharge(seed);
     bool wrote = false;
     int32_t arrests = 0;
     if (seed != 0) {
         int32_t slot = RecFind(seed);
         if (slot < 0) slot = RecEnsure(seed, e.gender);
         if (slot >= 0) {
-            if (g_recPersons[slot].arrests < 255)
+            if (charges && g_recPersons[slot].arrests < 255)
                 ++g_recPersons[slot].arrests;
             arrests = g_recPersons[slot].arrests;
             RecPersonsSave();
             wrote = true;
         }
     }
-    const bool charges = CustodyHasCharge(seed);
     // The journal entry and the "booked" feed below are gated
     // on wrote (slot obtained + save invoked): a booking the
     // record store refused is reported as not recorded, never
@@ -979,6 +1221,10 @@ void CustodyBlipOn(CustodyEntry& e) {
     e.blip = HUD::ADD_BLIP_FOR_ENTITY(e.ped);
     if (!e.blip) return;
     BlipGraveyardForget(e.blip);
+    // Blip variety (2026-11-14): the prisoner wears the
+    // handcuffs (188 — the catalogue's closed-handcuffs icon;
+    // no plain variant exists), flashing yellow as before.
+    BlipSetSprite(e.blip, 188); // RADAR_TRACE_HANDCUFFS_CLOSED
     if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(e.blip, 5); // yellow
     ProbeCustodyNatives();
     if (g_cun.blipFlashes) HUD::SET_BLIP_FLASHES(e.blip, true);
@@ -1002,15 +1248,24 @@ void CustodyEscortTask(CustodyEntry& e, Ped officer) {
         TASK::TASK_GO_TO_ENTITY(e.ped, officer, -1, 1.2f, 1.0f,
                                 2.0f, 0);
 }
-void CustodyFollowTask(CustodyEntry& e, Ped officer) {
+// The follow issuance, ped-level: TASK_FOLLOW_TO_OFFSET_OF_ENTITY
+// (1.3 m behind at 2.0) with the shipped go-to fallback
+// (probe-miss). CustodyFollowTask is the entry-level wrapper;
+// the delivery walk-out (BF6, B-8) uses this form because its
+// prisoners' entries are freed at booking.
+void CustodyFollowTaskPed(Ped ped, Ped officer) {
     ProbeCustodyNatives();
+    if (!ped || !officer) return;
     if (g_cun.followOffset)
         TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY(
-            e.ped, officer, MakeVec(0.0f, -1.3f, 0.0f), 2.0f, -1,
+            ped, officer, MakeVec(0.0f, -1.3f, 0.0f), 2.0f, -1,
             0.6f, true);
     else if (g_cun.goToEnt)
-        TASK::TASK_GO_TO_ENTITY(e.ped, officer, -1, 2.0f, 2.0f,
+        TASK::TASK_GO_TO_ENTITY(ped, officer, -1, 2.0f, 2.0f,
                                 2.0f, 0);
+}
+void CustodyFollowTask(CustodyEntry& e, Ped officer) {
+    CustodyFollowTaskPed(e.ped, officer);
 }
 // Back to the standing form of his base state (grab released,
 // follow stopped, officer drove off): the grab attach ends
@@ -1052,6 +1307,10 @@ void CustodyToStanding(CustodyEntry& e) {
     e.postureAt = 0;
     e.postureStage = 0;
     e.pflags &= ~kGrabRetried;
+    e.pflags &= ~kPresKneelLayer; // the task clear below ends
+                                  // any kneel-layer span with
+                                  // his tasks — silently (see
+                                  // CustodyKneelLayerOff)
     ProbeStopNatives();
     if (g_sn.clearTasks && e.ped) TASK::CLEAR_PED_TASKS(e.ped);
     if (CustodyCuffWanted(e)) {
@@ -1060,16 +1319,26 @@ void CustodyToStanding(CustodyEntry& e) {
     }
 }
 // Detain: Stop The Ped's temporary hold, in Arrest Manager's
-// list — hands up, no cuffs, no record. The only ways out are
-// Release (nothing written) and Arrest (upgrades in place).
+// list — hands up, no cuffs, no record. The ways out are
+// Undetain (the row's own reverse press, below), Release
+// (nothing written) and Arrest (upgrades in place).
+void CustodyUndetain(int32_t idx, Ped subject);
 void CustodyDetain() {
     const Ped subject = CustodySubjectPed(kCustodyHoldRange);
     if (!subject) return;
     const int32_t existing = CustodyFind(subject);
     if (existing >= 0) {
-        Notify(g_custody[existing].base == kCustArrested
-                   ? "Ped is already arrested"
-                   : "Ped is already detained");
+        // The toggle (2026-11-14, his order: "Should be able
+        // to undetain suspect"): a DETAINED subject's press
+        // undetains — before this, the press was a dead
+        // notify and Release was the only exit. An ARRESTED
+        // subject keeps the refusal verbatim: arrested flows
+        // leave through Release, never through this row.
+        if (g_custody[existing].base == kCustArrested) {
+            Notify("Ped is already arrested");
+            return;
+        }
+        CustodyUndetain(existing, subject);
         return;
     }
     if (!g_core.onDuty) {
@@ -1137,7 +1406,8 @@ void CustodyApplyArrest(CustodyEntry& e, Ped subject,
 // refuses; any other detained entry upgrades.
 int32_t CustodyArrestClassify(int32_t base, int32_t state) {
     if (base == kCustArrested) return kCustArrestAlready;
-    if (state == kCustTransport || state == kCustTackled)
+    if (state == kCustTransport || state == kCustTackled ||
+        state == kCustWalkBack)
         return kCustArrestBlocked;
     return kCustArrestUpgraded;
 }
@@ -1171,6 +1441,13 @@ void CustodyArrest() {
     int32_t idx = CustodyFind(subject);
     if (idx >= 0) {
         const CustodyEntry& e0 = g_custody[idx];
+        // Batch 2 (BF2, B-15): a man walking back to his car
+        // is mid-release — no verb re-arrests him until the
+        // entry clears.
+        if (e0.state == kCustWalkBack) {
+            Notify("Ped unavailable");
+            return;
+        }
         if (e0.base == kCustArrested ||
             e0.state == kCustTransport || e0.state == kCustTackled) {
             Notify("Ped is already arrested");
@@ -1186,6 +1463,18 @@ void CustodyArrest() {
         Notify("Get closer to the ped");
         return;
     }
+    // The callout arrest gate (behaviour fix 1 amendment,
+    // 2026-11-14): PC's SetPedCantBeArrestedByPlayer — the
+    // A2 armed single whose engage has not resolved refuses
+    // the arrest here too, on the claim AND on the
+    // detained-upgrade alike, until a ring (or the Drop
+    // verb) resolves him. Detain is not the arrest verb and
+    // is not gated (its claim sits in CustodyDetain, below
+    // a different door).
+    if (CalloutPedArrestGated(subject)) {
+        Notify("Ped cannot be arrested yet");
+        return;
+    }
     if (idx < 0) {
         idx = CustodyClaim(subject, kCustArrested);
         if (idx < 0) {
@@ -1194,6 +1483,53 @@ void CustodyArrest() {
         }
     }
     CustodyApplyArrest(g_custody[idx], subject, officer);
+}
+// Batch 2 (BF5, B-11): the stop-side "Arrest (Contraband)"
+// verb — see custody.h. The claim never fires remotely:
+// out of verb range the find stands recorded (the K9
+// indication line + EV_FRISK already posted) and the
+// beat retries while the dog returns, so the officer
+// walking up inside the retry window still lands it;
+// a full table retries the same way. A terminal refusal
+// (already arrested, A2-gated, walk-back, transport) is
+// final — the find stays recorded and the manual Arrest
+// verb remains the officer's other route.
+int32_t CustodyArrestContraband(Ped subject, bool first) {
+    if (!subject || !ENTITY::DOES_ENTITY_EXIST(subject) ||
+        ENTITY::IS_ENTITY_DEAD(subject, false))
+        return 0;
+    if (!g_core.onDuty) return 0;
+    Ped officer = 0;
+    if (!CustodyVerbContext(subject, officer)) {
+        if (first)
+            Notify("K9: contraband found - walk up to arrest him");
+        return -1;
+    }
+    if (CalloutPedArrestGated(subject)) {
+        if (first) Notify("Ped cannot be arrested yet");
+        return 0;
+    }
+    const int32_t idx = CustodyFind(subject);
+    if (idx >= 0) {
+        const CustodyEntry& e0 = g_custody[idx];
+        if (e0.state == kCustWalkBack) return 0;
+        if (e0.base == kCustArrested ||
+            e0.state == kCustTransport || e0.state == kCustTackled)
+            return 0; // already arrested (or mid-transport)
+        const int32_t outcome =
+            CustodyUpgradeArrest(subject, officer);
+        return outcome == kCustArrestUpgraded ||
+                       outcome == kCustArrestAlready
+                   ? 1
+                   : 0;
+    }
+    const int32_t nidx = CustodyClaim(subject, kCustArrested);
+    if (nidx < 0) {
+        if (first) Notify("K9: custody full - contraband noted");
+        return -1;
+    }
+    CustodyApplyArrest(g_custody[nidx], subject, officer);
+    return 1;
 }
 // The shared refusal shape for the movement verbs.
 bool CustodyMoveGate(Ped subject, CustodyEntry*& eOut,
@@ -1214,7 +1550,7 @@ bool CustodyMoveGate(Ped subject, CustodyEntry*& eOut,
         return false;
     }
     if (e.state == kCustTackled || e.state == kCustReleasing ||
-        e.state == kCustExiting) {
+        e.state == kCustExiting || e.state == kCustWalkBack) {
         Notify("Ped unavailable");
         return false;
     }
@@ -1287,8 +1623,91 @@ void CustodyPostureClear(CustodyEntry& e) {
     e.posture = kPostureStanding;
     e.postureAt = 0;
     e.postureStage = 0;
+    e.pflags &= ~kPresKneelLayer; // the wipe below ends any
+                                  // layer span with the pose
     ProbeStopNatives();
     if (g_sn.clearTasks && e.ped) TASK::CLEAR_PED_TASKS(e.ped);
+}
+// The cuffed kneel (adopted 2026-11-14 from probe
+// c9f2ae3c, his hardware verdict the same day: the layered
+// pose works — cuffed + kneeling reads hands behind his
+// back): a cuffed kneel otherwise holds the SURRENDER pose
+// — hands up — because the port's random@arrests family
+// carries NO cuffed-kneel clip (census: arrest_walk,
+// idle_2_hands_up, kneeling_arrest_escape, kneeling_arrest_
+// get_up, kneeling_arrest_idle — every kneel in it is
+// hands-up; none is invented here), and neither PC mod
+// has one (LSPDFR's KneelOnGround never checks the cuff
+// decision; Stop The Ped's kneel is "kneel down and hands
+// on the back of the head" by its own readme). The
+// standing cuffed pose is a LAYER in this tree (prop +
+// flag + the mp_arresting idle), so the kneel layers that
+// same idle OVER the kneel hold as a secondary upper-body
+// task: TASK_PLAY_ANIM with AF_LOOPING | AF_UPPERBODY |
+// AF_SECONDARY (1 | 16 | 32 — dev_ng commands_task.sch:
+// 824/828/829), the game's own secondary pattern
+// (re_prisonerlift.sc:870/874 plays it live; re_arrests.sc:
+// 2337 names the same combination for an arrest anim).
+// Dict, clip and blends are CustodyPlayCuffIdle's
+// verbatim; only the flags differ. Applied once per
+// continuous kneel+cuffed span (the kPresKneelLayer bit),
+// in the SAME TICK as the kneel clip at issuance (the
+// posture leg's issue branch, and the Cuff verb's
+// synchronous leg run) — the probe applied it on the
+// confirmed hold, a full confirm window later, and his
+// hands visibly went up first, then came back (his
+// hardware note on the probe); the confirmed-hold call
+// below remains as the backstop. Logged both ways.
+void CustodyKneelLayerApply(CustodyEntry& e) {
+    if (e.pflags & kPresKneelLayer) return;
+    const Ped ped = e.ped;
+    if (!ped) return;
+    ProbeCustodyNatives();
+    if (!g_cun.playAnim) return;
+    if (g_cun.hasDict &&
+        !STREAMING::HAS_ANIM_DICT_LOADED(kCuffDict)) {
+        if (g_cun.reqDict) STREAMING::REQUEST_ANIM_DICT(kCuffDict);
+        return; // unlanded: the bit stays clear and the
+                // backstop retries on the confirmed hold
+    }
+    TASK::TASK_PLAY_ANIM(ped, kCuffDict, "idle", 8.0f, -8.0f,
+                         -1,
+                         1 | 16 | 32, // AF_LOOPING |
+                                      // AF_UPPERBODY |
+                                      // AF_SECONDARY
+                         0.0f, false, 0, false);
+    e.pflags |= kPresKneelLayer;
+    CustodyLog("kneel-layer-on", &e, ped);
+}
+// End a layer span on this entry. stopIt also stops the
+// clip and logs the end — the routes where no wholesale
+// task wipe follows (the leg guard below, the Get Up verb,
+// a direct kneel -> sit switch). Spans that end inside a
+// wipe (CustodyToStanding, CustodyPostureClear) clear the
+// bit silently at the wipe instead: the anim dies with the
+// tasks and the owning verb's own log line records the
+// transition. The strip logs its own end (it zeroes
+// pflags wholesale).
+void CustodyKneelLayerOff(CustodyEntry& e, bool stopIt) {
+    if (!(e.pflags & kPresKneelLayer)) return;
+    e.pflags &= ~kPresKneelLayer;
+    if (!stopIt) return;
+    ProbeCustodyNatives();
+    if (g_cun.stopAnim && e.ped)
+        TASK::STOP_ANIM_TASK(e.ped, kCuffDict, "idle", -8.0f);
+    CustodyLog("kneel-layer-off", &e, e.ped);
+}
+// The layer's supervision half, run on the confirmed hold:
+// the apply is the backstop for any issuance path that
+// missed the same-tick points (the arrest upgrade lands
+// its decision outside them; it is covered here within
+// one supervision pass), and the off half is the guard
+// for a cuff decision that ever lifts without the strip.
+void CustodyKneelLayerLeg(CustodyEntry& e) {
+    if (CustodyCuffWanted(e))
+        CustodyKneelLayerApply(e);
+    else
+        CustodyKneelLayerOff(e, true);
 }
 // The posture leg: the supervision owner while a standing
 // entry is postured. The standing legs stand down for it
@@ -1296,11 +1715,13 @@ void CustodyPostureClear(CustodyEntry& e) {
 // S1 watchdog would re-issue hands-up over the pose and the
 // arrest leg its cuffed idle. The cuffed package rides as
 // prop + flag (CustodyPresent without its pose — the pose
-// slot is the posture's); the handcuffs flag's documented
-// readers (cuffed get-up poses, vault abort, seat refusal)
-// never arbitrate a scripted anim, and the game's own
-// arrest event holds this same kneel indefinitely under
-// script control, so a cuffed kneel holds.
+// slot is the posture's; the kneel's arms are the adopted
+// layer above, riding as a secondary task over the hold);
+// the handcuffs flag's documented readers (cuffed get-up
+// poses, vault abort, seat refusal) never arbitrate a
+// scripted anim, and the game's own arrest event holds
+// this same kneel indefinitely under script control, so a
+// cuffed kneel holds.
 // The hold is first-use verified (the tree's cuffed-nopose
 // pattern): issued looping in the tree's TASK_PLAY_ANIM
 // shape (custody.cpp's cuffed idle), confirmed playing via
@@ -1334,10 +1755,16 @@ void CustodyPostureLeg(CustodyEntry& e, int32_t now) {
                 CustodyToStanding(e);
                 return;
             }
-            if (g_cun.playAnim)
+            if (g_cun.playAnim) {
+                // The streamed-dict rise: the layer stops
+                // as the get-up clip issues (the verb's
+                // loaded-dict path stops it there instead;
+                // the bit guard makes the two exclusive).
+                CustodyKneelLayerOff(e, true);
                 TASK::TASK_PLAY_ANIM(ped, upDict, upClip, 8.0f,
                                      -8.0f, -1, 0, 0.0f, false, 0,
                                      false);
+            }
             e.postureStage = 2;
             e.holdAt = now;
             e.postureAt = now + 2500;
@@ -1375,6 +1802,12 @@ void CustodyPostureLeg(CustodyEntry& e, int32_t now) {
                                                   : "sit-ok",
                        &e, ped);
         }
+        // The cuffed-kneel layer's backstop: issuance
+        // applies it in the same tick as the kneel clip;
+        // this pass covers any path that missed, and strips
+        // it if the decision ever lifted without the strip.
+        // Kneel entries only — sit is untouched.
+        if (e.posture == kPostureKneel) CustodyKneelLayerLeg(e);
         return;
     }
     // Not playing. Stage 0 past its verify window (holdAt
@@ -1392,6 +1825,17 @@ void CustodyPostureLeg(CustodyEntry& e, int32_t now) {
         TASK::TASK_PLAY_ANIM(ped, dict, clip, 8.0f, -8.0f, -1,
                              1 /* AF_LOOPING */, 0.0f, false, 0,
                              false);
+        // Adoption (2026-11-14): a cuffed entry's layer is
+        // issued in the SAME TICK, immediately after the
+        // kneel clip — never in a later supervision pass.
+        // CustodyPostureOrder runs this leg synchronously,
+        // so the arms are pinned as the kneel starts moving
+        // and there is no hands-up window. (The probe's
+        // hold-confirmed application left exactly that
+        // window; his hardware note on c9f2ae3c is the fix's
+        // reason to exist.)
+        if (e.posture == kPostureKneel && CustodyCuffWanted(e))
+            CustodyKneelLayerApply(e);
         if (e.postureStage == 0 && e.holdAt == 0)
             e.holdAt = now + 1500; // the verify window
     }
@@ -1424,6 +1868,11 @@ void CustodyPostureOrder(int32_t want) {
         return;
     }
     const int32_t now = MISC::GET_GAME_TIMER();
+    // A direct kneel -> sit switch ends the kneel span:
+    // the layer stops with it (Sit carries no layer — its
+    // presentation is the base build's exactly).
+    if (e.posture == kPostureKneel && want != kPostureKneel)
+        CustodyKneelLayerOff(e, true);
     e.posture = want;
     e.postureStage = 0;
     e.postureAt = now + 3000; // the dict-stream deadline
@@ -1473,6 +1922,10 @@ void CustodyGetUp() {
         CustodyToStanding(e);
     } else if (!g_cun.hasDict ||
                STREAMING::HAS_ANIM_DICT_LOADED(upDict)) {
+        // The kneel span ends as the rise begins: the
+        // cuffed layer stops with it, so the get-up clip
+        // owns his arms exactly as the base build's does.
+        CustodyKneelLayerOff(e, true);
         TASK::TASK_PLAY_ANIM(subject, upDict, upClip, 8.0f, -8.0f,
                              -1, 0, 0.0f, false, 0, false);
         e.postureStage = 2;
@@ -1565,7 +2018,11 @@ void CustodyFollow() {
 // applies the package (the pair, then prop + pose) on the
 // next scans — the leg's apply path, reset to run; in the
 // movement states the presentation maintenance carries prop
-// + flag and the pose lands when he stands. Cuffing an entry
+// + flag and the pose lands when he stands. A KNEELING
+// entry is the one postured exception (adoption, 2026-11-
+// 14): his cuffed layer lands in the verb's own tick (the
+// synchronous posture-leg run in the branch below) — the
+// standing pose still waits for Get Up. Cuffing an entry
 // whose package already stands changes nothing (the apply
 // path is idempotent). Uncuff is the ONLY mid-custody removal
 // of the package: the strip (prop + flag + fields) — a grab
@@ -1584,7 +2041,8 @@ void CustodyCuffToggle() {
     }
     CustodyEntry& e = g_custody[idx];
     if (e.state == kCustTackled || e.state == kCustReleasing ||
-        e.state == kCustExiting || e.state == kCustTransport) {
+        e.state == kCustExiting || e.state == kCustTransport ||
+        e.state == kCustWalkBack) {
         Notify("Ped unavailable");
         return;
     }
@@ -1605,10 +2063,24 @@ void CustodyCuffToggle() {
             e.pairAt = 0;
             e.animAt = 0;
             e.pflags = 0;
+            e.poseFix = 0;
             e.holdAt = 0;
         } else {
             CustodyPresent(e, false);
         }
+        // Adoption (2026-11-14): a KNEELING entry gets the
+        // cuffed layer in THIS tick, not at Get Up. The
+        // clear above wiped his tasks — the kneel hold
+        // included — so the posture leg runs synchronously
+        // here, exactly as CustodyPostureOrder runs it: it
+        // re-issues the kneel clip and the layer lands
+        // immediately after it (the leg's issue branch),
+        // arms pinned in the same moment, no standing up.
+        // The rest of the standing package (the cuffing
+        // pair, the standing pose) still waits for Get Up,
+        // per prep 7 — only the layer moved up.
+        if (e.posture == kPostureKneel)
+            CustodyPostureLeg(e, MISC::GET_GAME_TIMER());
         CustodyFeedName("Cuffed ", &e, subject);
         CustodyLog("cuff", &e, subject);
         return;
@@ -1651,7 +2123,7 @@ void CustodyPlace() {
         return;
     }
     if (e.state == kCustTackled || e.state == kCustReleasing ||
-        e.state == kCustExiting) {
+        e.state == kCustExiting || e.state == kCustWalkBack) {
         Notify("Ped unavailable");
         return;
     }
@@ -1754,6 +2226,42 @@ void CustodyTakeOut() {
     e.at = MISC::GET_GAME_TIMER() + 5000;
     CustodyLog("takeout", &e, subject);
 }
+// The release's walk-back arm (Batch 2, BF2 B-15): returns
+// true when the walk-back is armed. The gate is the stop
+// machine's own — a held origin vehicle, the man on foot,
+// within 25 m of it. The cuffs come off AT THE ARM
+// (CustodyUnpresent, keepCuffs = false — the release's own
+// strip path, prop deleted, handcuffs flag off); the
+// "Released" line posts at completion, when the entry
+// clears. The entry stays live in kCustWalkBack until then:
+// group restore, task clear and the no-longer-needed
+// handover all wait for the completion. The walk task is
+// issued at the arm — with no walk native the entry starts
+// at stage 1, where the enter does the walking.
+bool CustodyWalkBackArm(CustodyEntry& e, Ped ped) {
+    if (!e.originVeh || !ENTITY::DOES_ENTITY_EXIST(e.originVeh))
+        return false;
+    if (!ped || !ENTITY::DOES_ENTITY_EXIST(ped)) return false;
+    if (!g_p2n.inAnyVeh || PED::IS_PED_IN_ANY_VEHICLE(ped, false))
+        return false;
+    const Vector3 pp = ENTITY::GET_ENTITY_COORDS(ped, false);
+    const Vector3 vp = ENTITY::GET_ENTITY_COORDS(e.originVeh, false);
+    if (StopDist2D(pp, vp) > kWalkBackRangeM) return false;
+    CustodyUnpresent(e, /*keepCuffs=*/false);
+    e.state = kCustWalkBack;
+    e.at = MISC::GET_GAME_TIMER() + kWalkBackWalkMs;
+    e.holdAt = 0;
+    if (g_cun.goToEnt) {
+        e.walkStage = 0;
+        TASK::TASK_GO_TO_ENTITY(ped, e.originVeh, -1,
+                                kWalkBackSpeed, kWalkBackArriveM,
+                                2.0f, 0);
+    } else {
+        e.walkStage = 1;
+    }
+    CustodyLog("walkback arm", &e, ped);
+    return true;
+}
 // Release suspect: out of the car first if he is in one (the
 // entry completes on the supervision cadence, in its
 // kCustReleasing leg), then the full unwind — cuffs off,
@@ -1792,12 +2300,71 @@ void CustodyRelease() {
     // Prep 7: posture clears first; the unwind below then
     // ends the entry whole (its reset zeroes the field too).
     CustodyPostureClear(e);
+    // Batch 2 (BF2, B-15): a released ped with a car of his
+    // own nearby walks back to it instead — the walk-back
+    // arms here (cuffs stripped at the arm) and "Released"
+    // posts at its completion. Otherwise the unwind below
+    // frees him at once, exactly as before.
+    if (CustodyWalkBackArm(e, subject)) {
+        return;
+    }
     CustodyClearEntry(idx, true);
     StrBuf feed;
     feed.Add("Released ");
     feed.Add(name.buf);
     Notify(feed.buf);
     CustodyLog("release", nullptr, subject);
+}
+// Undetain: the Detain row's reverse face (2026-11-14).
+// Detain wrote nothing — no record, no filing — and the
+// reverse writes nothing either: no charges, no docket, no
+// event (Release pushes none, and neither does this). The
+// sequence mirrors Release's on-foot unwind exactly: posture
+// clears first (the Prep 7 discipline — the pose and any
+// cuffed-kneel layer die with the clear, no stranded posture
+// supervision), then the entry ends through the full free
+// (CustodyClearEntry with releasePed = true): cuffs stripped
+// on the tree's own path (CustodyUnpresent ->
+// CustodyStripCuffs: prop deleted, handcuffs flag off — an
+// entry leaving custody never strands an LSPDNX cuff state
+// with no entry left to manage it), grab detached, group
+// restored, tasks cleared, blocking lifted, ped handed back
+// as no-longer-needed. Bookkeeping states refuse with the
+// verb guards' own lines instead of tearing down
+// mid-machine: transport ("Transport already pending"),
+// seated / entering ("Remove ped from vehicle" — Take Out
+// and Release own the in-car faces), tackled / releasing /
+// exiting ("Ped unavailable"). The standing detained state
+// and the officer-driven held / follow states free at once,
+// exactly as Release frees them.
+void CustodyUndetain(int32_t idx, Ped subject) {
+    CustodyEntry& e = g_custody[idx];
+    switch (e.state) {
+        case kCustTransport:
+            Notify("Transport already pending");
+            return;
+        case kCustSeated:
+        case kCustEntering:
+            Notify("Remove ped from vehicle");
+            return;
+        case kCustTackled:
+        case kCustReleasing:
+        case kCustExiting:
+        case kCustWalkBack:
+            Notify("Ped unavailable");
+            return;
+        default:
+            break;
+    }
+    StrBuf name;
+    CustodyName(&e, subject, name);
+    CustodyPostureClear(e);
+    CustodyClearEntry(idx, true);
+    StrBuf feed;
+    feed.Add("Undetained ");
+    feed.Add(name.buf);
+    Notify(feed.buf);
+    CustodyLog("undetain", nullptr, subject);
 }
 
 // ---------- the Custody page (page 14) ------------------------------------------
@@ -1830,6 +2397,7 @@ const char* CustodyStateText(const CustodyEntry* e) {
         case kCustTackled: return "Tackled";
         case kCustReleasing: return "Released";
         case kCustExiting: return "Leaving vehicle";
+        case kCustWalkBack: return "Walking back";
         default: return "In custody";
     }
 }
@@ -1863,8 +2431,16 @@ void CustodyMenuRow(int32_t row, const char*& label, StrBuf& value) {
             break;
         }
         case 1:
-            label = "Detain";
-            value.Add(e ? (e->base == kCustDetained ? "Detained"
+            // The toggle row: the label names both faces
+            // (the Cuff / Uncuff pattern) and the value names
+            // the action the press performs (the Grab row's
+            // action-value pattern) — "Detain" on a free ped,
+            // "Undetain" on a detained one. An arrested
+            // subject keeps the state value "Arrested": his
+            // press is the standing refusal. His state still
+            // shows on the Subject row either way.
+            label = "Detain / Undetain";
+            value.Add(e ? (e->base == kCustDetained ? "Undetain"
                                                     : "Arrested")
                         : "Detain");
             break;
@@ -2007,7 +2583,8 @@ int32_t CustodyCellsContext(Ped officer) {
         const CustodyEntry& e = g_custody[i];
         if (e.state == kCustFree || e.base != kCustArrested) continue;
         if (e.state == kCustSeated || e.state == kCustEntering ||
-            e.state == kCustTransport || e.state == kCustExiting)
+            e.state == kCustTransport || e.state == kCustExiting ||
+            e.state == kCustWalkBack)
             continue;
         if (ENTITY::DOES_ENTITY_EXIST(e.ped) &&
             Dist3(ENTITY::GET_ENTITY_COORDS(e.ped, false), cp) <= 3.5f)
@@ -2017,6 +2594,12 @@ int32_t CustodyCellsContext(Ped officer) {
 }
 
 // ---------- the booking sequence (C2) ----------------------------------------------
+// Forward declarations (defined with the release leg below):
+// the factored guard spawn, the cell-ring forget, and the
+// keeper window's pure due rule (BF6, B-19).
+Ped CustodyBookSpawnGuard(float x, float y, float z, Ped prisoner);
+void CustodyBookRingForget(Ped ped);
+bool CustodyBookKeeperDue(int32_t far, int32_t now, int32_t cleanAt);
 // One machine, two modes (guard hand-over 0, cells walk-in 1),
 // in the screen-fade idiom: press -> record check -> fade out
 // -> the placement lands under the black -> booking writes
@@ -2025,9 +2608,11 @@ int32_t CustodyCellsContext(Ped officer) {
 // After a guard booking the pair walks away behind the car
 // at the fade-in (CUS-11) but stays the machine's (the
 // guard in the prisoner's own relationship group, so nobody
-// fights) until the officer leaves or a minute passes; a cells
-// prisoner stays frozen in the cell until the officer leaves
-// the area. Plain members, no initializers.
+// fights) until the officer leaves or a minute passes; since
+// BF6 (B-19) a cells booking walks in the same way (the
+// prisoner placed at the MRPD dropoff, the guard beside
+// him) and the pair is released at the same keeper window
+// — the frozen mannequin in the cell is gone. Plain members, no initializers.
 enum BookStage : int32_t {
     kBookIdle = 0,
     kBookFadeOut = 1,
@@ -2116,6 +2701,10 @@ void CustodyBookCellsStart(int32_t idx) {
     g_book.prisoner = e.ped;
     g_book.veh = 0;
     g_book.guard = 0;
+    // BF6 (B-19): the guard rides the fade — request his
+    // model now, as the guard start does, so the spawn at
+    // place usually lands instead of degrading.
+    STREAMING::REQUEST_MODEL(kCustodyGuardModel);
     if (g_cun.fadeOut) CAMERA::DO_SCREEN_FADE_OUT(400);
     g_book.stage = kBookFadeOut;
     g_book.at = MISC::GET_GAME_TIMER() + 3500;
@@ -2138,33 +2727,10 @@ void CustodyBookGuardPlace() {
     // The guard: the prison guard model, spawned beside the
     // prisoner and put in the prisoner's own group (Respect
     // both ways by the claim's setup) — a booking, not a fight.
-    // If the model never streamed in, the hand-over degrades
-    // to the prisoner placed alone; the booking still writes.
-    if (g_cun.createPed &&
-        STREAMING::HAS_MODEL_LOADED(kCustodyGuardModel)) {
-        const Ped guard = PED::CREATE_PED(
-            kCustodyPedType, kCustodyGuardModel,
-            MakeVec(d.x + 1.2f, d.y, d.z), 0.0f, false, false);
-        STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kCustodyGuardModel);
-        if (guard) {
-            g_book.guard = guard;
-            if (g_p2n.mission)
-                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(guard, true,
-                                                     true);
-            if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(guard, true);
-            if (g_sn.blockEvents)
-                PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(guard,
-                                                          true);
-            if (g_cun.relGet && prisoner &&
-                ENTITY::DOES_ENTITY_EXIST(prisoner))
-                PED::SET_PED_RELATIONSHIP_GROUP_HASH(
-                    guard,
-                    PED::GET_PED_RELATIONSHIP_GROUP_HASH(prisoner));
-            if (g_cun.turnFace && prisoner)
-                TASK::TASK_TURN_PED_TO_FACE_ENTITY(guard, prisoner,
-                                                   -1);
-        }
-    }
+    // (Factored: CustodyBookSpawnGuard, shared with the cells
+    // booking since BF6.)
+    g_book.guard =
+        CustodyBookSpawnGuard(d.x, d.y, d.z, prisoner);
     if (prisoner && ENTITY::DOES_ENTITY_EXIST(prisoner) &&
         g_book.guard && g_cun.turnFace)
         TASK::TASK_TURN_PED_TO_FACE_ENTITY(prisoner, g_book.guard,
@@ -2183,16 +2749,39 @@ void CustodyBookGuardPlace() {
 }
 void CustodyBookCellsPlace() {
     const Ped prisoner = g_book.prisoner;
+    // BF6 (B-19): the freeze is gone. The prisoner is
+    // placed at the MRPD dropoff point — the start of the
+    // guard booking's walk-in route — and walks in with a
+    // guard, instead of being teleported straight to the
+    // cells point and FROZEN there. The brief's literal
+    // "walk from the cells point to the inside point" is a
+    // zero-length walk as written: the cells point IS the
+    // route's end (kCustodyBookIn[1] == the cells point,
+    // 464.44, -1007.45, 25.56), so the walk that exists is
+    // dropoff -> cells, the guard booking's own route
+    // (hardware-proven in 54ed17c9), and this place starts
+    // it there. No freeze is ever set now; the ring loop's
+    // unfreeze calls below are no-ops kept as the wrap's
+    // own defence.
+    const CustodyDropDef& d = kCustodyDrops[kCustodyMrpdDrop];
     if (prisoner && ENTITY::DOES_ENTITY_EXIST(prisoner)) {
         ENTITY::SET_ENTITY_COORDS(
-            prisoner,
-            MakeVec(kCustodyCellsX, kCustodyCellsY, kCustodyCellsZ),
-            false, false, false, true);
+            prisoner, MakeVec(d.x, d.y, d.z), false, false, false,
+            true);
         ProbeStopNatives();
         if (g_sn.setHeading)
-            ENTITY::SET_ENTITY_HEADING(prisoner, kCustodyCellsHeading);
-        if (g_cun.freeze)
-            ENTITY::FREEZE_ENTITY_POSITION(prisoner, true);
+            ENTITY::SET_ENTITY_HEADING(prisoner,
+                                       kCustodyCellsHeading);
+        // The guard walks him in (StarkillerVv's decision:
+        // reuse the guard spawn) — 1.2 m beside him at the
+        // dropoff, as in the guard booking. If the model
+        // never streamed in, he walks in alone; the booking
+        // still writes.
+        g_book.guard =
+            CustodyBookSpawnGuard(d.x, d.y, d.z, prisoner);
+        if (g_book.guard && g_cun.turnFace)
+            TASK::TASK_TURN_PED_TO_FACE_ENTITY(prisoner,
+                                               g_book.guard, -1);
         // Remember him for the leave-the-area cleanup; the
         // ring's oldest is released (unfrozen, the game's) when
         // it wraps.
@@ -2209,12 +2798,69 @@ void CustodyBookCellsPlace() {
         slot = prisoner;
         g_book.cellNext = (g_book.cellNext + 1) & 3;
     }
-    // The ring owns the prisoner from here — the guard-pair
-    // cleanup leg below must not see him.
-    g_book.prisoner = 0;
+    // The pair owns the prisoner from here: unlike the
+    // shipped place, g_book.prisoner is NOT zeroed — the
+    // idle cleanup's pair leg releases guard + prisoner at
+    // the keeper window (120 m / 60 s) exactly as for the
+    // guard booking, and clears his ring slot there. The
+    // ring still records him (the wrap above), but the ring
+    // loop skips pair-owned peds.
     CustodyBookRecord(g_book.idx, 1);
+    g_book.cleanAt = MISC::GET_GAME_TIMER() + 60000;
     g_book.stage = kBookHold;
     g_book.at = MISC::GET_GAME_TIMER() + 700;
+}
+// The keeper window's due rule, factored pure (BF6, B-19):
+// a booked pair is released when the officer is far from
+// the dropoff (far) or the 60 s window has run out
+// (now >= cleanAt) — the same window for the guard pair
+// and, since BF6, for the cells pair. Pinned in
+// CustodyTransportSelfTest.
+bool CustodyBookKeeperDue(int32_t far, int32_t now,
+                          int32_t cleanAt) {
+    return far != 0 || now >= cleanAt;
+}
+// Forget one ped from the 4-cell ring: every release site
+// for a pair-owned prisoner clears his slot, so the ring
+// never holds a handle the pair leg already handed back.
+void CustodyBookRingForget(Ped ped) {
+    if (!ped) return;
+    for (int32_t i = 0; i < 4; ++i)
+        if (g_book.cellPeds[i] == ped) g_book.cellPeds[i] = 0;
+}
+// Spawn the booking guard beside a point (the guard
+// booking's spawn, factored for the cells booking): the
+// prison guard model, mission entity, keep-task, events
+// blocked, in the prisoner's own relationship group,
+// facing him. 0 when the model never streamed in (the
+// hand-over degrades to the prisoner alone; the booking
+// still writes) or a probe missed.
+Ped CustodyBookSpawnGuard(float x, float y, float z,
+                          Ped prisoner) {
+    ProbeCustodyNatives();
+    if (!g_cun.createPed ||
+        !STREAMING::HAS_MODEL_LOADED(kCustodyGuardModel))
+        return 0;
+    const Ped guard = PED::CREATE_PED(
+        kCustodyPedType, kCustodyGuardModel,
+        MakeVec(x + 1.2f, y, z), 0.0f, false, false);
+    STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(kCustodyGuardModel);
+    if (!guard) return 0;
+    ProbePhase2Natives();
+    if (g_p2n.mission)
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(guard, true, true);
+    ProbeStopNatives();
+    if (g_sn.keepTask) PED::SET_PED_KEEP_TASK(guard, true);
+    if (g_sn.blockEvents)
+        PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(guard, true);
+    if (g_cun.relGet && prisoner &&
+        ENTITY::DOES_ENTITY_EXIST(prisoner))
+        PED::SET_PED_RELATIONSHIP_GROUP_HASH(
+            guard,
+            PED::GET_PED_RELATIONSHIP_GROUP_HASH(prisoner));
+    if (g_cun.turnFace && prisoner)
+        TASK::TASK_TURN_PED_TO_FACE_ENTITY(guard, prisoner, -1);
+    return guard;
 }
 // The full release sequence every other custody release
 // uses (CustodyClearEntry, the transport legs): tasks
@@ -2237,46 +2883,75 @@ void CustodyBookReleasePed(Ped ped) {
         ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
     }
 }
-// CUS-11 Part 2: at the fade-in the booked pair walks away
-// behind the booking vehicle instead of standing face to
-// face until the keeper window ends — PC Arrest Manager's
-// Jailer pattern (suspectOutOfCar: suspect to
-// RelativeBack*8 at 1.4 m/s, guard to *9 at 1.5 m/s).
-// Targets are captured from g_book.veh while it is still
-// the booking vehicle; the face tasks are cleared first
+// CUS-11 Part 2: at the fade-in the booked pair walks off
+// instead of standing face to face until the keeper window
+// ends — PC Arrest Manager's Jailer pattern (the 1.4 / 1.5
+// m/s paces are its). The face tasks are cleared first
 // (the tree's clear-then-issue shape, custody.cpp:385),
 // and the guard keeps his mission-entity + keep-task
 // latches through the walk so the game cannot steal the
 // task — the release sequence drops them at cleanup. A
-// dead vehicle handle or a probe miss skips the walk for
-// this booking; the keeper window and its release are
-// unchanged either way.
+// probe miss skips the walk for this booking; the keeper
+// window and its release are unchanged either way.
+//
+// Where they walk: INTO the station (2026-11-14, his
+// correction — "They should walk into the pd.."). Two
+// earlier shapes are superseded whole: the original *8 /
+// *9 stroll behind the car ended mid-lot (his photo: the
+// guard stopped at the gate, the prisoner wandering the
+// lot), and the -45 / -49 m run out to the street built on
+// that photo implemented the wrong intent. The targets
+// are now the per-station inside points of kCustodyBookIn
+// (derivation + evidence at the table): the prisoner
+// leads to the inside point, the guard follows to his own
+// point short of it. The targets are absolute, so the
+// walk no longer needs the booking vehicle at all. The
+// chosen point is logged once per walk (below) so his
+// next run's stations.txt proves which point each station
+// used. Navmesh honesty: the go-to crosses the station's
+// doorway — at MRPD the pair paths through the rear door
+// on the interior navmesh; at the four stations with no
+// enterable interior the closed door stops them at the
+// threshold, which reads as delivered to the door. Either
+// way there is NO early despawn: inside or at the door,
+// the keeper (120 m / 60 s, full release) takes them on
+// schedule. Speeds unchanged (1.4 / 1.5).
 void CustodyBookWalkAway() {
-    if (g_book.mode != 0) return;
-    if (!g_book.veh || !ENTITY::DOES_ENTITY_EXIST(g_book.veh))
+    // BF6 (B-19): no mode gate any more — the cells pair
+    // walks the same route (drop 1 is MRPD, whose inside
+    // point is the cells point itself). The targets are
+    // drop-indexed, so the same table serves both modes.
+    if (g_book.drop < 0 || g_book.drop >= kCustodyDropCount)
         return;
     ProbeStopNatives();
     ProbeCustodyNatives();
-    if (!g_sn.offset || !g_cun.goToCoord) return;
-    const Vector3 backPrisoner =
-        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
-            g_book.veh, MakeVec(0.0f, -8.0f, 0.0f));
-    const Vector3 backGuard =
-        ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(
-            g_book.veh, MakeVec(0.0f, -9.0f, 0.0f));
+    if (!g_cun.goToCoord) return;
+    const CustodyBookInDef& t = kCustodyBookIn[g_book.drop];
+    {
+        char line[128];
+        int len = 0;
+        line[0] = '\0';
+        LogCat(line, len, 128, "book-walk-in drop=");
+        LogNum(line, len, 128, g_book.drop);
+        LogCat(line, len, 128, " to=");
+        LogNum(line, len, 128, int32_t(t.px));
+        LogCat(line, len, 128, ",");
+        LogNum(line, len, 128, int32_t(t.py));
+        StopLogCp(line);
+    }
     if (g_book.prisoner &&
         ENTITY::DOES_ENTITY_EXIST(g_book.prisoner)) {
         if (g_sn.clearTasks)
             TASK::CLEAR_PED_TASKS(g_book.prisoner);
-        TASK::TASK_GO_TO_COORD_ANY_MEANS(g_book.prisoner,
-                                         backPrisoner, 1.4f, 0,
-                                         false, 0, -1.0f);
+        TASK::TASK_GO_TO_COORD_ANY_MEANS(
+            g_book.prisoner, MakeVec(t.px, t.py, t.pz), 1.4f, 0,
+            false, 0, -1.0f);
     }
     if (g_book.guard && ENTITY::DOES_ENTITY_EXIST(g_book.guard)) {
         if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(g_book.guard);
-        TASK::TASK_GO_TO_COORD_ANY_MEANS(g_book.guard, backGuard,
-                                         1.5f, 0, false, 0,
-                                         -1.0f);
+        TASK::TASK_GO_TO_COORD_ANY_MEANS(
+            g_book.guard, MakeVec(t.gx, t.gy, t.gz), 1.5f, 0,
+            false, 0, -1.0f);
     }
 }
 void CustodyBookTick(int32_t now) {
@@ -2309,21 +2984,24 @@ void CustodyBookTick(int32_t now) {
     }
     // Idle: the booked pairs' cleanup. The guard + prisoner
     // stay at the dropoff until the officer is 120 m away or
-    // the minute is up; cells prisoners stay frozen until the
-    // officer leaves the MRPD area, then thaw and become the
-    // game's.
+    // the minute is up; since BF6 (B-19) the cells pair is
+    // released by this same leg (the cells place keeps the
+    // prisoner pair-owned and stamps the same 60 s window),
+    // and the leg clears his cell-ring slot so the ring
+    // never holds a handle it already handed back.
     if (g_book.guard || g_book.prisoner) {
         Ped officer = 0;
-        bool far = now >= g_book.cleanAt;
-        if (!far && PlayerReady(officer)) {
+        bool far = false;
+        if (PlayerReady(officer)) {
             const CustodyDropDef& d = kCustodyDrops[g_book.drop];
             const Vector3 op =
                 ENTITY::GET_ENTITY_COORDS(officer, false);
             far = Dist3(op, MakeVec(d.x, d.y, d.z)) > 120.0f;
         }
-        if (far) {
+        if (CustodyBookKeeperDue(far, now, g_book.cleanAt)) {
             CustodyBookReleasePed(g_book.guard);
             CustodyBookReleasePed(g_book.prisoner);
+            CustodyBookRingForget(g_book.prisoner);
             g_book.guard = 0;
             g_book.prisoner = 0;
             g_book.veh = 0;
@@ -2341,6 +3019,10 @@ void CustodyBookTick(int32_t now) {
                 g_book.cellPeds[i] = 0;
                 continue;
             }
+            // Pair-owned prisoners are the pair leg's, not
+            // the ring's — it releases them at the keeper
+            // window and clears the slot there.
+            if (p == g_book.prisoner) continue;
             if (haveOfficer &&
                 Dist3(ENTITY::GET_ENTITY_COORDS(officer, false),
                       cp) > 120.0f) {
@@ -2374,7 +3056,10 @@ void CustodyBookTeardown() {
     ProbeCustodyNatives();
     if (g_cun.fadeIn) CAMERA::DO_SCREEN_FADE_IN(400);
     CustodyBookReleasePed(g_book.guard);
-    if (pairOwnsPrisoner) CustodyBookReleasePed(g_book.prisoner);
+    if (pairOwnsPrisoner) {
+        CustodyBookReleasePed(g_book.prisoner);
+        CustodyBookRingForget(g_book.prisoner);
+    }
     g_book.stage = kBookIdle;
     g_book.guard = 0;
     g_book.prisoner = 0;
@@ -2421,12 +3106,28 @@ enum PtxStage : int32_t {
     kPtxEscortBack = 9, // escort + prisoner walking to the door
     kPtxEscortLoad = 10, // the shipped enter/warp/confirm ladder
     kPtxEscortRet = 11, // bus escort returning to his seat
+    // BF6 (B-8): the delivery walk-out — the booked
+    // prisoners step out of the van and walk to the
+    // dropoff point behind the escort, then are released
+    // at the door; the van leaves empty.
+    kPtxDeliver = 12,
 };
 constexpr int32_t kPtxLoadMs = 5000;
 constexpr int32_t kPtxWalkTimeoutMs = 20000;
 // The enroute cruise: the speed the drive-in is tasked at,
 // and the ETA line's stated basis (distance / this speed).
 constexpr float kPtxEnrouteSpeed = 15.0f;
+// The transport drive mode (2026-11-14): the follow mode
+// (DF_StopForCars | DF_StopForPeds) PLUS the two steer bits
+// the game's standard mode carries — DF_SteerAroundStationary
+// Cars (8) and DF_SteerAroundObjects (32), commands_vehicle.
+// sch's DRIVINGMODE enum. The bare follow mode WAITS instead
+// of steering around anything in its way, so on the crowded
+// dropoff street the van stopped and crept in little steps
+// behind every parked car (StarkillerVv, 2026-11-14). The
+// shared kFollowFootFlags itself is untouched: the pullover
+// and service follow drives keep their shipped mode.
+constexpr int32_t kPtxDriveMode = kFollowFootFlags | 8 | 32;
 // Arrival watchdog (2026-10-20): the enroute leg is judged on
 // distance progress, never on a bare elapsed timer — a unit
 // closing distance through traffic never trips it, a unit
@@ -2480,19 +3181,27 @@ bool PtxEscortValid() {
 }
 // The ONE escort detach site (prep §4 census rule): the load
 // point, the §3.4 fallback and the cancel/fail funnels all
-// route through here. The entry stays kCustTransport —
-// CustodyDetachGrab is state-gated to kCustHeld and must not
-// fire on a transport entry — so the chain detaches via the
-// shipped DETACH_ENTITY native directly.
+// route through here. BF6 (B-9): the escort no longer
+// attaches the prisoner — he follows — so this clears his
+// follow task instead of detaching an entity. The entry
+// stays kCustTransport — CustodyDetachGrab is state-gated
+// to kCustHeld and must not fire on a transport entry —
+// and the task clear is the tree's standing discipline
+// (E-04): a movement task issued for the state being left
+// must not survive ownerless into the next one. Every
+// caller replaces the task at once (the enter task, a
+// fresh take) or returns the ped through CustodyToStanding
+// (which clears again), so the clear never strands a
+// walking prisoner.
 void PtxEscortDetach() {
     if (!g_ptx.holding) return;
     g_ptx.holding = 0;
     const Ped p = (g_ptx.loading >= 0 && g_ptx.loading < g_ptx.count)
                       ? g_ptx.ped[g_ptx.loading]
                       : 0;
-    ProbeCustodyNatives();
-    if (p && g_cun.detach && ENTITY::DOES_ENTITY_EXIST(p))
-        ENTITY::DETACH_ENTITY(p, true, true);
+    ProbeStopNatives();
+    if (p && g_sn.clearTasks && ENTITY::DOES_ENTITY_EXIST(p))
+        TASK::CLEAR_PED_TASKS(p);
 }
 // The §3.4 fallback verdict: silent in the feed (decision
 // D6), logged to stations.txt with the prisoner's model.
@@ -2529,9 +3238,9 @@ void CustodyTransportReturnPrisoner(int32_t i) {
     CustodyToStanding(e);
 }
 
-// The unit's blip: the Backup dispatch treatment — an entity
-// blip on the vehicle, colour 3 (blue), no sprite, no
-// short-range call. It stands from the spawn that starts the
+// The unit's blip: an entity blip on the vehicle, colour 3
+// (blue) wearing the security-van sprite (blip variety,
+// 2026-11-14), no short-range call. It stands from the spawn that starts the
 // job until the job's end funnels through ReleaseUnit (or the
 // re-route despawn), so exactly one transport blip ever
 // stands and none outlives the job.
@@ -2542,6 +3251,10 @@ void CustodyTransportBlipOn() {
     g_ptx.blip = HUD::ADD_BLIP_FOR_ENTITY(g_ptx.veh);
     if (!g_ptx.blip) return;
     BlipGraveyardForget(g_ptx.blip);
+    // Blip variety (2026-11-14): the armoured-van icon (67)
+    // reads "prisoner transport" at a glance and ends the
+    // shipped face's confusion with a backup unit en route.
+    BlipSetSprite(g_ptx.blip, 67); // RADAR_TRACE_SECURITY_VAN
     if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(g_ptx.blip, 3);
 }
 void CustodyTransportBlipOff() {
@@ -2616,6 +3329,7 @@ void CustodyTransportReset() {
     g_ptx.escMiss = 0;
     g_ptx.escSeat = -1;
     g_ptx.escFromCar = 0;
+    g_ptx.deliverN = 0;
 }
 // Fail clean: committed prisoners who are still ours go back
 // to standing custody; the unit is released; nothing keeps
@@ -2665,6 +3379,24 @@ void CustodyTransportFail(bool silent) {
     // the officer's car, §3.2). No path leaves a prisoner
     // attached, tasked-out, or state-orphaned (§3.4).
     PtxEscortDetach();
+    // BF6 (B-8): prisoners already booked at the dropoff
+    // and out on the walk-out have no entries left to
+    // return — their only owner is this machine's ped
+    // list. Release them the Depart way
+    // (no-longer-needed), so a duty-off or mid-walk
+    // failure never strands a booked man standing at the
+    // station with keep-task latched.
+    if (g_ptx.deliverN > 0) {
+        ProbeStopNatives();
+        for (int32_t i = 0; i < g_ptx.deliverN; ++i) {
+            Ped p = g_ptx.ped[i];
+            if (p && ENTITY::DOES_ENTITY_EXIST(p) && g_sn.pedDone) {
+                Ped q = p;
+                ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&q);
+            }
+            g_ptx.ped[i] = 0;
+        }
+    }
     for (int32_t i = 0; i < g_ptx.count; ++i)
         CustodyTransportReturnPrisoner(i);
     if (g_ptx.driver &&
@@ -2768,7 +3500,8 @@ void CustodyTransportCancel() {
     const Ped firstPed = g_ptx.count > 0 ? g_ptx.ped[0] : 0;
     // Mid-escort cancel detaches the held prisoner first,
     // through the same one detach site as the §3.4 fallback
-    // (prep §4): he stands free of the attach, in custody,
+    // (prep §4): he stands free of the follow task, in
+    // custody,
     // where he stood, before the job teardown.
     PtxEscortDetach();
     for (int32_t i = 0; i < g_ptx.count; ++i)
@@ -2813,7 +3546,7 @@ void CustodyTransportDrive(float x, float y, float z, float speed) {
     if (g_sn.driveToCoord && g_ptx.driver && g_ptx.veh)
         TASK::TASK_VEHICLE_DRIVE_TO_COORD(
             g_ptx.driver, g_ptx.veh, MakeVec(x, y, z), speed, 0,
-            int32_t(g_ptx.vehModel), kFollowFootFlags, 2.0f, 4.0f);
+            int32_t(g_ptx.vehModel), kPtxDriveMode, 2.0f, 4.0f);
 }
 // The spawn point: 85 m behind the officer, on the ground —
 // the service machine's shape, keyed to the officer (there is
@@ -2873,7 +3606,7 @@ void CustodyTransportRequest(Ped subject) {
         return;
     }
     if (e.state == kCustTackled || e.state == kCustReleasing ||
-        e.state == kCustExiting) {
+        e.state == kCustExiting || e.state == kCustWalkBack) {
         Notify("Ped unavailable");
         return;
     }
@@ -2939,7 +3672,8 @@ void CustodyTransportRequest(Ped subject) {
                 continue;
             if (o.state == kCustTransport || o.state == kCustSeated ||
                 o.state == kCustEntering || o.state == kCustTackled ||
-                o.state == kCustReleasing || o.state == kCustExiting)
+                o.state == kCustReleasing || o.state == kCustExiting ||
+                o.state == kCustWalkBack)
                 continue;
             if (!o.ped || !ENTITY::DOES_ENTITY_EXIST(o.ped)) continue;
             CustodyEntryLink(o);
@@ -3140,16 +3874,23 @@ void CustodyTransportReroute(Ped officer, bool ready, int32_t now,
 }
 // ---------- option 2: the escorted handoff (prep §3) -------------------------
 // The chain replaces the shipped Walkup -> Loading span.
-// Per prisoner, in commit order: walk-to, take (the shipped
-// CustodyGrabAttach verbatim), walk-back to the vehicle's
-// loading door, load (the shipped enter/warp/confirm
-// ladder). The prisoner's entry stays kCustTransport for
-// the whole job — the machine owns him; the grab is a RAW
-// attach + the holding flag, never the kCustHeld state (the
-// supervision Held leg and the player's verb gates must not
-// take his tasks). The prisoner is NEVER un-presented by
-// the escort: no CustodyStripCuffs / CustodyUnpresent call
-// exists anywhere in this chain.
+// Per prisoner, in commit order: walk-to, take (BF6, B-9:
+// the prisoner's own follow task behind the escort —
+// TASK_FOLLOW_TO_OFFSET_OF_ENTITY, the custody Follow task
+// — instead of the shipped side attach), walk-back to the
+// vehicle's loading door, load (the shipped enter/warp/
+// confirm ladder). The prisoner's entry stays kCustTransport
+// for the whole job — the machine owns him; the follow is a
+// TASK, never the kCustHeld state (the supervision Held leg
+// and the player's verb gates must not take his tasks). The
+// prisoner is NEVER un-presented by the escort: no
+// CustodyStripCuffs / CustodyUnpresent call exists anywhere
+// in this chain — and the cuff package rides the walk as
+// prop + flag (the take re-presents withPose = false: a
+// pose task would replace the follow task, the
+// movement-state idiom), so an escorted suspect stays
+// cuffed through the walk and the idle returns when he
+// stands again.
 // Progress sampler (§3.4): arm at each sub-leg's issue;
 // stuck = no net closing >= 1.0 m over a 4 s window while
 // still outside the sub-leg's arrival radius, OR the sub-
@@ -3169,6 +3910,37 @@ bool PtxEscortStuck(float d, float arriveR, int32_t now) {
         g_ptx.escSampleAt = now;
     }
     return d > arriveR && now - g_ptx.escSampleAt >= kPtxEscStuckMs;
+}
+// The follow-theft watchdog's sample math, factored pure
+// (BF6, B-9 — the Follow leg's own theft rule, applied to
+// the escort's prisoner): slow = the prisoner's speed
+// < 0.1 m/s, far = > 3.0 m behind the escort, miss =
+// consecutive still+behind samples so far. The count
+// resets the moment he moves or closes; it reaches the
+// two-scan threshold on the second consecutive still+
+// behind sample.
+int32_t PtxFollowMissNext(int32_t slow, int32_t far, int32_t miss) {
+    return (slow != 0 && far != 0) ? miss + 1 : 0;
+}
+bool PtxFollowTheftDue(int32_t miss) { return miss >= 2; }
+// The delivery walk-out's step advance, factored pure
+// (BF6, B-8). step 0 = exit (the escort and every
+// delivered prisoner leave the van), 1 = walk (behind
+// the escort to the dropoff point), 2 = release
+// (terminal — the caller releases the walked-out peds
+// there, then the escort re-enters or the van leaves).
+// exited = escort + every delivered ped out of the
+// vehicle; arrived = escort within the arrival read of
+// the walk target; expired = the step's cap reached. A
+// step-0 expiry still walks (whoever is still seated
+// rides along as shipped); a step-1 expiry or arrival
+// releases where they stand.
+int32_t PtxDeliverNextStep(int32_t step, int32_t exited,
+                           int32_t arrived, int32_t expired) {
+    if (step == 0) return exited != 0 ? 1 : (expired != 0 ? 1 : 0);
+    if (step == 1)
+        return (arrived != 0 || expired != 0) ? 2 : 1;
+    return 2;
 }
 // The vehicle's loading-door point: its coords offset to
 // the rear-left in its own frame (the tree's offset idiom;
@@ -3244,12 +4016,13 @@ void PtxEscortDirectLoad(int32_t now) {
                                              g_ptx.seatOf[i]);
     }
 }
-// §3.4 revert point: detach if attached (the prisoner
-// stands wherever he is — on the ground, custody-owned,
-// state still kCustTransport, cuff package untouched),
-// log the verdict (silent in feed, D6), then run today's
-// direct load for him. leg: 0 = walk-to, 1 = walk-back,
-// 2 = escort return / no escort available.
+// §3.4 revert point: clear the follow task if one is
+// live (the prisoner stands wherever he is — on the
+// ground, custody-owned, state still kCustTransport, cuff
+// package untouched), log the verdict (silent in feed,
+// D6), then run today's direct load for him. leg: 0 =
+// walk-to, 1 = walk-back, 2 = escort return / no escort
+// available.
 void PtxEscortFallback(int32_t now, int32_t leg) {
     const int32_t i = g_ptx.loading;
     const Ped prisoner = (i >= 0 && i < g_ptx.count) ? g_ptx.ped[i] : 0;
@@ -3258,13 +4031,23 @@ void PtxEscortFallback(int32_t now, int32_t leg) {
     PtxEscortDirectLoad(now);
 }
 // The take (§3.1 step 2): the escort is within the shipped
-// walkup arrival read (2.5 m) of the prisoner. The shipped
-// grab's exact sequence: clear the standing task first,
-// attach verbatim, then the cuff package re-asserts OVER
-// the attach when wanted. An uncuffed prisoner presents
-// nothing — the attach alone carries him (the shipped
-// "grab survives uncuff" rule, inherited). An attach probe
-// miss is an escort failure like any other: fallback.
+// walkup arrival read (2.5 m) of the prisoner. BF6 (B-9):
+// the shipped grab's exact sequence, with the follow in
+// place of the attach — clear the standing task first,
+// issue the prisoner's own follow task behind the escort
+// (PC's shape: the suspect follows 1 m behind the cop;
+// the tree's Follow task trails 1.3 m at 2.0), then the
+// cuff package re-asserts OVER the follow when wanted —
+// as prop + flag only, never the pose: a pose task would
+// replace the follow task (the movement-state idiom), so
+// the cuffed idle returns when he stands again (the door,
+// the return to standing, the arrest leg), while the prop
+// and the flag never leave him. An uncuffed prisoner
+// presents nothing — the follow alone carries him (the
+// shipped "grab survives uncuff" rule, inherited). A
+// follow probe miss (neither the follow task nor its
+// go-to fallback exists) is an escort failure like any
+// other: fallback.
 void PtxEscortTake(int32_t now) {
     const int32_t i = g_ptx.loading;
     const int32_t idx = g_ptx.idx[i];
@@ -3272,19 +4055,30 @@ void PtxEscortTake(int32_t now) {
     CustodyEntry& e = g_custody[idx];
     ProbeStopNatives();
     if (g_sn.clearTasks) TASK::CLEAR_PED_TASKS(prisoner);
-    if (!CustodyGrabAttach(e, PtxEscort())) {
+    ProbeCustodyNatives();
+    if (!g_cun.followOffset && !g_cun.goToEnt) {
         PtxEscortFallback(now, 0);
         return;
     }
+    CustodyFollowTask(e, PtxEscort());
     g_ptx.holding = 1;
-    if (CustodyCuffWanted(e)) {
-        CustodyPresent(e, true);
-        if (e.pflags & kPresPoseIssued) e.presented = 1;
+    if (CustodyCuffWanted(e)) CustodyPresent(e, false);
+    {
+        // One line per take, so the stations log proves
+        // which prisoners walked behind the escort.
+        char line[96];
+        int len = 0;
+        line[0] = '\0';
+        LogCat(line, len, 96, "transport escort follow ped=");
+        LogNum(line, len, 96,
+               prisoner ? int32_t(ENTITY::GET_ENTITY_MODEL(prisoner))
+                        : 0);
+        StopLogCp(line);
     }
-    // Walk-back: escort (prisoner attached at his side) to
-    // the vehicle's loading-door point. The prisoner moves
-    // by construction — his task slot is empty by design,
-    // so no prisoner-side task conflict can exist here.
+    // Walk-back: escort (prisoner following 1.3 m behind)
+    // to the vehicle's loading-door point. The follow task
+    // owns his movement — the cuff package rides as prop +
+    // flag, and the idle returns when he stands again.
     const Vector3 door = PtxDoorPoint();
     g_ptx.destX = door.x;
     g_ptx.destY = door.y;
@@ -3349,44 +4143,48 @@ void PtxEscortUncommitCar(int32_t now) {
     }
     PtxEscortBeginTo(now);
 }
-// Collection finished: the van's driver re-enters through
-// the shipped Reenter leg; the bus's escort returns to a
-// seat through EscortRet (its driver never left).
-void PtxCollectionDone(int32_t now) {
-    if (g_ptx.bus) {
-        g_ptx.stage = kPtxEscortRet;
-        g_ptx.escStep = 0;
-        g_ptx.step = 0;
-        // His seat: the first free passenger seat (his spawn
-        // seat 0 may have been taken by the first prisoner —
-        // prisoners assign from seat 0 per §2.2; the escort
-        // takes what the batch left).
-        int32_t seat = -1;
-        ProbePhase2Natives();
-        if (g_p2n.seatPed && g_ptx.escort) {
-            const int32_t maxS =
-                g_ptx.seats > 0 ? g_ptx.seats : kPtxMachineCap;
-            for (int32_t s = 0; s < maxS; ++s)
-                if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, s,
-                                                     false) == 0) {
-                    seat = s;
-                    break;
-                }
-        }
-        g_ptx.escSeat = seat;
-        if (seat >= 0) {
-            ProbeCustodyNatives();
-            if (g_cun.enterVeh)
-                TASK::TASK_ENTER_VEHICLE(g_ptx.escort, g_ptx.veh, -1,
-                                         seat, 2.0f, 0, nullptr);
-            else if (g_cun.warpIn)
-                TASK::TASK_WARP_PED_INTO_VEHICLE(g_ptx.escort,
-                                                 g_ptx.veh, seat);
-        }
-        g_ptx.escAt = now + kPtxEscortRetMs;
-        g_ptx.at = now + kPtxEnterMs;
-        return;
+// Begin the bus escort's return to a seat (the EscortRet
+// leg's shape): the first free passenger seat, enter task,
+// warp ladder. Shared by the collection finish and the
+// delivery walk-out's end — the escort is on foot in both.
+void PtxEscortReturnBegin(int32_t now) {
+    g_ptx.stage = kPtxEscortRet;
+    g_ptx.escStep = 0;
+    g_ptx.step = 0;
+    // His seat: the first free passenger seat (his spawn
+    // seat 0 may have been taken by the first prisoner —
+    // prisoners assign from seat 0 per §2.2; the escort
+    // takes what the batch left).
+    int32_t seat = -1;
+    ProbePhase2Natives();
+    if (g_p2n.seatPed && g_ptx.escort) {
+        const int32_t maxS =
+            g_ptx.seats > 0 ? g_ptx.seats : kPtxMachineCap;
+        for (int32_t s = 0; s < maxS; ++s)
+            if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_ptx.veh, s,
+                                                 false) == 0) {
+                seat = s;
+                break;
+            }
     }
+    g_ptx.escSeat = seat;
+    if (seat >= 0) {
+        ProbeCustodyNatives();
+        if (g_cun.enterVeh)
+            TASK::TASK_ENTER_VEHICLE(g_ptx.escort, g_ptx.veh, -1,
+                                     seat, 2.0f, 0, nullptr);
+        else if (g_cun.warpIn)
+            TASK::TASK_WARP_PED_INTO_VEHICLE(g_ptx.escort,
+                                             g_ptx.veh, seat);
+    }
+    g_ptx.escAt = now + kPtxEscortRetMs;
+    g_ptx.at = now + kPtxEnterMs;
+}
+// Begin the van driver's re-entry (the Reenter leg's
+// shape): enter task, warp ladder. Shared by the
+// collection finish and the delivery walk-out's end —
+// the driver is on foot in both.
+void PtxDriverReenterBegin(int32_t now) {
     ProbeCustodyNatives();
     if (g_cun.enterVeh && g_ptx.driver)
         TASK::TASK_ENTER_VEHICLE(g_ptx.driver, g_ptx.veh, -1, -1,
@@ -3396,6 +4194,16 @@ void PtxCollectionDone(int32_t now) {
     g_ptx.stage = kPtxReenter;
     g_ptx.step = 0;
     g_ptx.at = now + kPtxEnterMs;
+}
+// Collection finished: the van's driver re-enters through
+// the shipped Reenter leg; the bus's escort returns to a
+// seat through EscortRet (its driver never left).
+void PtxCollectionDone(int32_t now) {
+    if (g_ptx.bus) {
+        PtxEscortReturnBegin(now);
+        return;
+    }
+    PtxDriverReenterBegin(now);
 }
 // One prisoner confirmed loaded (EscortLoad's confirm):
 // advance in commit order — the next prisoner's escort
@@ -3408,6 +4216,150 @@ void PtxEscortLoaded(int32_t now) {
     g_ptx.step = 0;
     if (g_ptx.loading < g_ptx.count) PtxEscortBeginTo(now);
     else PtxCollectionDone(now);
+}
+
+// ---------- the delivery walk-out (BF6, B-8) --------------------------
+// Delivery done: the van leaves empty. The drive-wander is
+// the shipped Depart entry (ToDrop's booking tail),
+// factored so the re-enter legs can enter Depart after the
+// walk-out instead of driving back to the dropoff.
+void PtxDepartBegin(int32_t now) {
+    ProbeStopNatives();
+    if (g_sn.driveWander && g_ptx.driver)
+        TASK::TASK_VEHICLE_DRIVE_WANDER(g_ptx.driver, g_ptx.veh,
+                                        30.0f, 786469); // AVOIDCARS
+    g_ptx.stage = kPtxDepart;
+    g_ptx.at = now;
+}
+// Begin the delivery walk-out after the records booked: the
+// van's crew walks the booked prisoners from the van to the
+// dropoff point and releases them at the door; the van
+// leaves empty. The booking itself is untouched
+// (CustodyBookRecord per prisoner, as shipped) — only the
+// visible ending changes. atDropoff: the van arrived at
+// the dropoff, so the walk target is its point; false
+// (deliver in place) walks them to the van itself — the
+// van is wherever it stopped, so the target is its own
+// position and the step-out IS the handoff.
+void PtxDeliverRelease(int32_t now);
+void PtxDeliverBegin(int32_t now, bool atDropoff) {
+    const int32_t n = g_ptx.count;
+    int32_t idxs[kPtxMachineCap];
+    for (int32_t i = 0; i < n; ++i) idxs[i] = g_ptx.idx[i];
+    for (int32_t i = 0; i < n; ++i) CustodyBookRecord(idxs[i], 2);
+    if (n <= 0) {
+        PtxDepartBegin(now);
+        return;
+    }
+    g_ptx.deliverN = n;
+    g_ptx.count = 0;
+    if (atDropoff) {
+        const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
+        g_ptx.destX = d.x;
+        g_ptx.destY = d.y;
+        g_ptx.destZ = d.z;
+    } else {
+        const Vector3 vp =
+            ENTITY::GET_ENTITY_COORDS(g_ptx.veh, false);
+        g_ptx.destX = vp.x;
+        g_ptx.destY = vp.y;
+        g_ptx.destZ = vp.z;
+    }
+    // Step 0 (exit): the escort and every prisoner leave
+    // the van — the shipped leave task, probe-gated. The
+    // step's cap is the exit deadline; the walk starts when
+    // all are out, or when it expires.
+    const Ped esc = PtxEscort();
+    ProbeStopNatives();
+    if (g_sn.leaveVeh && esc && ENTITY::DOES_ENTITY_EXIST(esc))
+        TASK::TASK_LEAVE_VEHICLE(esc, g_ptx.veh, 0);
+    for (int32_t i = 0; i < n; ++i) {
+        const Ped p = g_ptx.ped[i];
+        if (g_sn.leaveVeh && p && ENTITY::DOES_ENTITY_EXIST(p))
+            TASK::TASK_LEAVE_VEHICLE(p, g_ptx.veh, 0);
+    }
+    g_ptx.stage = kPtxDeliver;
+    g_ptx.step = 0;
+    g_ptx.at = now + kPtxExitMs;
+    {
+        char line[96];
+        int len = 0;
+        line[0] = '\0';
+        LogCat(line, len, 96, "transport deliver walk-out n=");
+        LogNum(line, len, 96, n);
+        LogCat(line, len, 96, atDropoff ? " atDropoff=1"
+                                        : " atDropoff=0");
+        StopLogCp(line);
+    }
+}
+// Step 1 (walk): the escort walks to the dropoff point at
+// the walk-back pace (1.0 m/s) and the prisoners follow
+// him — the B-9 follow, ped-level (their entries are
+// freed; the booking owns them no longer). No walk-to
+// probe, no walk: release at the van instead (the shipped
+// ride-along ending).
+void PtxDeliverBeginWalk(int32_t now) {
+    const Ped esc = PtxEscort();
+    ProbeCustodyNatives();
+    if (!esc || !ENTITY::DOES_ENTITY_EXIST(esc) ||
+        !g_cun.goToCoord) {
+        PtxDeliverRelease(now);
+        return;
+    }
+    TASK::TASK_GO_TO_COORD_ANY_MEANS(
+        esc, MakeVec(g_ptx.destX, g_ptx.destY, g_ptx.destZ), 1.0f,
+        0, false, 0, -1.0f);
+    for (int32_t i = 0; i < g_ptx.deliverN; ++i) {
+        const Ped p = g_ptx.ped[i];
+        if (p) CustodyFollowTaskPed(p, esc);
+    }
+    const float d = StopDist2D(
+        ENTITY::GET_ENTITY_COORDS(esc, false),
+        MakeVec(g_ptx.destX, g_ptx.destY, g_ptx.destZ));
+    PtxEscortArmSampler(d, now);
+    g_ptx.step = 1;
+    g_ptx.at = now + kPtxWalkTimeoutMs;
+}
+// Step 2 (release): the walked-out prisoners are released
+// at the door — the Depart release loop's shape, per ped,
+// their slots zeroed so Depart never releases them twice —
+// then the crew re-enters for the empty drive-off. A dead
+// or gone walker skips the re-enter begin: the van then
+// leaves by the Depart leg alone (a dead driver cannot
+// drive it; it sits until the Depart cap releases it, the
+// shipped in-place shape).
+void PtxDeliverRelease(int32_t now) {
+    ProbeStopNatives();
+    for (int32_t i = 0; i < g_ptx.deliverN; ++i) {
+        const Ped p = g_ptx.ped[i];
+        if (p && ENTITY::DOES_ENTITY_EXIST(p) && g_sn.pedDone) {
+            Ped q = p;
+            ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&q);
+        }
+        g_ptx.ped[i] = 0;
+    }
+    {
+        char line[96];
+        int len = 0;
+        line[0] = '\0';
+        LogCat(line, len, 96, "transport deliver done n=");
+        LogNum(line, len, 96, g_ptx.deliverN);
+        StopLogCp(line);
+    }
+    if (g_ptx.bus) {
+        const Ped esc = PtxEscort();
+        if (esc && ENTITY::DOES_ENTITY_EXIST(esc) &&
+            !ENTITY::IS_ENTITY_DEAD(esc, true))
+            PtxEscortReturnBegin(now);
+        else
+            PtxDepartBegin(now);
+    } else {
+        if (g_ptx.driver && ENTITY::DOES_ENTITY_EXIST(g_ptx.driver) &&
+            !ENTITY::IS_ENTITY_DEAD(g_ptx.driver, true))
+            PtxDriverReenterBegin(now);
+        else
+            PtxDepartBegin(now);
+    }
 }
 
 void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
@@ -3495,7 +4447,11 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 --i;
             }
         }
-        if (g_ptx.count == 0) {
+        // BF6 (B-8): a delivered job has count 0 by design
+        // (the count was zeroed at booking) — the walk-out
+        // is its own life, carried by deliverN, not an
+        // empty job to fail.
+        if (g_ptx.count == 0 && g_ptx.deliverN == 0) {
             CustodyTransportFail(true);
             return;
         }
@@ -3896,25 +4852,31 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 MakeVec(g_ptx.destX, g_ptx.destY, g_ptx.destZ);
             const float d = StopDist2D(
                 ENTITY::GET_ENTITY_COORDS(esc, false), door);
-            // The attach watchdog (§3.4): on the 500 ms
-            // sample beat, two consecutive samples unattached
-            // spend ONE re-attach (the Held leg's rule); a
+            // The follow watchdog (BF6, B-9): the Follow
+            // leg's own theft rule on the 500 ms sample
+            // beat — the prisoner standing still AND left
+            // > 3.0 m behind the escort on two consecutive
+            // samples spends ONE re-issue of the follow
+            // task (the Held leg's rule, same shape); a
             // second loss is a sub-leg failure.
-            ProbeCustodyNatives();
-            if (g_ptx.holding && g_cun.attachedTo &&
-                now >= g_ptx.escNext) {
+            if (g_ptx.holding && now >= g_ptx.escNext) {
                 g_ptx.escNext = now + 500;
-                if (ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(prisoner,
-                                                         esc)) {
-                    g_ptx.escMiss = 0;
-                } else if (++g_ptx.escMiss >= 2) {
+                const float dp = StopDist2D(
+                    ENTITY::GET_ENTITY_COORDS(prisoner, false),
+                    ENTITY::GET_ENTITY_COORDS(esc, false));
+                const int32_t slow =
+                    ENTITY::GET_ENTITY_SPEED(prisoner) < 0.1f ? 1
+                                                              : 0;
+                const int32_t far = dp > 3.0f ? 1 : 0;
+                g_ptx.escMiss =
+                    PtxFollowMissNext(slow, far, g_ptx.escMiss);
+                if (PtxFollowTheftDue(g_ptx.escMiss)) {
                     g_ptx.escMiss = 0;
                     if (!g_ptx.escRetried) {
                         g_ptx.escRetried = 1;
                         const int32_t idx = g_ptx.idx[i];
-                        if (idx >= 0 && idx < kCustodyCap &&
-                            !CustodyGrabAttach(g_custody[idx], esc))
-                            g_ptx.holding = 0;
+                        if (idx >= 0 && idx < kCustodyCap)
+                            CustodyFollowTask(g_custody[idx], esc);
                     } else {
                         PtxEscortFallback(now, 1);
                         return;
@@ -3984,6 +4946,14 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                             g_ptx.escort;
             }
             if (inVeh || !escOk || g_ptx.escSeat < 0) {
+                // BF6 (B-8): after the walk-out the job is
+                // delivered — the escort's return ends in
+                // Depart (the van leaves empty), never in a
+                // second drive to the dropoff.
+                if (g_ptx.deliverN > 0) {
+                    PtxDepartBegin(now);
+                    return;
+                }
                 const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
                 CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
                 g_ptx.stage = kPtxToDrop;
@@ -3999,6 +4969,10 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                         g_ptx.step = 1;
                         g_ptx.at = now + 3000;
                     } else {
+                        if (g_ptx.deliverN > 0) {
+                            PtxDepartBegin(now);
+                            return;
+                        }
                         const CustodyDropDef& d =
                             kCustodyDrops[g_ptx.drop];
                         CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
@@ -4006,6 +4980,10 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                         g_ptx.at = now;
                     }
                 } else {
+                    if (g_ptx.deliverN > 0) {
+                        PtxDepartBegin(now);
+                        return;
+                    }
                     const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
                     CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
                     g_ptx.stage = kPtxToDrop;
@@ -4028,6 +5006,14 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                                                  false) ==
                     g_ptx.driver;
             if (inVeh) {
+                // BF6 (B-8): after the walk-out the job is
+                // delivered — the driver's re-entry ends in
+                // Depart (the van leaves empty), never in a
+                // second drive to the dropoff.
+                if (g_ptx.deliverN > 0) {
+                    PtxDepartBegin(now);
+                    return;
+                }
                 const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
                 CustodyTransportDrive(d.x, d.y, d.z, 17.0f);
                 g_ptx.stage = kPtxToDrop;
@@ -4043,9 +5029,23 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                         g_ptx.step = 1;
                         g_ptx.at = now + 3000;
                     } else {
+                        // BF6 (B-8): a re-entry failure after
+                        // delivery must not fail the job — the
+                        // prisoners are booked and walked out;
+                        // the van leaves by the Depart leg
+                        // alone (and sits until its cap if the
+                        // driver can never drive it).
+                        if (g_ptx.deliverN > 0) {
+                            PtxDepartBegin(now);
+                            return;
+                        }
                         CustodyTransportFail(false);
                     }
                 } else {
+                    if (g_ptx.deliverN > 0) {
+                        PtxDepartBegin(now);
+                        return;
+                    }
                     CustodyTransportFail(false);
                 }
             }
@@ -4070,20 +5070,11 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 // through the same write as a hand-over —
                 // each passenger through the same
                 // CustodyBookRecord path, so the booking
-                // truthfulness gate applies per prisoner.
-                const int32_t n = g_ptx.count;
-                int32_t idxs[kPtxMachineCap];
-                for (int32_t i = 0; i < n; ++i) idxs[i] = g_ptx.idx[i];
-                for (int32_t i = 0; i < n; ++i)
-                    CustodyBookRecord(idxs[i], 2);
-                g_ptx.count = 0;
-                ProbeStopNatives();
-                if (g_sn.driveWander && g_ptx.driver)
-                    TASK::TASK_VEHICLE_DRIVE_WANDER(g_ptx.driver,
-                                                    g_ptx.veh, 30.0f,
-                                                    786469); // AVOIDCARS
-                g_ptx.stage = kPtxDepart;
-                g_ptx.at = now;
+                // truthfulness gate applies per prisoner —
+                // then the walk-out begins (BF6, B-8). The
+                // shipped drive-off is gone: the van leaves
+                // empty only after the prisoners walk out.
+                PtxDeliverBegin(now, true);
                 return;
             }
             if (now - g_ptx.at > kPtxDropTimeoutMs) {
@@ -4102,18 +5093,79 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                     g_ptx.at = now;
                 } else {
                     // Stuck twice: deliver in place rather than
-                    // strand prisoners in a van forever.
-                    const int32_t n = g_ptx.count;
-                    int32_t idxs[kPtxMachineCap];
-                    for (int32_t i = 0; i < n; ++i)
-                        idxs[i] = g_ptx.idx[i];
-                    for (int32_t i = 0; i < n; ++i)
-                        CustodyBookRecord(idxs[i], 2);
-                    g_ptx.count = 0;
-                    g_ptx.stage = kPtxDepart;
-                    g_ptx.at = now;
+                    // strand prisoners in a van forever — the
+                    // records book wherever the van is, then
+                    // the walk-out releases them beside it
+                    // (BF6, B-8).
+                    PtxDeliverBegin(now, false);
+                    return;
                 }
             }
+            return;
+        }
+        case kPtxDeliver: {
+            // The delivery walk-out (BF6, B-8): step 0 exit,
+            // step 1 walk, step 2 release (entered by the
+            // PtxDeliverRelease call below). A dead or gone
+            // escort ends the walk: the prisoners are
+            // released where they stand and the van leaves
+            // by the Depart leg alone.
+            const bool vehOk =
+                g_ptx.veh && ENTITY::DOES_ENTITY_EXIST(g_ptx.veh);
+            if (!vehOk) {
+                CustodyTransportFail(false);
+                return;
+            }
+            const Ped esc = PtxEscort();
+            if (!esc || !ENTITY::DOES_ENTITY_EXIST(esc) ||
+                ENTITY::IS_ENTITY_DEAD(esc, true)) {
+                PtxDeliverRelease(now);
+                return;
+            }
+            if (g_ptx.step == 0) {
+                // Step 0 (exit): all out, or the exit cap
+                // reached — either way the walk starts (the
+                // pure step machine's verdict).
+                ProbePhase2Natives();
+                bool allOut = true;
+                if (g_p2n.inAnyVeh &&
+                    PED::IS_PED_IN_ANY_VEHICLE(esc, false))
+                    allOut = false;
+                for (int32_t i = 0; i < g_ptx.deliverN; ++i) {
+                    const Ped p = g_ptx.ped[i];
+                    if (p && g_p2n.inAnyVeh &&
+                        PED::IS_PED_IN_ANY_VEHICLE(p, false))
+                        allOut = false;
+                }
+                const int32_t next = PtxDeliverNextStep(
+                    0, allOut ? 1 : 0, 0,
+                    now >= g_ptx.at ? 1 : 0);
+                if (next == 1) PtxDeliverBeginWalk(now);
+                return;
+            }
+            // Step 1 (walk): a prisoner still in his seat
+            // gets his exit re-issued; the escort's
+            // progress to the target is the stuck read.
+            ProbeStopNatives();
+            for (int32_t i = 0; i < g_ptx.deliverN; ++i) {
+                const Ped p = g_ptx.ped[i];
+                ProbePhase2Natives();
+                if (p && g_p2n.inAnyVeh && g_sn.leaveVeh &&
+                    PED::IS_PED_IN_ANY_VEHICLE(p, false))
+                    TASK::TASK_LEAVE_VEHICLE(p, g_ptx.veh, 0);
+            }
+            const float d = StopDist2D(
+                ENTITY::GET_ENTITY_COORDS(esc, false),
+                MakeVec(g_ptx.destX, g_ptx.destY, g_ptx.destZ));
+            const int32_t expired =
+                (PtxEscortStuck(d, kPtxEscArriveM, now) ||
+                 now >= g_ptx.at)
+                    ? 1
+                    : 0;
+            if (PtxDeliverNextStep(1, 0,
+                                   d <= kPtxEscArriveM ? 1 : 0,
+                                   expired) == 2)
+                PtxDeliverRelease(now);
             return;
         }
         case kPtxDepart: {
@@ -4195,13 +5247,19 @@ void CustodyTackle(Ped target) {
 // then the cuffed PACKAGE (CustodyPresent: flag + prop +
 // cuffed idle). The pair names are the inferred counterparts
 // of the decompilation's verified a_uncuff/b_uncuff literals,
-// so both the pair and the pose are FIRST-USE-VERIFIED here
-// via IS_ENTITY_PLAYING_ANIM, with the verdicts logged to
+// so the pair is FIRST-USE-VERIFIED here via
+// IS_ENTITY_PLAYING_ANIM, with the verdicts logged to
 // stations.txt (custody cuffpair / cuffpair-miss / cuffed /
-// cuffed-nopose / cuffprop-miss). A failed pair or pose never
-// blocks the package: the prop + flag land regardless, and a
-// poseless arrest falls back to the old stand-still — logged,
-// never claimed as a pose.
+// cuffed-nopose / cuffprop-miss). A failed pair never blocks
+// the package: the prop + flag land regardless, and a pose
+// that could not be ISSUED at all falls back to the old
+// stand-still — logged, never claimed as a pose. An issued
+// pose is supervised for the whole presented span by
+// CustodyPoseMaintain (lifecycle fix, 2026-11-14): the old
+// one-shot verify on the scan after the package — a miss
+// destroyed a merely late pose via the stand-still's task
+// clear, and a pass was trusted against every later task
+// theft — is gone.
 void CustodyArrestLeg(CustodyEntry& e, Ped officer, int32_t now) {
     const Ped ped = e.ped;
     ProbeCustodyNatives();
@@ -4209,21 +5267,14 @@ void CustodyArrestLeg(CustodyEntry& e, Ped officer, int32_t now) {
     // he uncuffed is never re-cuffed by the leg on its own.
     if (!e.cuffed) return;
     if (e.presented) {
-        // The one-shot pose verdict, on the scan after issue.
-        if (!(e.pflags & kPresPoseChecked) &&
-            (e.pflags & kPresPoseIssued)) {
-            e.pflags |= kPresPoseChecked;
-            const bool ok =
-                g_cun.playingAnim &&
-                ENTITY::IS_ENTITY_PLAYING_ANIM(ped, kCuffDict, "idle",
-                                                3); // ANIM_DEFAULT
-            if (ok) {
-                CustodyLog("cuffed", &e, ped);
-            } else {
-                CustodyLog("cuffed-nopose", &e, ped);
-                CustodyStandStill(e);
-            }
-        }
+        // The pose supervision (lifecycle fix): the issued
+        // idle is verified on every pass and re-issued when
+        // it is not playing — the arrest sequence's own tail,
+        // a shove, any later task theft. The one-shot verdict
+        // and its stand-still fallback are gone (the fallback
+        // survives only at the package below, for a pose that
+        // could never be issued).
+        CustodyPoseMaintain(e);
         // The prop retry (its model streams in late sometimes).
         if (!(e.pflags & kPresPropSettled)) {
             CustodyPropTry(e);
@@ -4288,6 +5339,48 @@ void CustodyArrestLeg(CustodyEntry& e, Ped officer, int32_t now) {
     }
 }
 
+// The transport standing wait (lifecycle fix): is this
+// committed prisoner standing in the pre-pickup window —
+// on foot, not seated in the unit, and not in a phase where
+// the machine owns his tasks? While he waits (the unit
+// loading, en route, walking up, the escort walking to him)
+// nothing in the machine tasks him, so his cuffed pose is
+// custody's to maintain, exactly as in his standing states.
+// The machine-owned phases stand down: the escort's charge
+// while following (g_ptx.holding) or in the back / load legs
+// (the follow task and the enter task own him — the take
+// itself re-presents prop + flag over the follow), the
+// direct-load leg, and a car collection's exit sub-steps
+// (the leave task owns him until the take; his seated read
+// covers the rest). Once he is seated in the unit the seat
+// owns his pose, at pickup and at delivery alike.
+bool PtxPrisonerStanding(int32_t idx, const CustodyEntry& e) {
+    int32_t j = -1;
+    for (int32_t i = 0; i < g_ptx.count; ++i)
+        if (g_ptx.idx[i] == idx) { j = i; break; }
+    if (j < 0) return false;
+    if (CustodyTransportSeated(j)) return false;
+    ProbePhase2Natives();
+    if (!g_p2n.inAnyVeh ||
+        PED::IS_PED_IN_ANY_VEHICLE(e.ped, false))
+        return false;
+    if (j == g_ptx.loading) {
+        if (g_ptx.holding) return false;
+        switch (g_ptx.stage) {
+            case kPtxEscortBack:
+            case kPtxEscortLoad:
+            case kPtxLoading:
+                return false;
+            case kPtxEscortTo:
+                if (g_ptx.escFromCar) return false;
+                break;
+            default:
+                break;
+        }
+    }
+    return true;
+}
+
 // The custody cadence (kCustodyScanMs): validates the list,
 // maintains the standing holds (S1 watchdog + the arrest leg),
 // watches the movement states (attach / follow theft), confirms
@@ -4312,8 +5405,21 @@ void CustodySupervise(Ped officer, int32_t now) {
             // while he rides, so a committed prisoner boards
             // and arrives cuffed.
             if (CustodyCuffWanted(e) && e.ped &&
-                ENTITY::DOES_ENTITY_EXIST(e.ped))
+                ENTITY::DOES_ENTITY_EXIST(e.ped)) {
                 CustodyPresent(e, false);
+                // Lifecycle fix: the standing pre-pickup wait
+                // also maintains his POSE (before this, the
+                // transport span maintained prop + flag only —
+                // a pose lost at or before the request never
+                // came back until the escort take). The seated
+                // ride and the machine-owned pickup phases
+                // stand down inside PtxPrisonerStanding; the
+                // take re-presents over the attach, and a
+                // fail / cancel return lands through
+                // CustodyToStanding and the arrest leg.
+                if (PtxPrisonerStanding(idx, e))
+                    CustodyPoseMaintain(e);
+            }
             continue;
         }
         const Ped ped = e.ped;
@@ -4591,6 +5697,11 @@ void CustodySupervise(Ped officer, int32_t now) {
                             ped, MakeVec(vp.x + 2.0f, vp.y, vp.z),
                             false, false, false, true);
                     }
+                    // Batch 2 (BF2, B-15): a released ped
+                    // with a car of his own nearby walks
+                    // back to it — the walk-back arms here
+                    // and "Released" posts at its completion.
+                    if (CustodyWalkBackArm(e, ped)) break;
                     StrBuf name;
                     CustodyName(&e, ped, name);
                     CustodyClearEntry(idx, true);
@@ -4600,6 +5711,130 @@ void CustodySupervise(Ped officer, int32_t now) {
                     Notify(feed.buf);
                     CustodyLog("release", nullptr, ped);
                 }
+                break;
+            }
+            case kCustWalkBack: {
+                // Batch 2 (BF2, B-15): the release's
+                // walk-back — the stop machine's loop on
+                // this entry's clock (walkStage 0 walk, 1
+                // enter). "Released" posts at completion,
+                // when the entry clears — not at the arm.
+                // The car gone ends the release where he
+                // stands (a dead ped was already cleared
+                // above, without a line).
+                if (!e.originVeh ||
+                    !ENTITY::DOES_ENTITY_EXIST(e.originVeh)) {
+                    StrBuf name;
+                    CustodyName(&e, ped, name);
+                    CustodyClearEntry(idx, true);
+                    StrBuf feed;
+                    feed.Add("Released ");
+                    feed.Add(name.buf);
+                    Notify(feed.buf);
+                    CustodyLog("walkback car gone", nullptr, ped);
+                    break;
+                }
+                if (e.walkStage == 0) {
+                    const Vector3 pp =
+                        ENTITY::GET_ENTITY_COORDS(ped, false);
+                    const Vector3 vp = ENTITY::GET_ENTITY_COORDS(
+                        e.originVeh, false);
+                    if (StopDist2D(pp, vp) > kWalkBackArriveM &&
+                        now < e.at)
+                        break; // still walking
+                    if (now >= e.at)
+                        CustodyLog("walkback walk timeout", &e,
+                                   ped);
+                    e.walkStage = 1;
+                    // Fall through: stage 1's entry work
+                    // runs this same tick.
+                }
+                if (e.holdAt == 0) {
+                    // Stage-1 entry: the free-seat pick,
+                    // driver-first, and the enter task
+                    // (CustodyPlace's own shape).
+                    const bool drvFree =
+                        g_p2n.seatPed &&
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            e.originVeh, -1, false) == 0;
+                    const bool frontFree =
+                        g_p2n.seatPed &&
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            e.originVeh, 0, false) == 0;
+                    const bool rearLFree =
+                        g_p2n.seatPed &&
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            e.originVeh, 1, false) == 0;
+                    const bool rearRFree =
+                        g_p2n.seatPed &&
+                        VEHICLE::GET_PED_IN_VEHICLE_SEAT(
+                            e.originVeh, 2, false) == 0;
+                    e.seat = StopWalkBackSeatFor(drvFree, frontFree,
+                                                 rearLFree, rearRFree);
+                    e.at = now + kWalkBackEnterMs;
+                    e.holdAt = e.at + kWalkBackEnterMs;
+                    if (e.seat == -2 || !g_cun.enterVeh) {
+                        // No seat, or no enter task: finish
+                        // the release where he stands.
+                        StrBuf name;
+                        CustodyName(&e, ped, name);
+                        CustodyClearEntry(idx, true);
+                        StrBuf feed;
+                        feed.Add("Released ");
+                        feed.Add(name.buf);
+                        Notify(feed.buf);
+                        CustodyLog(e.seat == -2
+                                       ? "walkback no seat"
+                                       : "walkback no enter",
+                                   nullptr, ped);
+                        break;
+                    }
+                    TASK::TASK_ENTER_VEHICLE(ped, e.originVeh,
+                                             kWalkBackEnterMs, e.seat,
+                                             2.0f, 0, nullptr);
+                }
+                // Seated in his own car: finish the release.
+                // Past the hard deadline the warp lands him
+                // (CustodyPlace's shape) and the same finish
+                // runs; with no warp to land him, the
+                // release finishes where he stands.
+                bool seated =
+                    g_p2n.inAnyVeh &&
+                    PED::IS_PED_IN_ANY_VEHICLE(ped, false) &&
+                    g_p2n.vehIn &&
+                    PED::GET_VEHICLE_PED_IS_IN(ped, false) ==
+                        e.originVeh;
+                bool done = seated;
+                if (!seated && now >= e.holdAt) {
+                    if (g_cun.warpIn) {
+                        TASK::TASK_WARP_PED_INTO_VEHICLE(
+                            ped, e.originVeh, e.seat);
+                        CustodyLog("walkback warp", &e, ped);
+                        seated = true; // the warp is immediate
+                        done = true;
+                    } else {
+                        CustodyLog("walkback warp unavailable", &e,
+                                   ped);
+                        done = true;
+                    }
+                }
+                if (!done) break;
+                // Finish: the release's own unwind (group
+                // restored, tasks cleared, entity handed back),
+                // then the drive-away when he is seated in his
+                // car — the stop machine's seated release.
+                const Vehicle backVeh = e.originVeh;
+                StrBuf name;
+                CustodyName(&e, ped, name);
+                CustodyClearEntry(idx, true);
+                StrBuf feed;
+                feed.Add("Released ");
+                feed.Add(name.buf);
+                Notify(feed.buf);
+                CustodyLog("walkback done", nullptr, ped);
+                if (seated && g_sn.driveWander)
+                    TASK::TASK_VEHICLE_DRIVE_WANDER(
+                        ped, backVeh, 30.0f, 786469); // AVOIDCARS
                 break;
             }
             default:
@@ -4653,6 +5888,12 @@ void CustodyRouteTick(Ped officer) {
         // verified remover, so a stuck removal may have left
         // this very handle parked in the graveyard.
         BlipGraveyardForget(g_custodyRouteBlip);
+        // Blip variety (2026-11-14): the game's own dropoff
+        // badge (526) in custody yellow, routed as before — it
+        // cannot be confused with the station's permanent blue
+        // public blip.
+        BlipSetSprite(g_custodyRouteBlip,
+                      526); // RADAR_TRACE_POLICE_STATION_DROPOFF
         if (g_sn.blipColour)
             HUD::SET_BLIP_COLOUR(g_custodyRouteBlip, 5); // yellow
         ProbeCustodyNatives();
@@ -4826,12 +6067,40 @@ bool CustodyTransportSelfTest() {
         kPtxFallbackRadius <= kPtxArriveDist)
         return false;
     if (kPtxEnrouteSpeed <= 0.0f) return false;
+    // BF6 (B-8/B-9/B-19): the delivery walk-out's step
+    // machine, the follow-theft watchdog's sample math,
+    // and the booking keeper's due rule — pure, pinned
+    // here, inside this one Check2 site (the census
+    // count does not move).
+    if (kPtxDeliver != 12) return false;
+    if (PtxDeliverNextStep(0, 0, 0, 0) != 0 ||
+        PtxDeliverNextStep(0, 1, 0, 0) != 1 ||
+        PtxDeliverNextStep(0, 0, 0, 1) != 1 ||
+        PtxDeliverNextStep(1, 0, 0, 0) != 1 ||
+        PtxDeliverNextStep(1, 0, 1, 0) != 2 ||
+        PtxDeliverNextStep(1, 0, 0, 1) != 2 ||
+        PtxDeliverNextStep(2, 0, 0, 0) != 2)
+        return false;
+    if (PtxFollowMissNext(1, 1, 0) != 1 ||
+        PtxFollowMissNext(1, 1, 1) != 2 ||
+        PtxFollowMissNext(0, 1, 1) != 0 ||
+        PtxFollowMissNext(1, 0, 1) != 0)
+        return false;
+    if (PtxFollowTheftDue(0) || PtxFollowTheftDue(1) ||
+        !PtxFollowTheftDue(2))
+        return false;
+    if (!CustodyBookKeeperDue(1, 0, 100) ||
+        CustodyBookKeeperDue(0, 50, 100) ||
+        !CustodyBookKeeperDue(0, 100, 100) ||
+        !CustodyBookKeeperDue(0, 150, 100))
+        return false;
     const CustodyTransport saved = g_ptx;
     CustodyTransportReset();
     bool ok = g_ptx.stage == kPtxIdle && g_ptx.blip == 0 &&
               g_ptx.etaDone == 0 && g_ptx.wdBest == 0.0f &&
               g_ptx.wdAt == 0 && g_ptx.reroutes == 0 &&
               g_ptx.wdFallback == 0 && g_ptx.spawnSet == 0 &&
+              g_ptx.deliverN == 0 &&
               !CustodyTransportCancellable();
     if (ok) {
         g_ptx.stage = kPtxEnroute;
@@ -5012,6 +6281,8 @@ bool CustodyPostureSelfTest() {
     if (CustodyPostureGate(1, kCustReleasing) != kPostureGateBusy)
         return false;
     if (CustodyPostureGate(1, kCustExiting) != kPostureGateBusy)
+        return false;
+    if (CustodyPostureGate(1, kCustWalkBack) != kPostureGateBusy)
         return false;
     const char *kd, *kc, *ku, *kx, *sd, *sc, *su, *sx;
     const char *fd, *fc, *fu, *fx;

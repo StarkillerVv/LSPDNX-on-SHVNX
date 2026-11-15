@@ -18,6 +18,8 @@ bool ToolsStoreSelfTest();
 bool ToolsAlprSelfTest();
 bool ToolsRadarSelfTest();
 const char* ToolsAlprFlagText(int32_t flag);
+int32_t ToolsAlprFlagFor(int32_t slot, bool existed);
+bool ToolsAlprFlagIsStolen(int32_t flag);
 Vehicle ToolsFlaggedVehicle();
 
 void ToolsPack(const int32_t v[8], uint32_t (&w)[8]);

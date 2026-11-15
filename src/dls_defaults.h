@@ -7,6 +7,11 @@
 // car; a per-car dls-<model>.xml in the settings folder
 // replaces it when present. ambulance and firetruk have NO
 // embedded config by StarkillerVv's pick — plain stock.
+// 2026-11-14 refresh: the lamp-map line's final set
+// (siren-lamp-map/ported/) — fbi/fbi2 rear-lamp colour fixes,
+// Stage 1 white-lamp authoring, LED colours on the config
+// stages; every Stage 3 block byte-identical to the previous
+// defaults (stock untouched).
 #pragma once
 #include <cstddef>
 
@@ -57,7 +62,7 @@ static const char kDlsDefault_police[] =
 		</Mode>
 		<Mode name="Stage 2" steadyon="1" steady="1,6,7,8,11,14,15,20" brightness="110">
 			<Sequences>
-				<Item id="1" sequence="11111111111111111111111111111111"/>
+				<Item id="1" sequence="11111111111111111111111111111111" color="FF0300"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
 				<Item id="3" sequence="11001100110011001100110011001100"/>
 				<Item id="4" sequence="00110011001100110011001100110011"/>
@@ -174,7 +179,7 @@ static const char kDlsDefault_police2[] =
 				<Item id="11" sequence="11111111111111111111111111111111"/>
 				<Item id="12" sequence="11001100110011001100110011001100"/>
 				<Item id="13" sequence="00110011001100110011001100110011"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="11001100110011001100110011001100"/>
 				<Item id="16" sequence="00110011001100110011001100110011"/>
 				<Item id="17" sequence="11001100110011001100110011001100"/>
@@ -246,8 +251,8 @@ static const char kDlsDefault_police3[] =
 				<Item id="7" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="8" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="9" sequence="10101010101010101010101010101010" color="FF4800"/>
-				<Item id="10" sequence="00000000000000000000000000000000"/>
-				<Item id="11" sequence="00000000000000000000000000000000"/>
+				<Item id="10" sequence="01010101010101010101010101010101" color="FF4800"/>
+				<Item id="11" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="12" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="13" sequence="00000000000000000000000000000000"/>
 				<Item id="14" sequence="00000000000000000000000000000000"/>
@@ -276,9 +281,9 @@ static const char kDlsDefault_police3[] =
 				<Item id="9" sequence="11111111111111111111111111111111"/>
 				<Item id="10" sequence="00000000000000000000000000000000"/>
 				<Item id="11" sequence="00000000000000000000000000000000"/>
-				<Item id="12" sequence="11111111111111111111111111111111"/>
+				<Item id="12" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="13" sequence="11111111111111111111111111111111"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="11001100110011001100110011001100"/>
 				<Item id="16" sequence="00110011001100110011001100110011"/>
 				<Item id="17" sequence="11001100110011001100110011001100"/>
@@ -382,7 +387,7 @@ static const char kDlsDefault_police4[] =
 				<Item id="11" sequence="11001100110011001100110011001100"/>
 				<Item id="12" sequence="11111111111111111111111111111111"/>
 				<Item id="13" sequence="00110011001100110011001100110011"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="11001100110011001100110011001100"/>
 				<Item id="16" sequence="00110011001100110011001100110011"/>
 				<Item id="17" sequence="11111111111111111111111111111111"/>
@@ -455,12 +460,12 @@ static const char kDlsDefault_fbi[] =
 				<Item id="8" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
 				<Item id="9" sequence="00000000000000000000000000000000"/>
 				<Item id="10" sequence="00000000000000000000000000000000"/>
-				<Item id="11" sequence="00000000000000000000000000000000"/>
+				<Item id="11" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="12" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="13" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="14" sequence="01010101010101010101010101010101" color="FF4800"/>
-				<Item id="15" sequence="01010101010101010101010101010101" color="FF4800"/>
-				<Item id="16" sequence="10101010101010101010101010101010" color="FF4800"/>
+				<Item id="15" sequence="10101010101010101010101010101010" color="FF4800"/>
+				<Item id="16" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="17" sequence="10101010101010101010101010101010" phase="3.14" color="FF4800"/>
 				<Item id="18" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
 				<Item id="19" sequence="00000000000000000000000000000000"/>
@@ -485,9 +490,9 @@ static const char kDlsDefault_fbi[] =
 				<Item id="10" sequence="00000000000000000000000000000000"/>
 				<Item id="11" sequence="00000000000000000000000000000000"/>
 				<Item id="12" sequence="11111111111111111111111111111111"/>
-				<Item id="13" sequence="00110011001100110011001100110011"/>
+				<Item id="13" sequence="00110011001100110011001100110011" color="000AFF"/>
 				<Item id="14" sequence="11111111111111111111111111111111"/>
-				<Item id="15" sequence="11001100110011001100110011001100"/>
+				<Item id="15" sequence="11001100110011001100110011001100" color="FF0300"/>
 				<Item id="16" sequence="00110011001100110011001100110011"/>
 				<Item id="17" sequence="11111111111111111111111111111111"/>
 				<Item id="18" sequence="11111111111111111111111111111111"/>
@@ -559,8 +564,8 @@ static const char kDlsDefault_fbi2[] =
 				<Item id="8" sequence="01010101010101010101010101010101" phase="3.14" color="FF4800"/>
 				<Item id="9" sequence="00000000000000000000000000000000"/>
 				<Item id="10" sequence="00000000000000000000000000000000"/>
-				<Item id="11" sequence="00000000000000000000000000000000"/>
-				<Item id="12" sequence="10101010101010101010101010101010" color="FF4800"/>
+				<Item id="11" sequence="10101010101010101010101010101010" color="FF4800"/>
+				<Item id="12" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="13" sequence="10101010101010101010101010101010" color="FF4800"/>
 				<Item id="14" sequence="01010101010101010101010101010101" color="FF4800"/>
 				<Item id="15" sequence="00000000000000000000000000000000"/>
@@ -589,7 +594,7 @@ static const char kDlsDefault_fbi2[] =
 				<Item id="10" sequence="00000000000000000000000000000000"/>
 				<Item id="11" sequence="00000000000000000000000000000000"/>
 				<Item id="12" sequence="11111111111111111111111111111111"/>
-				<Item id="13" sequence="00110011001100110011001100110011"/>
+				<Item id="13" sequence="00110011001100110011001100110011" color="000AFF"/>
 				<Item id="14" sequence="11111111111111111111111111111111"/>
 				<Item id="15" sequence="00000000000000000000000000000000"/>
 				<Item id="16" sequence="00000000000000000000000000000000"/>
@@ -681,7 +686,7 @@ static const char kDlsDefault_sheriff[] =
 		</Mode>
 		<Mode name="Stage 2" steadyon="1" steady="1,6,11,14,15,20" brightness="110">
 			<Sequences>
-				<Item id="1" sequence="11111111111111111111111111111111"/>
+				<Item id="1" sequence="11111111111111111111111111111111" color="FF0300"/>
 				<Item id="2" sequence="11001100110011001100110011001100"/>
 				<Item id="3" sequence="11001100110011001100110011001100"/>
 				<Item id="4" sequence="00110011001100110011001100110011"/>
@@ -798,7 +803,7 @@ static const char kDlsDefault_sheriff2[] =
 				<Item id="11" sequence="11111111111111111111111111111111"/>
 				<Item id="12" sequence="11001100110011001100110011001100"/>
 				<Item id="13" sequence="00110011001100110011001100110011"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="00000000000000000000000000000000"/>
 				<Item id="16" sequence="00000000000000000000000000000000"/>
 				<Item id="17" sequence="00000000000000000000000000000000"/>
@@ -902,7 +907,7 @@ static const char kDlsDefault_pranger[] =
 				<Item id="11" sequence="11111111111111111111111111111111"/>
 				<Item id="12" sequence="11001100110011001100110011001100"/>
 				<Item id="13" sequence="00110011001100110011001100110011"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="00000000000000000000000000000000"/>
 				<Item id="16" sequence="00000000000000000000000000000000"/>
 				<Item id="17" sequence="00000000000000000000000000000000"/>
@@ -1006,7 +1011,7 @@ static const char kDlsDefault_riot[] =
 				<Item id="11" sequence="11111111111111111111111111111111"/>
 				<Item id="12" sequence="11001100110011001100110011001100"/>
 				<Item id="13" sequence="00110011001100110011001100110011"/>
-				<Item id="14" sequence="11111111111111111111111111111111"/>
+				<Item id="14" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="15" sequence="00000000000000000000000000000000"/>
 				<Item id="16" sequence="00000000000000000000000000000000"/>
 				<Item id="17" sequence="00000000000000000000000000000000"/>
@@ -1097,13 +1102,13 @@ static const char kDlsDefault_policeold1[] =
 		</Mode>
 		<Mode name="Stage 2" steadyon="1" steady="1,7" brightness="110">
 			<Sequences>
-				<Item id="1" sequence="11111111111111111111111111111111"/>
-				<Item id="2" sequence="11001100110011001100110011001100"/>
-				<Item id="3" sequence="11001100110011001100110011001100"/>
+				<Item id="1" sequence="11111111111111111111111111111111" color="FF0300"/>
+				<Item id="2" sequence="11001100110011001100110011001100" color="FF0300"/>
+				<Item id="3" sequence="11001100110011001100110011001100" color="FF0300"/>
 				<Item id="4" sequence="00000000000000000000000000000000"/>
-				<Item id="5" sequence="00110011001100110011001100110011"/>
-				<Item id="6" sequence="00110011001100110011001100110011"/>
-				<Item id="7" sequence="11111111111111111111111111111111"/>
+				<Item id="5" sequence="00110011001100110011001100110011" color="000AFF"/>
+				<Item id="6" sequence="00110011001100110011001100110011" color="000AFF"/>
+				<Item id="7" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="8" sequence="00000000000000000000000000000000"/>
 				<Item id="9" sequence="00000000000000000000000000000000"/>
 				<Item id="10" sequence="00000000000000000000000000000000"/>
@@ -1201,10 +1206,10 @@ static const char kDlsDefault_policeold2[] =
 		</Mode>
 		<Mode name="Stage 2" steadyon="1" steady="1,2" brightness="110">
 			<Sequences>
-				<Item id="1" sequence="11111111111111111111111111111111"/>
-				<Item id="2" sequence="11111111111111111111111111111111"/>
-				<Item id="3" sequence="00110011001100110011001100110011"/>
-				<Item id="4" sequence="11001100110011001100110011001100"/>
+				<Item id="1" sequence="11111111111111111111111111111111" color="FF0300"/>
+				<Item id="2" sequence="11111111111111111111111111111111" color="000AFF"/>
+				<Item id="3" sequence="00110011001100110011001100110011" color="000AFF"/>
+				<Item id="4" sequence="11001100110011001100110011001100" color="FF0300"/>
 				<Item id="5" sequence="00000000000000000000000000000000"/>
 				<Item id="6" sequence="00000000000000000000000000000000"/>
 				<Item id="7" sequence="00000000000000000000000000000000"/>
@@ -1305,13 +1310,13 @@ static const char kDlsDefault_policet[] =
 		</Mode>
 		<Mode name="Stage 2" steadyon="1" steady="1,7" brightness="110">
 			<Sequences>
-				<Item id="1" sequence="11111111111111111111111111111111"/>
-				<Item id="2" sequence="11001100110011001100110011001100"/>
-				<Item id="3" sequence="11001100110011001100110011001100"/>
+				<Item id="1" sequence="11111111111111111111111111111111" color="FF0300"/>
+				<Item id="2" sequence="11001100110011001100110011001100" color="FF0300"/>
+				<Item id="3" sequence="11001100110011001100110011001100" color="FF0300"/>
 				<Item id="4" sequence="11001100110011001100110011001100"/>
-				<Item id="5" sequence="00110011001100110011001100110011"/>
-				<Item id="6" sequence="00110011001100110011001100110011"/>
-				<Item id="7" sequence="11111111111111111111111111111111"/>
+				<Item id="5" sequence="00110011001100110011001100110011" color="000AFF"/>
+				<Item id="6" sequence="00110011001100110011001100110011" color="000AFF"/>
+				<Item id="7" sequence="11111111111111111111111111111111" color="000AFF"/>
 				<Item id="8" sequence="00000000000000000000000000000000"/>
 				<Item id="9" sequence="00000000000000000000000000000000"/>
 				<Item id="10" sequence="00000000000000000000000000000000"/>

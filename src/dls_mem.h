@@ -75,5 +75,6 @@ extern DlsMemState g_dlsMem;
 
 int32_t DlsMemActiveRate();
 void DlsMemTick();
+void ReplayPromptSuppress();
 uint64_t DlsMemBlockFor(int32_t id);
 void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage, int32_t settingId);

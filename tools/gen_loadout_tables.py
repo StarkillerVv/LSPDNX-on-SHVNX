@@ -87,8 +87,21 @@ for ag in ag_root.iter("Agency"):
         peds_el = lo.find("Peds")
         if peds_el is not None:
             for p in peds_el.findall("Ped"):
-                peds.append((p.text.strip(), p.get("inventory")))
-        loadouts.append((name, vehicles, peds))
+                # B-3/B-5 (EXTENDED-SCAN X-12): the entry chance
+                # rides the table (0 = attribute absent). B-4's
+                # outfit attribute is deliberately NOT carried:
+                # it exists only on freemode entries, which the
+                # backup candidacy excludes (2026-10-19 doctrine),
+                # and no NPC-model entry carries one.
+                peds.append((p.text.strip(), p.get("inventory"),
+                             p.get("chance")))
+        # B-3: the loadout's own chance (absent = -1). B-2:
+        # NumPeds min/max (absent = 1..1).
+        lchance = lo.get("chance")
+        np_el = lo.find("NumPeds")
+        npmin = int(np_el.get("min", "1")) if np_el is not None else 1
+        npmax = int(np_el.get("max", "1")) if np_el is not None else 1
+        loadouts.append((name, vehicles, peds, lchance, npmin, npmax))
     agencies[script] = (agency_inv, loadouts)
 
 missing = [s for s in agency_order if s not in agencies]
@@ -129,8 +142,8 @@ lines.append("#include <stdint.h>")
 lines.append("")
 lines.append("struct InvWeaponDef { uint32_t weapon; int32_t ammo; uint32_t comp[3]; int32_t compCount; };")
 lines.append("struct InventoryDef { const char* script; const InvWeaponDef* weapons; int32_t weaponCount; uint32_t stunWeapon; int32_t armor; };")
-lines.append("struct LoadoutPedDef { uint32_t model; int32_t inventory; }; // inventory: kInventories idx or -1")
-lines.append("struct LoadoutDef { const char* name; const LoadoutPedDef* peds; int32_t pedCount; const uint32_t* vehicles; int32_t vehicleCount; };")
+lines.append("struct LoadoutPedDef { uint32_t model; int32_t inventory; int32_t chance; }; // inventory: kInventories idx or -1; chance: agency.xml entry chance, 0 = absent")
+lines.append("struct LoadoutDef { const char* name; const LoadoutPedDef* peds; int32_t pedCount; const uint32_t* vehicles; int32_t vehicleCount; int32_t chance; int32_t numPedsMin; int32_t numPedsMax; }; // chance: loadout chance, -1 = absent; numPeds: agency.xml NumPeds (absent = 1..1)")
 lines.append("struct AgencyLoadoutsDef { const LoadoutDef* items; int32_t count; int32_t inventory; }; // inventory: agency-level default or -1")
 lines.append("")
 
@@ -155,7 +168,7 @@ lines.append("")
 total_loadouts = total_peds = total_vehicles = 0
 for script in agency_order:
     _, loadouts = agencies[script]
-    for li, (name, vehicles, peds) in enumerate(loadouts):
+    for li, (name, vehicles, peds, lchance, npmin, npmax) in enumerate(loadouts):
         total_loadouts += 1
         total_peds += len(peds)
         total_vehicles += len(vehicles)
@@ -163,16 +176,19 @@ for script in agency_order:
             lines.append(f"inline const uint32_t kVeh_{script}_{li}[] = {{ "
                          + ", ".join(f"{hx(v)} /* {v} */" for v in vehicles) + " };")
         lines.append(f"inline const LoadoutPedDef kPed_{script}_{li}[] = {{")
-        for model, pinv in peds:
+        for model, pinv, pchance in peds:
             pidx = inv_index[pinv] if pinv in inv_index else -1
-            lines.append(f"    {{{hx(model)}, {pidx}}}, // {model}"
-                         + (f" inv={pinv}" if pinv else ""))
+            pcv = int(pchance) if pchance is not None else 0
+            lines.append(f"    {{{hx(model)}, {pidx}, {pcv}}}, // {model}"
+                         + (f" inv={pinv}" if pinv else "")
+                         + (f" chance={pcv}" if pchance is not None else ""))
         lines.append("};")
     lines.append(f"inline const LoadoutDef kLoadouts_{script}[] = {{")
-    for li, (name, vehicles, peds) in enumerate(loadouts):
+    for li, (name, vehicles, peds, lchance, npmin, npmax) in enumerate(loadouts):
         veh = f"kVeh_{script}_{li}" if vehicles else "nullptr"
         lines.append(
-            f'    {{"{name}", kPed_{script}_{li}, {len(peds)}, {veh}, {len(vehicles)}}},')
+            f'    {{"{name}", kPed_{script}_{li}, {len(peds)}, {veh}, {len(vehicles)}, '
+            f'{int(lchance) if lchance is not None else -1}, {npmin}, {npmax}}},')
     lines.append("};")
     lines.append("")
 

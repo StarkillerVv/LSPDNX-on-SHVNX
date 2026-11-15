@@ -7,6 +7,7 @@
 #include "dls.h"
 #include "menu.h"
 #include "duty.h"
+#include "pullover.h"
 #include "dls_mem.h"
 #include "data_tables.h"
 // loadout_tables.h carries statics this TU does not use (kAgencyShort);
@@ -1733,6 +1734,7 @@ void ProbePhase2Natives() {
     g_p2n.setFullbeam = nativeIsAvailable(0x7eeabc35fcfa08b7ULL);  // SET_VEHICLE_FULLBEAM
     g_p2n.vehIn = nativeIsAvailable(0xb3ff0049c1fd38ecULL);
     g_p2n.inAnyVeh = nativeIsAvailable(0xd5c6b5e3b93a5edcULL); // IS_PED_IN_ANY_VEHICLE
+    g_p2n.inVeh = nativeIsAvailable(0xf6f5d18ef8eab859ULL);    // IS_PED_IN_VEHICLE
     g_p2n.seatPed = nativeIsAvailable(0xab793ea186ab8daaULL);
     g_p2n.createVeh = nativeIsAvailable(0xba715a7beba5a1f9ULL);
     g_p2n.groundVeh = nativeIsAvailable(0x9f65b3bafa302a65ULL);
@@ -4472,44 +4474,77 @@ void DlsDownBlockInput() {
 // script global g_sSelectorUI.bReplayFeedDisabledThisFrame
 // for exactly one frame; the selector checks the flag
 // first and clears it itself on any frame it is not set.
-// The field's script-global index in the shipped selector
-// bytecode is 23412 (SELECTOR-GLOBAL-INDEX-2026-11-10.md:
-// base 23192 + field 220, proven at four bytecode sites;
-// NO other index is this flag — the memo's from-source
-// calibration figure is a debug-tree artefact of a
-// different layout and is never used here). The write
-// rides the block's own context (the call site in DlsTick):
-// every frame he drives an emergency vehicle, the flag is
-// held at 1; the first frame the context ends, nothing
-// writes it and the selector's own clear leaves no
-// residue. Safety: the host pointer is re-fetched and
-// null-checked EVERY frame before any write, and the
-// first-call outcome (plus the value seen before our first
-// write) is stations-logged once per session — a null
-// return retires suppression for the session, logged once,
-// while the input block above carries on exactly as
-// before.
-constexpr int32_t kSelectorReplayFeedGlobal = 23412;
+// The field's script-global index is 23145
+// (docs/LOADED-SELECTOR-FINDINGS.md, 2026-11-14): the
+// selector the game actually loads is the RELEASE
+// (-final) compile in update2.rpf's script_rel.rpf —
+// g_sSelectorUI base 23011 + field offset 134,
+// re-derived from that binary (gate load at code 11436,
+// per-frame clear store at code 1852, the flag's only
+// store). The earlier figure, 23412 (base 23192 + field
+// 220, SELECTOR-GLOBAL-INDEX-2026-11-10.md), was derived
+// from the DEBUG compile in script.rpf, which the game
+// never loads; in the release layout 23412 is struct
+// offset 401, a cell the gate never reads — the hardware
+// probe (68a91241) proved that cell sat pinned at 1
+// while the pair still posted. The DO_CONTROLLER call
+// order stands as re-verified 2026-11-14: the UI check
+// runs BEFORE the flag's copy-and-clear inside the same
+// selector pass, so a per-frame write from any
+// cooperative peer is always observed at the next pass.
+//
+// SCOPE (StarkillerVv, 2026-11-14, final): "Just remove it
+// from the game when mod is loaded" — the pair must NEVER
+// appear while LSPDNX is loaded, so this write is ALWAYS
+// ON. As shipped (32d63cf0) the write rode the block's own
+// context (the old call site in DlsTick): every frame he
+// drove an emergency vehicle. His verdict on that leg,
+// 2026-11-14: the pair STILL shows in the car, and on foot
+// too. The call now lives on Run()'s main tick path
+// (core.cpp),
+// gated only on a live player — car, on foot, menus open,
+// any DLS mode incl. stage=-1 auto — and the selector's
+// own clear still leaves no residue on the frames the mod
+// is not running. Safety: the host pointer is re-fetched
+// and null-checked EVERY frame before any write; a null
+// return retires suppression for the session, logged
+// once. The two one-time lines now go to the stations
+// event ring (StopLogCp), NOT the DLS runtime ring: the
+// ring's 1 Hz "siren state:" pushes evicted the 32d63cf0
+// line before any upload, part of why the failure stayed
+// invisible. The armed line carries the value seen before
+// our first write AND the value read back after it, so
+// the next boot's log settles whether the write lands.
+//
+// CORRECTION (2026-11-14, later): the always-on build
+// (f43b0edd) still posted the pair. The probe and the
+// loaded-selector pass convicted the INDEX, not the
+// context: the write was landing in a cell the running
+// selector never reads. With 23145 the write targets
+// the cell the release selector's gate actually reads.
+constexpr int32_t kSelectorReplayFeedGlobal = 23145;
 bool g_replaySuppressLogged = false;
 bool g_replaySuppressDead = false;
-void DlsReplayPromptSuppress() {
+void ReplayPromptSuppress() {
     if (g_replaySuppressDead) return;
     uint64_t* p = getGlobalPtr(kSelectorReplayFeedGlobal);
     if (!p) {
-        StrBuf line;
-        line.Add("replay prompts: getGlobalPtr(23412) null"
-                 " - suppression off for the session");
-        DlsRtLogPush(line.buf);
+        StopLogCp("replay prompts: getGlobalPtr(23145) null"
+                  " - suppression off for the session");
         g_replaySuppressDead = true;
         return;
     }
     if (!g_replaySuppressLogged) {
         g_replaySuppressLogged = true;
+        const int32_t pre = int32_t(*p);
+        *p = 1;
         StrBuf line;
-        line.Add("replay prompts: suppress global live,"
-                 " pre-write value=");
+        line.Add("replay prompts: suppression armed pre=");
+        line.Num(pre);
+        line.Add(" post=");
         line.Num(int32_t(*p));
-        DlsRtLogPush(line.buf);
+        StopLogCp(line.buf);
+        return;
     }
     *p = 1;
 }
@@ -4554,24 +4589,28 @@ void DlsTick() {
     // D-pad Down game-action block (2026-11-09; context
     // widened 2026-11-10 — see DlsDownBlockInput above):
     // while he is DRIVING an emergency vehicle, the game
-    // never sees D-pad Down — no character wheel, no
-    // recording prompts — while the plugin's own Down reads
-    // keep working through the disabled-aware path. The
-    // context is computed HERE, from the current vehicle
-    // alone, before the instance gate below: the instance
-    // binds only for config models, so an instance-gated
-    // block can never run in the config-less emergency
-    // models (ambulance / firetruk by design, and the rest
-    // of the fleet name table without embedded defaults).
-    // VehicleModelKey is the tree's own emergency-fleet
-    // test (it names the emergency fleet only; nullptr =
-    // not an emergency vehicle). Per-frame like every
-    // capture: the first frame he is not the driver of an
-    // emergency vehicle, nothing calls it — no residue.
+    // never sees D-pad Down — no character wheel — while
+    // the plugin's own Down reads keep working through the
+    // disabled-aware path. The context is computed HERE, from
+    // the current vehicle alone, before the instance gate
+    // below: the instance binds only for config models, so an
+    // instance-gated block can never run in the config-less
+    // emergency models (ambulance / firetruk by design, and
+    // the rest of the fleet name table without embedded
+    // defaults). VehicleModelKey is the tree's own
+    // emergency-fleet test (it names the emergency fleet only;
+    // nullptr = not an emergency vehicle). Per-frame like
+    // every capture: the first frame he is not the driver of
+    // an emergency vehicle, nothing calls it — no residue.
+    // (The recording prompt pair is NOT this block's business
+    // any more: its suppression is always-on from Run()'s
+    // main tick since 2026-11-14 — see ReplayPromptSuppress
+    // above. The 32d63cf0 call that rode this context was
+    // removed with it; this block's input behaviour is
+    // byte-stable.)
     if (driving && cur &&
         VehicleModelKey(uint32_t(ENTITY::GET_ENTITY_MODEL(cur)))) {
         DlsDownBlockInput();
-        DlsReplayPromptSuppress();
     }
     if (in.veh && !ENTITY::DOES_ENTITY_EXIST(in.veh)) {
         DlsPinStandDown();

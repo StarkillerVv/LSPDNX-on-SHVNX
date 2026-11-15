@@ -48,8 +48,8 @@ bool BtnIconsReady();
 
 // Start a surface's icon pass: drawTexture instance indices
 // are per-frame slots (0..63), so each surface owns a base
-// range — welcome 0, corner hint 24, menu 32 — and the draws
-// below consume upward from it.
+// range — welcome 0, corner hint 24, menu 32, callout offer
+// prompt 40 — and the draws below consume upward from it.
 void BtnIconsBeginSurface(int32_t indexBase);
 
 // Draw one glyph centred at (cx, cy) at the given alpha

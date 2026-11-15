@@ -28,6 +28,31 @@ struct PersonaRec {
     // saved-format change — the seed IS the record's key.
     int32_t carries = 0, firearmLicensed = 0;
     uint32_t contraband = 0;
+    // Impairment (extended scan X-1, 2026-11-14): the alcohol
+    // level (BAC hundredths, 0 = sober) and the drug truth,
+    // rolled ONCE in GeneratePersona from the shipped stop
+    // distribution and read by every encounter after — the
+    // stop, the walk-up contact, the checkpoint and the
+    // callouts all read these fields, never their own dice.
+    // The DUI checkpoint and the DUI callout variants WRITE
+    // forced values through PersonaForceImpairment (the
+    // Traffic Policer setter's shape). Live-record only, the
+    // carries class: the durable LXP7 layout carries written
+    // state (licence / wanted / arrests) that must outlive
+    // the session; impairment is a generation trait, exactly
+    // as Traffic Policer's per-ped dictionary is session
+    // state — no durable field, no saved-format change.
+    int32_t impairBac = 0, impairDrugs = 0;
+    // Fail-to-provide (his pick 2026-11-14, Traffic
+    // Policer's model): rolled with the impairment above at
+    // TP's ini rate (FailToProvideChance = 15) — a driver
+    // with this trait NEVER gives a valid breath sample, at
+    // any encounter (TP rolls the same 15% into a reading of
+    // -1 and caches that reading per ped forever; a
+    // generation trait is the same fact with one home). The
+    // drug swab is NOT coupled — TP's DrugTestKit has no
+    // fail mechanic; the refusal is breath-only.
+    int32_t impairRefuses = 0;
     bool used = false, ready = false;
     // CAN_BE_PULLED_OVER opt-out (section 16): true = this ped may
     // be targeted by a traffic stop; false = targeting skips him.

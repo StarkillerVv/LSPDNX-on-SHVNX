@@ -697,6 +697,277 @@ void DutyPhoneTick() {
     }
 }
 
+// No taxi hailing while on duty (StarkillerVv, 2026-11-14: "Stop
+// being able to wave a taxi while on duty"). The mechanism, from
+// the 2699 game source: the hail is the single-player script
+// taxiLauncher.sc's CONTEXT INTENTION — when its state machine
+// finds a hail target it registers "Press ~INPUT_CONTEXT~ to
+// hail a Taxi" (help label TXM_H01) and fires the hail anim on
+// HAS_CONTEXT_BUTTON_TRIGGERED (HAIL_STATE_DETECT_HAIL). The
+// game's own veto is a taxi-script global
+// (g_bTaxiHailingIsDisabled, Taxi_globals.sch:407 — "set by
+// scripts to temporarily block player being allowed to hail"),
+// written by the script proc DISABLE_TAXI_HAILING; there is NO
+// native for it, so a plugin cannot use that lever without
+// owning the taxi script's global index. What the plugin CAN
+// do, in the phone suppression's exact shape, is take the
+// button away for exactly the hailing context: while the
+// TXM_H01 help is on screen — the intention's only visible
+// state, and the press it invites is the hail — INPUT_CONTEXT
+// is disabled in both groups. Every other context intention
+// keeps its button (the help is taxi-only text), entering a
+// taxi as a passenger is a different flow and is untouched,
+// and off duty nothing here runs. The help read rides the
+// text-command pair the scripts themselves use
+// (commands_hud.sch:3162's wrapper: BEGIN 0xb65782d82090bb33 +
+// END 0x73cb3406a86a3a02, HELP_TEXT_SLOT_STANDARD = 0; both
+// SCR_REGISTER_SECURE in commands_hud.cpp:7986-7987 — the
+// one-shot IS_THIS_HELP_MESSAGE_BEING_DISPLAYED 0x9c07a167 is
+// SCR_REGISTER_UNUSED at :8199 and is deliberately NOT used).
+// A probe miss retires the suppression silently (stock hail).
+void DutyTaxiHailTick() {
+    if (!g_core.onDuty) return;
+    static int32_t probed = 0; // 0 unprobed, 1 live, -1 retired
+    if (probed == 0) {
+        probed = (nativeIsAvailable(0xb65782d82090bb33ULL) &&
+                  nativeIsAvailable(0x73cb3406a86a3a02ULL))
+                     ? 1
+                     : -1;
+    }
+    if (probed < 0) return;
+    HUD::BEGIN_TEXT_COMMAND_IS_THIS_HELP_MESSAGE_BEING_DISPLAYED(
+        "TXM_H01");
+    if (!HUD::END_TEXT_COMMAND_IS_THIS_HELP_MESSAGE_BEING_DISPLAYED(
+            0))
+        return;
+    PAD::DISABLE_CONTROL_ACTION(0, kCtrlContext, true);
+    PAD::DISABLE_CONTROL_ACTION(2, kCtrlContext, true);
+}
+
+// Duty car anti-theft lock (StarkillerVv, 2026-11-14: "Can you
+// stop npcs to break in emergency cars? Because mine got stolen
+// on a traffic stop" — and his amendment: "Just make sure its
+// unlocked for the arrested person to get in").
+//
+// THE MECHANISM, convicted from the 2699 game source before any
+// code was written. The per-player lock
+// (SET_VEHICLE_DOORS_LOCKED_FOR_PLAYER, 0xceefce6c0d7566c9)
+// CANNOT do this job: its only entry gate,
+// CTaskVehicleFSM::IsVehicleLockedForPlayer (TaskVehicleBase.cpp:
+// 4007), returns true solely when the entering ped IsAPlayerPed()
+// — an NPC is never a player ped, so the bit is invisible to the
+// thief. What an NPC's entry task DOES respect is the vehicle's
+// own door lock state (eCarLockState, VehicleDefines.h:102):
+// a tasked entry into a CARLOCK_LOCKED car dies at the door
+// (TaskEnterVehicle.cpp:3283 seat/warp refusal, :3500 warp/wait
+// refusal, and the TryLockedDoor path for the walk-up entry),
+// while CARLOCK_LOCKED_INITIALLY is no protection at all — the
+// entry code itself flips it to UNLOCKED for any entrant
+// (TaskEnterVehicle.cpp:15271 player branch, :15335 "AI unlock
+// initially locked cars to get in"). So the lock used here is
+// the plain one the tree already writes in the garage
+// (SET_VEHICLE_DOORS_LOCKED, 0x3b2646b62e7bbe11 — dev_ng
+// commands_vehicle.sch:1693, SDK natives.h:22979, game
+// commands_vehicle.cpp:15402 SCR_REGISTER_SECURE / impl :836
+// -> CVehicle::SetCarDoorLocks; values are the eCarLockState
+// pair VEHICLELOCK_UNLOCKED = 1 / VEHICLELOCK_LOCKED = 2).
+// The plain lock blocks the officer too, so the lock is
+// MANAGED, keyed to his own presence:
+//   - he is IN the car            -> unlocked (stock driving);
+//   - he is on foot within 3.5 m  -> unlocked (his approach is
+//     his key: he reaches the door and gets in freely);
+//   - a custody entry is walking to this car (kCustEntering)
+//     -> unlocked (the amendment: Place in Vehicle must land
+//     while the lock is on — the tasked entry AND the
+//     supervision's warp fallback both refuse a locked car,
+//     WarpIfPossible at TaskEnterVehicle.cpp:9183);
+//   - otherwise, on foot and away -> LOCKED.
+// Exits never check locks at all (TaskExitVehicle.cpp carries
+// zero lock references), so Take Out, Release-from-seat and the
+// transport escort's collection exit out of his car all work
+// with the lock on and need no window.
+//
+// WHICH CAR: one tracked slot, fed by the tree's own tracking —
+// the vehicle he is currently driving on duty (OfficerVehicle
+// transitions; taking ANY car on duty moves the protection and
+// releases the old one, so a mid-shift swap protects the new
+// car, not the abandoned one), adopted from g_garage.vehicle
+// when a selector car has been claimed but not yet entered, so
+// the claimed car is covered from the claim, not first entry.
+// Going off duty releases the lock and drops the slot; the
+// garage's own field is never written by this tick. Scope is
+// "the car he is driving on duty", emergency or not: the order
+// names emergency cars, but the tree's duty-vehicle unit is the
+// ride itself, and a commandeered civilian car gets the same
+// protection while it is his ride.
+//
+// HYGIENE: both natives probe-gated (a miss retires the whole
+// feature — stock locks, no partial behaviour). Writes happen
+// only on a desired-state change, plus a 500 ms readback
+// re-assert (GET_VEHICLE_DOOR_LOCK_STATUS, 0xa09765d2ade13cae)
+// because the game can move the state itself (an entry flips
+// LOCKED_INITIALLY, the garage writes its preview/claim pair);
+// a re-assert that changes nothing writes nothing. One
+// stations line per actual write, transitions only.
+// RESIDUAL, stated plainly: the approach window is a radius,
+// not an identity check — a thief already standing at the door
+// in the same seconds the officer walks up to his own car
+// shares the unlocked moment. The window exists only while the
+// officer is within 3.5 m of the car, which is when he is
+// standing right there.
+static Vehicle g_dutyLockVeh = 0;    // the tracked duty vehicle
+static int32_t g_dutyLockHeld = 0;   // state we hold: 0 unknown,
+                                     // 1 unlocked, 2 locked
+void DutyCarLockApply(Vehicle veh, int32_t state, const char* why) {
+    VEHICLE::SET_VEHICLE_DOORS_LOCKED(veh, state);
+    g_dutyLockHeld = state;
+    char line[128];
+    int len = 0;
+    line[0] = '\0';
+    LogCat(line, len, 128, "duty car lock=");
+    LogNum(line, len, 128, state);
+    LogCat(line, len, 128, " veh=");
+    LogNum(line, len, 128, int32_t(veh));
+    LogCat(line, len, 128, " why=");
+    LogCat(line, len, 128, why);
+    StopLogCp(line);
+}
+
+void DutyCarLockTick() {
+    static int32_t probed = 0; // 0 unprobed, 1 live, -1 retired
+    if (probed == 0) {
+        probed = (nativeIsAvailable(0x3b2646b62e7bbe11ULL) &&
+                  nativeIsAvailable(0xa09765d2ade13caeULL))
+                     ? 1
+                     : -1;
+    }
+    if (probed < 0) return;
+    if (!g_core.onDuty) {
+        // Off duty the car is stock: release our lock if we hold
+        // one, and drop the slot (g_garage.vehicle is the
+        // garage's own field and is left exactly as it was).
+        if (g_dutyLockVeh && g_dutyLockHeld == 2 &&
+            ENTITY::DOES_ENTITY_EXIST(g_dutyLockVeh))
+            DutyCarLockApply(g_dutyLockVeh, 1, "offduty");
+        g_dutyLockVeh = 0;
+        g_dutyLockHeld = 0;
+        return;
+    }
+    // FIX11 (S4-9, LockPlayerDoors): while a traffic stop is
+    // live the stop's own door lock owns the officer's car
+    // (StopCpTick, 500 ms) — this lock stands down, so the
+    // two never fight over the same doors. On stop end the
+    // duty lock resumes and heals the state within 500 ms
+    // (its re-assert reads the actual state against its own
+    // want, so a stop-locked car unlocks on the first tick
+    // after the stop ends — no write is needed at StopEnd).
+    if (StopActive()) return;
+    const Ped ped = PLAYER::PLAYER_PED_ID();
+    if (!ped) return;
+    const Vehicle cur = OfficerVehicle(ped);
+    if (cur && cur != g_dutyLockVeh) {
+        // He took another car: protection moves with him and
+        // the abandoned car goes back to stock.
+        if (g_dutyLockVeh && g_dutyLockHeld == 2 &&
+            ENTITY::DOES_ENTITY_EXIST(g_dutyLockVeh))
+            DutyCarLockApply(g_dutyLockVeh, 1, "switch");
+        g_dutyLockVeh = cur;
+        g_dutyLockHeld = 0; // resolved by the desired state below
+    }
+    if (!g_dutyLockVeh && g_garage.vehicle &&
+        ENTITY::DOES_ENTITY_EXIST(g_garage.vehicle))
+        g_dutyLockVeh = g_garage.vehicle; // claimed, not yet entered
+    if (!g_dutyLockVeh) return;
+    if (!ENTITY::DOES_ENTITY_EXIST(g_dutyLockVeh)) {
+        g_dutyLockVeh = 0;
+        g_dutyLockHeld = 0;
+        return;
+    }
+    int32_t want = 2;
+    const char* why = "away";
+    if (cur == g_dutyLockVeh) {
+        want = 1;
+        why = "inside";
+    } else {
+        bool placing = false;
+        for (int32_t i = 0; i < kCustodyCap; ++i) {
+            if (g_custody[i].state == kCustEntering &&
+                g_custody[i].veh == g_dutyLockVeh) {
+                placing = true;
+                break;
+            }
+        }
+        if (placing) {
+            want = 1;
+            why = "place";
+        } else {
+            const Vector3 pp = ENTITY::GET_ENTITY_COORDS(ped, false);
+            const Vector3 vp =
+                ENTITY::GET_ENTITY_COORDS(g_dutyLockVeh, false);
+            const float dx = pp.x - vp.x, dy = pp.y - vp.y;
+            if (dx * dx + dy * dy <= 3.5f * 3.5f) {
+                want = 1;
+                why = "near";
+            }
+        }
+    }
+    const int32_t now = MISC::GET_GAME_TIMER();
+    static int32_t nextAssertAt = 0;
+    if (want != g_dutyLockHeld) {
+        DutyCarLockApply(g_dutyLockVeh, want, why);
+        nextAssertAt = now + 500;
+    } else if (now >= nextAssertAt) {
+        nextAssertAt = now + 500;
+        if (VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS(g_dutyLockVeh) !=
+            want)
+            DutyCarLockApply(g_dutyLockVeh, want, "reassert");
+    }
+}
+
+// ---------- the duty car's map mark (blip variety N3, 2026-11-14)
+// ----------
+// The officer's own car, findable on the map after custody
+// runs and transport pickups: the officer icon (57) in blue on
+// the tracked duty vehicle (the lock tick's g_dutyLockVeh),
+// standing ONLY while he is on duty and on foot — in any
+// vehicle (his own above all) the mark retires, and off duty
+// it retires with the lock's tracking. One entity blip,
+// created and removed on transitions only; the vehicle it
+// rides is remembered so a swap re-marks the new car.
+Blip g_dutyCarBlip = 0;
+static Vehicle g_dutyCarBlipVeh = 0;
+void DutyCarBlipTick() {
+    const Vehicle veh = g_dutyLockVeh;
+    bool want = false;
+    if (g_core.onDuty && veh &&
+        ENTITY::DOES_ENTITY_EXIST(veh)) {
+        const Ped ped = PLAYER::PLAYER_PED_ID();
+        if (ped) want = OfficerVehicle(ped) == 0; // on foot
+    }
+    if (!want) {
+        StopRemoveBlip(g_dutyCarBlip);
+        g_dutyCarBlipVeh = 0;
+        return;
+    }
+    if (g_dutyCarBlip && g_dutyCarBlipVeh == veh) {
+        if (!g_sn.blipExists || HUD::DOES_BLIP_EXIST(g_dutyCarBlip))
+            return; // standing — or unprovable, the keepers' rule
+        g_dutyCarBlip = 0; // the game took it; replace below
+        g_dutyCarBlipVeh = 0;
+    }
+    StopRemoveBlip(g_dutyCarBlip); // a swap retires the old mark
+    ProbeStopNatives();
+    if (!g_sn.blipAdd) return;
+    g_dutyCarBlip = HUD::ADD_BLIP_FOR_ENTITY(veh);
+    if (!g_dutyCarBlip) return;
+    BlipGraveyardForget(g_dutyCarBlip);
+    BlipSetSprite(g_dutyCarBlip, 56); // COP_PATROL (his pick
+    // 2026-11-14, was 57 RADAR_TRACE_COP_PLAYER; shares the
+    // sprite with the K9 handler's mark by his choice)
+    if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(g_dutyCarBlip, 3);
+    g_dutyCarBlipVeh = veh;
+}
+
 void DrawText(const char* text, float x, float y, float scale, int r, int g,
               int b) {
     HUD::SET_TEXT_FONT(0);

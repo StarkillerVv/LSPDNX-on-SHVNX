@@ -414,18 +414,66 @@ void ApplyPendingAgency() {
     g_core.dirty = true;
 }
 
+// G-D2 (2026-11-14): the generation counter — incremented
+// once per GeneratePersona call, never reused within the
+// session. PersonaSeedMix folds it into the seed, which is
+// what guarantees two peds of the same model first seen at
+// the same spot still get different identities. Generation
+// itself runs exactly once per persona record (the core tick
+// only generates !ready records, and PersonaEnsureSlot never
+// re-derives a slotted ped — reclamation only takes slots
+// whose ped no longer exists), so a ped who has a persona
+// keeps his seed for the whole session.
+uint32_t g_personaGenCounter = 0;
+
+// The impairment derivation (extended scan X-1): the
+// shipped stop distribution, factored pure so generation
+// rolls it once and the boot self-test can pin its edges.
+// a in [0,100): >= 85 over the limit (8 + overDraw, the
+// 0.08–0.15 band), >= 70 under it (3 + underDraw, the
+// 0.03–0.07 band), else sober; drugs an independent 20%.
+void PersonaImpairFromRolls(int32_t a, int32_t overDraw,
+                            int32_t underDraw, int32_t drugDraw,
+                            int32_t& bac, int32_t& drugs) {
+    bac = 0;
+    if (a >= 85) bac = 8 + overDraw;
+    else if (a >= 70) bac = 3 + underDraw;
+    drugs = drugDraw < 20 ? 1 : 0;
+}
+
+// Fail-to-provide (Traffic Policer ini FailToProvideChance
+// = 15, Breathalyzer.cs: the roll sits ahead of every level
+// branch, so sober drivers refuse too, and the -1 reading
+// is cached per ped — a permanent trait, rolled here once
+// at generation like TP's cache makes it).
+bool PersonaImpairRefuses(int32_t refuseDraw) {
+    return refuseDraw < 15;
+}
+
 // Deterministic persona generation — runs on the core tick because it
 // needs entity natives; handlers only reserve the record.
 void GeneratePersona(PersonaRec& p) {
     const Vector3 pos = ENTITY::GET_ENTITY_COORDS(p.ped, true);
     int h = RoundToInt(pos.x) + RoundToInt(pos.y);
     if (h < 0) h = -h;
-    p.seed = uint32_t(h);
+    // G-D2: the seed is per-PERSON, not per-place — the
+    // position sum is mixed with the ped's model hash and
+    // the generation counter (PersonaSeedMix). Every field
+    // below derives from the mixed seed with the shipped
+    // residue formulas, and firstIdx / lastIdx are read off
+    // the seed exactly as RecPersonName reads them, so the
+    // pool record and the durable record can never disagree
+    // about who this seed is.
+    const uint32_t seed =
+        PersonaSeedMix(uint32_t(h),
+                       uint32_t(ENTITY::GET_ENTITY_MODEL(p.ped)),
+                       ++g_personaGenCounter);
+    p.seed = seed;
     p.gender = PED::IS_PED_MALE(p.ped) ? 0 : 1;
-    p.firstIdx = h % 100;
-    p.lastIdx = (h / 100) % 100;
-    p.license = (h % 5) == 0 ? 4 : (h % 9) == 0 ? 2 : 3; // Suspended/Expired/Valid
-    p.wanted = (h % 11) == 0 ? 1 : 0;
+    p.firstIdx = int32_t(seed % 100u);
+    p.lastIdx = int32_t((seed / 100u) % 100u);
+    p.license = (seed % 5u) == 0 ? 4 : (seed % 9u) == 0 ? 2 : 3; // Suspended/Expired/Valid
+    p.wanted = (seed % 11u) == 0 ? 1 : 0;
     // The firearm traits, in this same one pass (the
     // 2026-10-30 design addition): seed-derived beside the
     // traits above — carrying from the carry residue, the
@@ -436,6 +484,37 @@ void GeneratePersona(PersonaRec& p) {
     // re-derive identically at every sighting.
     p.carries = PersonaSeedCarries(p.seed) ? 1 : 0;
     p.firearmLicensed = PersonaSeedFirearmLicensed(p.seed) ? 1 : 0;
+    // Contraband (extended scan X-6): seed-derived in the
+    // same pass, the carry rate's class — the Questions
+    // page's over-denial truth and the search rolls' seed.
+    p.contraband = PersonaSeedContraband(p.seed);
+    // Impairment (extended scan X-1): rolled ONCE here, from
+    // the shipped stop distribution, and never again — the
+    // stop, the contact, the checkpoint and the callouts all
+    // read the persona's levels, so the same driver can no
+    // longer blow 0.00 at one stop and 0.14 at the next.
+    // Fails sober without the RNG probe, as the old per-stop
+    // roll did.
+    p.impairBac = 0;
+    p.impairDrugs = 0;
+    p.impairRefuses = 0;
+    if (g_sn.randomInt) {
+        int32_t bac = 0, drugs = 0;
+        PersonaImpairFromRolls(
+            MISC::GET_RANDOM_INT_IN_RANGE(0, 100),
+            MISC::GET_RANDOM_INT_IN_RANGE(0, 8),
+            MISC::GET_RANDOM_INT_IN_RANGE(0, 5),
+            MISC::GET_RANDOM_INT_IN_RANGE(0, 100), bac, drugs);
+        p.impairBac = bac;
+        p.impairDrugs = drugs;
+        // Fail-to-provide, the fifth draw of the same pass
+        // (TP's 15%, every driver, any level).
+        p.impairRefuses =
+            PersonaImpairRefuses(
+                MISC::GET_RANDOM_INT_IN_RANGE(0, 100))
+                ? 1
+                : 0;
+    }
     // Records & Court: a durable record for this seed (a court
     // suspension, a citation history...) OVERRIDES the generated
     // values — the record store is the person's history and
@@ -444,6 +523,49 @@ void GeneratePersona(PersonaRec& p) {
     p.ready = true;
     g_core.dirty = true;
     PushEvent(LxApi::EV_PERSONA_CREATED, p.ped, int32_t(&p - g_core.personas));
+}
+
+// The write-path ensure (extended scan X-4): ensure AND
+// generate, synchronously. PersonaEnsureSlot only reserves
+// (generation is deferred to the core tick), so a writer
+// that ensured and read in the same call wrote to a record
+// that did not exist yet — first-contact callout flees took
+// no wanted write at all, and custody's seed link could
+// silently never land. Tick-context writers use this form;
+// read paths and the API handlers keep the lazy one. -1 is
+// a GENUINE failure (pool full and nothing reclaimable, or
+// the ped no longer exists): callers that refuse on it log
+// the reason. Generation is the shipped one (GeneratePersona
+// above, G-D2 mix included) — no second generator exists.
+int32_t PersonaEnsureGenerated(int32_t ped) {
+    const int32_t slot = PersonaEnsureSlot(ped);
+    if (slot < 0) return -1;
+    PersonaRec& p = g_core.personas[slot];
+    if (!p.used || p.ped != ped) return -1;
+    if (!p.ready) {
+        if (!ENTITY::DOES_ENTITY_EXIST(p.ped)) return -1;
+        GeneratePersona(p);
+        if (!p.ready) return -1;
+    }
+    return slot;
+}
+
+// The impairment setter (extended scan X-1): force a ped's
+// alcohol / drug levels on his persona — the DUI
+// checkpoint's seeding and the DUI callout variants author
+// their drivers through here, Traffic Policer's
+// SetPedAlcoholLevel shape. Ensure-generates first, so the
+// forced values land on a real record or not at all.
+bool PersonaForceImpairment(int32_t ped, int32_t bac,
+                            bool drugs) {
+    const int32_t slot = PersonaEnsureGenerated(ped);
+    if (slot < 0) return false;
+    PersonaRec& p = g_core.personas[slot];
+    if (!p.used || !p.ready || p.ped != ped) return false;
+    p.impairBac = bac;
+    p.impairDrugs = drugs ? 1 : 0;
+    g_core.dirty = true;
+    return true;
 }
 
 // ---------- station access log ----------------------------------------------
@@ -1163,6 +1285,13 @@ void StopLogBreathalyzer(const char* name, uint32_t model, int32_t bac,
     line[0] = '\0';
     LogCat(line, len, cap, "breathalyzer target=");
     StopLogTarget(line, len, cap, name, model);
+    if (code == 3) {
+        // Fail-to-provide: no reading exists, so no bac
+        // segment — the refusal IS the result.
+        LogCat(line, len, cap, " result=refused");
+        g_stationLogDirty = true;
+        return;
+    }
     StopLogBac(line, len, cap, bac);
     LogCat(line, len, cap, " result=");
     LogCat(line, len, cap,
@@ -1789,6 +1918,17 @@ constexpr uint64_t kHashBlipNameText = 0x76db21247ae4e4e2ULL;
 constexpr uint64_t kHashBlipNameEnd = 0xa630bf119308f2f4ULL;
 constexpr int32_t kStationBlipSprite = 60;  // police station
 constexpr int32_t kStationBlipColour = 3;   // BLIP_COLOUR_BLUE
+// Blip variety (2026-11-14): Bolingbroke (kStations[10], the
+// "prison" row) keeps the badge but wears it in grey — no
+// prison sprite exists in the catalogue, and the grey badge
+// reads "penitentiary, not a public station" while staying in
+// the family.
+constexpr int32_t kBolingbrokeStation = 10;
+constexpr int32_t kBolingbrokeBlipColour = 55; // BLIP_COLOUR_GREY
+int32_t StationBlipColourFor(int32_t i) {
+    return i == kBolingbrokeStation ? kBolingbrokeBlipColour
+                                    : kStationBlipColour;
+}
 // g_stationBlips / g_stationBlipDiag / kStationCount are declared
 // with the station-log code above SaveStationLog (the log reads them).
 int32_t g_stationBlipsLastCheck = 0; // game timer of the last pass
@@ -1846,7 +1986,7 @@ void CreateStationBlip(int32_t i) {
     const Blip blip = HUD::ADD_BLIP_FOR_COORD(MakeVec(st.x, st.y, st.z));
     if (blip == 0) return;
     ApplyStationBlipSprite(i, blip);
-    if (n.colour) HUD::SET_BLIP_COLOUR(blip, kStationBlipColour);
+    if (n.colour) HUD::SET_BLIP_COLOUR(blip, StationBlipColourFor(i));
     if (n.display) HUD::SET_BLIP_DISPLAY(blip, kStationBlipDisplay);
     if (n.shortRange) HUD::SET_BLIP_AS_SHORT_RANGE(blip, true);
     if (n.name) {
@@ -1887,7 +2027,8 @@ void StationBlipsTick() {
                 // defaults without deleting the blip.
                 ApplyStationBlipSprite(i, handle);
                 if (n.colour)
-                    HUD::SET_BLIP_COLOUR(handle, kStationBlipColour);
+                    HUD::SET_BLIP_COLOUR(handle,
+                                         StationBlipColourFor(i));
                 if (n.display)
                     HUD::SET_BLIP_DISPLAY(handle, kStationBlipDisplay);
                 if (n.shortRange)
@@ -2038,7 +2179,7 @@ constexpr float kGarageRange = 12.0f;     // 3D zone radius (garages sit
                                           // below/inside the stations)
 
 // Phase 4 note: this section used to carry the Garage PAGE — the
-// original LSPDNX's flat 14-car patrol roster behind a
+// original the original LSPDNX's flat 14-car patrol roster behind a
 // menu page with Take/Store rows. The vehicle selection SCENE
 // (Phase 4 section, PHASE4-DUTYFLOW.md) replaced it whole: the
 // scene cycles the agency's own duty-selection list at the same

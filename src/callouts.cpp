@@ -3,6 +3,7 @@
 // code motion from main.cpp (Callouts section).
 #include "core.h"
 #include "menu.h"
+#include "btnicons.h"
 #include "pullover.h"
 #include "selftest.h"
 #include "custody.h"
@@ -21,7 +22,8 @@
 // call name in blue and the reported zone in yellow with the
 // code riding it, and the A/B response line inside the post
 // directly under the call lines. A accepts /
-// B refuses (~30 s window), expiry declines, cadence follows
+// B refuses (the card's own lifetime), expiry declines,
+// cadence follows
 // the Dispatch page's frequency row, and a Code 4 arms a 90 s
 // cooldown.
 //
@@ -403,6 +405,17 @@ Vector3 CalloutAnchor() {
     return MakeVec(s.ax, s.ay, s.az);
 }
 
+// Behaviour fix 6 (2026-11-14): the raw road node under an
+// edge-resolved scene — a mixed scene's vehicle steps
+// anchor here (the car stays in the lane while the people
+// stand at its edge). The anchor itself when no edge
+// resolved (CalloutSpotEdgeClass kCoSpotKeep scenes and
+// every table spot).
+Vector3 CalloutNodeAnchor() {
+    const CalloutScene& s = g_co.scene;
+    return s.edge ? MakeVec(s.nx, s.ny, s.nz) : CalloutAnchor();
+}
+
 // Fixed-buffer string copy (the section's own; the tree has no
 // shared one).
 void CalloutStrCpy(char* dst, int32_t cap, const char* src) {
@@ -533,6 +546,8 @@ void ProbeCalloutNatives() {
         return nativeIsAvailable(hash);
     };
     g_con.msgText = has(0x3b81b9627e7885cfULL);
+    g_con.msgTextTu = has(0x450880c8bbf08892ULL);
+    g_con.feedRemove = has(0x35a0954fc4dc4cadULL);
     g_con.zoneName = has(0x717dd0abf4a97737ULL);
     g_con.nodeHead = has(0x0fbea22dbe03ac23ULL);
     g_con.combat = has(0xc1a74225341aa9fbULL);
@@ -540,7 +555,27 @@ void ProbeCalloutNatives() {
     g_con.engineHealth = has(0x2ee80cd0eaeb9b5bULL);
     g_con.doorOpen = has(0x2476be9932670cadULL);
     g_con.combatHated = has(0xff4beb6cff55a013ULL);
+    g_con.wanderArea = has(0x5315f7ac22dc95f1ULL);
     g_con.clockHours = has(0x09fc827691dace59ULL);
+    // Behaviour fix 6 (2026-11-14): the road-edge pair —
+    // dev_ng commands_path.sch:343 declares the safe coord
+    // at 0x1555f0fa7ba4fe0f and the host native index marks
+    // both registered = true (the ground-Z hash is the one
+    // the pullover/dls probes already carry).
+    g_con.safeCoord = has(0x1555f0fa7ba4fe0fULL);
+    g_con.groundZ = has(0x9cd4cbf2bbe10f00ULL);
+    // Behaviour fix 8 (2026-11-14): the live-discovery
+    // native — dev_ng commands_object.sch:710 declares
+    // GET_CLOSEST_OBJECT_OF_TYPE(VECTOR centre, FLOAT
+    // radius, MODEL_NAMES model, BOOL
+    // RegisterAsScriptObject = TRUE, BOOL
+    // ScriptHostObject = FALSE, BOOL
+    // RegisterAsNetworkObject = TRUE) =
+    // "0x87a467676bdf8c35"; SDK natives.h:14535 matches,
+    // host index registered = true. The discovery call
+    // passes all three registration flags FALSE — the
+    // bench / ATM is borrowed, never owned.
+    g_con.closestObj = has(0x87a467676bdf8c35ULL);
     // Tier 4 sync family: hashes from the SDK header, each
     // confirmed registered = true in the host native index
     // (sdk/native-index.json) before this probe existed. The
@@ -562,7 +597,160 @@ void ProbeCalloutNatives() {
     g_con.taskActive = has(0x7f528e84564c4d10ULL);
     g_con.playingAnim = has(0xfcf559c8631abed7ULL);
     g_co.hasMsgText = g_con.msgText;
+    g_co.hasMsgTextTu = g_con.msgTextTu;
     g_co.hasZoneName = g_con.zoneName;
+}
+
+// --- The offer card's lifetime + the A/B box rect --------
+// (his verdict + amendment, 2026-11-14: the box must track
+// the card it stands under, and the box, the card and the
+// offer must live and die together.)
+//
+// Lifetime. The game's feed (build 2699 source,
+// GameStream.h/.cpp) shows a MESSAGETEXT post for
+// 13000 + 25 ms per body character, scaled by the post's
+// timeMultiplier; a plain TICKER post shows
+// 10000 + 25 ms per character. The TU variant of the
+// messagetext post takes the multiplier at post time, so
+// the offer card is posted with the multiplier that makes
+// its display duration exactly kOfferCardLifetimeMs, and
+// the offer's answer window is set to the same value from
+// the same staging instant — one shared lifetime, read
+// from one expiry (g_co.offerExpiresAt). On expiry the
+// shipped refusal runs, only sooner than the old flat
+// 30 s: the offer clears as declined and the 60 s
+// cooldown follows, exactly as before.
+int32_t CalloutFeedMessageTextMs(int32_t bodyLen) {
+    return 13000 + 25 * bodyLen;
+}
+int32_t CalloutFeedTickerMs(int32_t bodyLen) {
+    return 10000 + 25 * bodyLen;
+}
+float CalloutOfferTimeMultiplier(int32_t bodyLen) {
+    return float(kOfferCardLifetimeMs) /
+           float(CalloutFeedMessageTextMs(bodyLen));
+}
+
+// Retire the staged offer's card (his amendment,
+// 2026-11-14: "when declined, dispatch call card should
+// disappear if possible"). THEFEED_REMOVE_ITEM against
+// the handle the mode-0 post returned retires the item
+// in the same frame — the single-instance feed family's
+// proven pattern (NotifyDoor / NotifyStage / NotifyMute
+// in core.cpp). Removing a handle whose item already
+// left the feed is a harmless no-op in the feed system,
+// so the expiry path runs the same blind removal. The
+// stored handle is ALWAYS cleared here, so no stale
+// removal can ever hit a later post. removeItem = false
+// only drops the handle: the accept and off-duty paths
+// keep the card's shipped behaviour (it lives out its
+// display duration) and merely forget the handle.
+void CalloutRetireOfferCard(bool removeItem) {
+    if (removeItem && g_co.offerCardPosted && g_con.feedRemove)
+        HUD::THEFEED_REMOVE_ITEM(g_co.offerCardHandle);
+    g_co.offerCardPosted = false;
+    g_co.offerCardHandle = 0;
+}
+
+// Wrap model for one rendered card line: greedy word wrap
+// at kOfferWrapChars characters. Photo evidence for the
+// width: his two-line capture's detail line
+// "RP: unit requests K9 for a vehicle search" (41 chars)
+// broke after "a" (26 chars) because the next word would
+// have taken it to 34, while his one-line capture's
+// 27-char Call line stood whole — the limit sits in
+// [27, 33]; 30 is the calibrated middle. A single word
+// longer than the limit hard-splits. Outputs the wrapped
+// line count and the longest segment.
+constexpr int32_t kOfferWrapChars = 30;
+void CalloutWrapStats(const char* s, int32_t& lines,
+                      int32_t& longestSeg) {
+    lines = 1;
+    longestSeg = 0;
+    int32_t cur = 0; // chars on the current segment
+    while (*s) {
+        // Measure one word (a run of non-space chars).
+        int32_t wlen = 0;
+        while (s[wlen] && s[wlen] != ' ') ++wlen;
+        if (wlen == 0) { ++s; continue; } // a space: skip
+        int32_t need = (cur > 0) ? cur + 1 + wlen : wlen;
+        if (need > kOfferWrapChars && cur > 0) {
+            if (cur > longestSeg) longestSeg = cur;
+            ++lines;
+            cur = 0;
+            need = wlen;
+        }
+        if (need > kOfferWrapChars) {
+            // One word longer than a whole line: it fills
+            // ceil(wlen / limit) segments — the first on
+            // the current line, the rest on new lines.
+            const int32_t segs =
+                (wlen + kOfferWrapChars - 1) / kOfferWrapChars;
+            lines += segs - 1;
+            cur = wlen - (segs - 1) * kOfferWrapChars;
+            if (kOfferWrapChars > longestSeg)
+                longestSeg = kOfferWrapChars;
+        } else {
+            cur = need;
+        }
+        s += wlen;
+    }
+    if (cur > longestSeg) longestSeg = cur;
+}
+
+// The box rect for one staged offer. The card is
+// game-rendered, so its rect is the feed's — but the feed
+// sizes it from the very lines this mod composes, and the
+// calibration constants below are photo-derived from his
+// two captures (the box's own known rect as the in-photo
+// ruler in both):
+//   one-line case (photo 1000138052): subtitle "LOS
+//   SANTOS POLICE DEPT.", "Call: Suspicious Parked Car"
+//   (27 chars, the longest line), "Skid Row - Code 2",
+//   "RP: member of the public" — card left 0.066, width
+//   0.149, bottom 0.750.
+//   two-line case (photos 1000138076 / 1000138077):
+//   "Call: K9 Backup Required", "Skid Row - Code 3", the
+//   detail wrapped to two segments (longest 26) — card
+//   left ≈0.066, width 0.143–0.148, bottom ≈0.750 (the
+//   wrapped line's growth is inside the photos' noise;
+//   the model charges it one line height, below).
+// Width: anchored on the one-line case (0.149 at 27
+// chars) with the A→B delta as the slope (0.0035/char).
+// Bottom: the one-line composition (Call + zone + detail
+// + the response line's slot = 4 body lines) bottoms at
+// 0.750; every further wrapped body line adds one line
+// height (0.016 — the photos' text-row pitch, measured
+// 0.014–0.020). The response line's own text is not
+// visible in either capture (it renders as the game's
+// glyph line inside the card's layout or not at all), so
+// it is counted as a line slot but never as a width
+// candidate — both captures' widths are explained by the
+// visible lines alone.
+CalloutOfferBox CalloutOfferBoxRect(const char* subtitle,
+                                    const char* callLine,
+                                    const char* zoneLine,
+                                    const char* detail) {
+    int32_t lines = 0, seg = 0, longest = 0, bodyLines = 1;
+    // (bodyLines starts at 1: the response line's slot.)
+    CalloutWrapStats(subtitle, lines, seg);
+    if (seg > longest) longest = seg;
+    CalloutWrapStats(callLine, lines, seg);
+    bodyLines += lines;
+    if (seg > longest) longest = seg;
+    CalloutWrapStats(zoneLine, lines, seg);
+    bodyLines += lines;
+    if (seg > longest) longest = seg;
+    CalloutWrapStats(detail, lines, seg);
+    bodyLines += lines;
+    if (seg > longest) longest = seg;
+    CalloutOfferBox box;
+    box.x = 0.066f;
+    box.w = 0.149f + 0.0035f * float(longest - 27);
+    if (box.w < 0.130f) box.w = 0.130f;
+    if (box.w > 0.160f) box.w = 0.160f;
+    box.top = 0.750f + 0.016f * float(bodyLines - 4);
+    return box;
 }
 
 // The dispatch card (his visual spec, prep framework item 2):
@@ -585,8 +773,12 @@ void ProbeCalloutNatives() {
 // dictionary / atlas icon routes are all closed, proven).
 // The drawn live + pursuit boxes are untouched by the
 // reversal — only the offer surface changed hands.
-void CalloutPostCard(const CalloutDesc& d, const char* zoneDisp,
-                     int32_t mode) {
+// Returns the posted card's display duration in ms —
+// only mode 0's value is consumed (CalloutStageOffer
+// sets the offer's expiry from it, so the offer and the
+// card share one lifetime); the Code 4 modes return 0.
+int32_t CalloutPostCard(const CalloutDesc& d, const char* zoneDisp,
+                        int32_t mode) {
     StrBuf body;
     body.Add("Call: ~b~");
     body.Add(d.name);
@@ -625,15 +817,51 @@ void CalloutPostCard(const CalloutDesc& d, const char* zoneDisp,
         // messagetext layout draws beside CHAR_CALL911 —
         // FIRST-USE on this port; the card's look is a
         // hardware-check item (CALLOUTS.md).
-        HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
-            "CHAR_CALL911", "CHAR_CALL911", false, 4, "DISPATCH",
-            CalloutDeptLine());
-    } else {
-        StrBuf flat;
-        flat.Add("DISPATCH\n");
-        flat.Add(body.buf);
-        Notify(flat.buf);
+        if (mode == 0 && g_co.hasMsgTextTu) {
+            // The offer card, posted through the TU variant
+            // with the multiplier that pins its display
+            // duration to the shared lifetime (see the
+            // lifetime block above CalloutFeedMessageTextMs).
+            // The returned script ID is the card's feed
+            // handle — captured so a decline can retire the
+            // card in the same frame (CalloutRetireOfferCard).
+            const int32_t handle =
+                HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT_TU(
+                    "CHAR_CALL911", "CHAR_CALL911", false, 4,
+                    "DISPATCH", CalloutDeptLine(),
+                    CalloutOfferTimeMultiplier(body.len));
+            if (handle >= 0) {
+                g_co.offerCardHandle = handle;
+                g_co.offerCardPosted = true;
+            }
+            return kOfferCardLifetimeMs;
+        }
+        const int32_t handle =
+            HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
+                "CHAR_CALL911", "CHAR_CALL911", false, 4,
+                "DISPATCH", CalloutDeptLine());
+        if (mode == 0) {
+            // No TU variant on this port: the card lives
+            // its natural duration (the game's own formula
+            // over the composed body), and the offer reads
+            // the same value — still one shared lifetime.
+            if (handle >= 0) {
+                g_co.offerCardHandle = handle;
+                g_co.offerCardPosted = true;
+            }
+            return CalloutFeedMessageTextMs(body.len);
+        }
+        return 0;
     }
+    StrBuf flat;
+    flat.Add("DISPATCH\n");
+    flat.Add(body.buf);
+    Notify(flat.buf);
+    // The plain-ticker fallback's own formula (no handle
+    // exists on this path — Notify discards it — so a
+    // decline here cannot retire the card early; the
+    // shared lifetime still ends the offer with it).
+    return mode == 0 ? CalloutFeedTickerMs(flat.len) : 0;
 }
 
 // Offers gate (the prep's availability rules): on duty +
@@ -836,7 +1064,10 @@ void CalloutStageOffer(int32_t idx, const char* zoneDisp,
     g_co.offerVariant = variant;
     CalloutStrCpy(g_co.offerZone, int32_t(sizeof(g_co.offerZone)), zoneDisp);
     g_co.state = kCoOffer;
-    g_co.offerExpiresAt = uint32_t(now + 30000);
+    // The expiry is set below, from the posted card's own
+    // display duration — the offer and the card share one
+    // lifetime (his rule, 2026-11-14), replacing the old
+    // flat 30 s window that outlived the card by ~12 s.
     g_co.offerBtnBlock = false;
     g_co.data.offered += 1;
     CalloutStoreSave();
@@ -858,13 +1089,34 @@ void CalloutStageOffer(int32_t idx, const char* zoneDisp,
     // Manager's force-start stages through here too and
     // accepts in the same press — the card posts and the
     // scene goes live in the same tick, so a force-start
-    // never stands as an answerable offer (the 30 s window
-    // and the A/B reads are skipped), exactly as in the
-    // restored-card era.
+    // never stands as an answerable offer (the shared
+    // card-lifetime window and the A/B reads are skipped),
+    // exactly as in the restored-card era.
     CalloutStrCpy(g_co.offerDetail,
                   int32_t(sizeof(g_co.offerDetail)),
                   CalloutDetailLine(d, idx));
-    CalloutPostCard(d, zoneDisp, 0);
+    {
+        // The A/B box rect for THIS offer, computed from
+        // the card's own composed lines (the rendered
+        // forms — no ~ colour codes, no tokens): the draw
+        // reads the stored rect, so the box tracks the
+        // card's width and bottom per offer.
+        StrBuf callLine;
+        callLine.Add("Call: ");
+        callLine.Add(d.name);
+        StrBuf zoneLine;
+        zoneLine.Add(zoneDisp);
+        zoneLine.Add(" - Code ");
+        zoneLine.Num(d.code);
+        const CalloutOfferBox box =
+            CalloutOfferBoxRect(CalloutDeptLine(), callLine.buf,
+                                zoneLine.buf, g_co.offerDetail);
+        g_co.offerBoxX = box.x;
+        g_co.offerBoxW = box.w;
+        g_co.offerBoxTop = box.top;
+    }
+    const int32_t cardMs = CalloutPostCard(d, zoneDisp, 0);
+    g_co.offerExpiresAt = uint32_t(now + cardMs);
     ToolsBeep("SELECT");
 }
 
@@ -882,6 +1134,13 @@ void CalloutMakeOffer(int32_t now) {
 
 void CalloutDeclineOffer(int32_t now, bool expired) {
     if (g_co.state != kCoOffer) return;
+    // The card dies with the offer (his amendment,
+    // 2026-11-14): on a decline press this retires the
+    // feed item in this same frame, so the card, the A/B
+    // box and the offer all vanish together; on expiry
+    // the item is at its own end and the blind removal is
+    // the feed's no-op. Either way the handle is cleared.
+    CalloutRetireOfferCard(true);
     const CalloutDesc& d = kCalloutDescs[g_co.offerDesc];
     CalloutLog(expired ? "expired" : "declined", d, 8);
     PushEvent(LxApi::EV_CALLOUT, g_co.offerDesc, 8);
@@ -895,6 +1154,11 @@ void CalloutDeclineOffer(int32_t now, bool expired) {
 bool CalloutDriveBuild();
 void CalloutCancelBuild();
 void CalloutFinishAccept();
+// The scene-ped readers, defined with the interaction
+// context below; forward-declared for the X-1 DUI forcing
+// in CalloutFinishAccept.
+Ped CalloutRolePed(int32_t role);
+Ped CalloutSubjectPed();
 
 // --- The registry release ---------------------------------------
 // Outcomes: 0 resolved, 1 arrested, 2 fled/escaped, 3 ended by
@@ -1055,6 +1319,9 @@ void CalloutEndScene(int32_t outcome, bool code4Card) {
         g_co.buryAt = 0;
     }
     StopRemoveBlip(s.blip);
+    // Blip variety N2: the pre-latch flee mark dies with the
+    // scene, before the struct reset below erases the handle.
+    StopRemoveBlip(s.fleeBlip);
     const bool counted =
         outcome == 0 || outcome == 1 || outcome == 2 || outcome == 7;
     if (counted) {
@@ -1209,6 +1476,14 @@ bool CalloutArrestPed(Ped ped) {
     if (!ped || !ENTITY::DOES_ENTITY_EXIST(ped) ||
         ENTITY::IS_ENTITY_DEAD(ped, false))
         return CustodyHasEntry(ped);
+    // The arrest gate (behaviour fix 1 amendment,
+    // 2026-11-14): PC's SetPedCantBeArrestedByPlayer — the
+    // A2 armed single whose engage has not resolved refuses
+    // the claim, and the refusal is spoken, never silent.
+    if (CalloutPedArrestGated(ped)) {
+        Notify("Ped cannot be arrested yet");
+        return false;
+    }
     if (CustodyHasEntry(ped)) {
         Ped officer = 0;
         PlayerReady(officer);
@@ -1388,6 +1663,13 @@ void CalloutFlagStolen(Vehicle v) {
     g_vehRecs[slot].stolen = true;
     g_vehRecs[slot].alprFlag = 5;
     g_vehRecs[slot].alprSet = true;
+    // G-D1's stolen exception, reasserted: a car this family
+    // marks stolen keeps the plate-hash stranger as its owner,
+    // even if an earlier consult of the same plate had bound
+    // the record to a driver — owner != driver is the tell.
+    g_vehRecs[slot].ownerSeed = PlateHash(plate);
+    g_vehRecs[slot].ownerDriverBound = false;
+    g_vehRecs[slot].borrowed = false; // stolen supersedes it
 }
 
 // --- The staged build executor (B-01) ---------------------------
@@ -1551,6 +1833,187 @@ void CalloutBuildApplyFx(CalloutScene& s,
                 VEHICLE::SET_VEHICLE_LIGHTS(Vehicle(h),
                                             kLightsForceOff);
             break;
+        case kCoFxWanderPed: {
+            // Behaviour fix 1 (2026-11-14): the A2 subject
+            // wanders around the anchor from spawn — PC's
+            // Tasks.Wander(), issued at accept in all three
+            // of the knife callout's situations
+            // (PersonWithKnife.cs). The on-foot sibling of
+            // kCoFxWander21's drive wander; a later engage
+            // or verb task supersedes it under the tree's
+            // one-task issuance rule.
+            if (h && g_con.wanderArea)
+                TASK::TASK_WANDER_IN_AREA(Ped(h),
+                    MakeVec(s.ax, s.ay, s.az), fx.fparam,
+                    3.0f, 6.0f);
+            break;
+        }
+        case kCoFxAimAt: {
+            // Behaviour fix 2 (2026-11-14): the A7 robber
+            // aims at the clerk from spawn — PC's
+            // AimWeaponAt(keeper, -1) (StoreRobbery.cs:149).
+            // fx.target is the aiming ped's step, fx.iparam
+            // the aimed-at ped's step; the effect is planned
+            // on the aimed-at step so both handles exist
+            // when it runs (the build creates steps in plan
+            // order). Duration -1: the aim holds until
+            // A7Engage or a verb tasks the robber — the
+            // robbery is in progress from accept, not from
+            // the officer's arrival.
+            // Behaviour fix 8: iparam == kCoAimSceneObject
+            // aims at the scene's discovered world object
+            // instead (s.objHandle — the ATM robber working
+            // the real machine; an object entity is a valid
+            // TASK_AIM_GUN_AT_ENTITY target). A stale or
+            // zero objHandle aims at nothing.
+            const int32_t tgt =
+                fx.iparam == kCoAimSceneObject
+                    ? s.objHandle
+                    : (fx.iparam >= 0 &&
+                       fx.iparam < kCoBuildMaxSteps)
+                          ? s.buildHandles[fx.iparam]
+                          : 0;
+            if (h && tgt && g_con.aimGun)
+                TASK::TASK_AIM_GUN_AT_ENTITY(Ped(h), Entity(tgt),
+                                             -1, false);
+            break;
+        }
+        case kCoFxCombatAt: {
+            // Behaviour fix 3 (2026-11-14): a Fight / Shots
+            // Fired pair fights EACH OTHER from spawn — the
+            // shipped arrival violence branch (Fight's 40%,
+            // Shots Fired's 40%) moved to scene creation.
+            // fx.target is the attacking ped's step,
+            // fx.iparam the opponent's step; both directions
+            // are planned on the pair's LATER step, so both
+            // handles exist when they run (the kCoFxAimAt
+            // both-handles rule). With their shipped
+            // weapons: the shots pair's gun is already in
+            // hand (its weapon effect is planned first on
+            // the same step); the fight pair is unarmed.
+            const int32_t tgt =
+                (fx.iparam >= 0 && fx.iparam < kCoBuildMaxSteps)
+                    ? s.buildHandles[fx.iparam]
+                    : 0;
+            if (h && tgt)
+                CalloutCombatPed(Ped(h), Ped(tgt));
+            break;
+        }
+        case kCoFxFleeFrom: {
+            // Behaviour fix 8 (2026-11-14): the knife
+            // victim's flee — PC's AttackOtherPed (the
+            // victim TASK_SMART_FLEE_PEDs the suspect, 10 m,
+            // -1). fx.target is the fleeing ped's step,
+            // fx.iparam the ped he flees (dev_ng
+            // commands_task.sch:1406: TASK_SMART_FLEE_PED
+            // (Ped, OtherPed, SafeDistance, FleeTime,
+            // bPreferPavements = FALSE,
+            // bUpdateTargetToNearestHatedPed = FALSE) — the
+            // tree's own bool shape, the same probe
+            // (g_sn.smartFlee) CalloutFleePed rides. The
+            // flee does not resolve the scene: the threat
+            // sweep's A2 Second term excludes the knife
+            // scenes (see CalloutThreatSweep).
+            const int32_t tgt =
+                (fx.iparam >= 0 && fx.iparam < kCoBuildMaxSteps)
+                    ? s.buildHandles[fx.iparam]
+                    : 0;
+            if (h && tgt && g_sn.smartFlee)
+                TASK::TASK_SMART_FLEE_PED(Ped(h), Ped(tgt),
+                                         10.0f, -1, false,
+                                         false);
+            break;
+        }
+        case kCoFxWanderFwd: {
+            // Behaviour fix 4 (2026-11-14): the Suspected
+            // Stalking victim walks ahead — her wander area
+            // is centred fx.iparam metres in FRONT of her
+            // own spawn point along the scene heading (she
+            // spawned ahead of the subject, facing away), so
+            // she keeps moving away from him instead of
+            // milling around the anchor beside him. The
+            // builder comment always promised this walk; no
+            // task ever issued it.
+            if (h && g_con.wanderArea) {
+                Vector3 c =
+                    ENTITY::GET_ENTITY_COORDS(Ped(h), true);
+                Vector3 ctr = CalloutOffset(
+                    c, s.heading, float(fx.iparam), 0.0f);
+                TASK::TASK_WANDER_IN_AREA(Ped(h), ctr,
+                                          fx.fparam, 3.0f,
+                                          6.0f);
+            }
+            break;
+        }
+        case kCoFxVandalAnim: {
+            // Behaviour fix 4 (2026-11-14): the Vandalizing
+            // subject works his car over from spawn — he
+            // turns to face it (fx.iparam = the vehicle's
+            // build step) and plays the game's own
+            // angry-gesture loop at it: dict
+            // "misscommon@response", clip "damn" — the exact
+            // TASK_PLAY_ANIM call the game's own taxi script
+            // makes (Taxi_GotYouNow.sc). No car-smash clip is
+            // cited anywhere in the game's script code on
+            // disk; this pair is cited, and the loop
+            // (AF_LOOPING = 1, dev_ng ANIMATION_FLAGS) holds
+            // until the arrival latch clears the task (see
+            // the scene tick) or a verb tasks him. Request +
+            // play in one breath, the choreo executor's own
+            // discipline minus its loaded-check: a persistent
+            // looping task waits on its dict in the task
+            // system, where a timed beat cannot.
+            const int32_t veh =
+                (fx.iparam >= 0 && fx.iparam < kCoBuildMaxSteps)
+                    ? s.buildHandles[fx.iparam]
+                    : 0;
+            if (h && veh && g_cun.turnFace)
+                TASK::TASK_TURN_PED_TO_FACE_ENTITY(
+                    Ped(h), Entity(veh), -1);
+            if (h && g_con.playAnim) {
+                if (g_con.reqDict)
+                    STREAMING::REQUEST_ANIM_DICT(
+                        "misscommon@response");
+                TASK::TASK_PLAY_ANIM(Ped(h),
+                                     "misscommon@response",
+                                     "damn", 8.0f, -8.0f, -1,
+                                     1 /* AF_LOOPING */, 0.0f,
+                                     false, 0, false);
+            }
+            break;
+        }
+        case kCoFxArgueAnim:
+        case kCoFxDrunkAnim:
+        case kCoFxSleepAnim:
+        case kCoFxWoundedAnim:
+        case kCoFxWorkAnim: {
+            // Behaviour fix 5 (2026-11-14): the
+            // presentation layer — a looping anim on the
+            // ped from spawn, so the scene reads alive
+            // before the officer arrives. The dict / clip
+            // / flags come from the pure table
+            // (CalloutFxAnimFor; every pair cited from the
+            // game's own scripts — see the fix report).
+            // Request + play in one breath, the vandal
+            // anim's own discipline: a persistent looping
+            // task waits on its dict in the task system.
+            // Any later task a verb, a combat branch or a
+            // custody claim issues supersedes it, exactly
+            // as the tree's other spawn tasks end.
+            const char* dict = nullptr;
+            const char* clip = nullptr;
+            int32_t flags = 0;
+            if (h && g_con.playAnim &&
+                CalloutFxAnimFor(fx.kind, fx.iparam, dict,
+                                 clip, flags)) {
+                if (g_con.reqDict)
+                    STREAMING::REQUEST_ANIM_DICT(dict);
+                TASK::TASK_PLAY_ANIM(Ped(h), dict, clip,
+                                     8.0f, -8.0f, -1, flags,
+                                     0.0f, false, 0, false);
+            }
+            break;
+        }
         case kCoFxWander21: {
             const int32_t vehStep =
                 s.buildSteps[fx.target].seatTarget;
@@ -1563,6 +2026,42 @@ void CalloutBuildApplyFx(CalloutScene& s,
                                                 Vehicle(veh),
                                                 26.0f, 786469);
                 s.stage = 21; // intercept pending
+            }
+            break;
+        }
+        case kCoFxCruise: {
+            // Behaviour fix 7 (2026-11-14, D3 + D4): the
+            // scene vehicle is already driving when the
+            // officer gets there — PC's stolen family
+            // cruises from spawn (StolenPoliceVehicle.cs:
+            // 148, CruiseWithVehicle at 18 m/s in traffic),
+            // and the parked pair's offences are moving
+            // violations. The wander runs at the traffic
+            // style (786603 — the tree's own move-along /
+            // service-departure pairing; the flee style
+            // 786469 belongs to flight, which has not
+            // happened yet) at the family's pure-table
+            // speed (fx.fparam). Unlike kCoFxWander21 NO
+            // stage is set: stage 21 is High Speed
+            // Pursuit's intercept latch, and these scenes
+            // keep stage 0 — their shipped triggers (the
+            // arrival ChaseFlee for the chase family, the
+            // A4 verbs for the pair) fire exactly as
+            // before, only on a moving car. s.cruise tells
+            // the tick the encounter is the car, not the
+            // spawn point.
+            const int32_t vehStep =
+                s.buildSteps[fx.target].seatTarget;
+            const int32_t veh =
+                (vehStep >= 0 && vehStep < kCoBuildMaxSteps)
+                    ? s.buildHandles[vehStep]
+                    : 0;
+            if (h && veh && g_sn.driveWander) {
+                TASK::TASK_VEHICLE_DRIVE_WANDER(Ped(h),
+                                                Vehicle(veh),
+                                                fx.fparam,
+                                                786603);
+                s.cruise = true;
             }
             break;
         }
@@ -1758,6 +2257,42 @@ void CalloutCancelBuild() {
     if (s.svcStage == 4) s.svcStage = 0;
 }
 
+// The A2 armed single's situation (behaviour fix 1,
+// 2026-11-14): rolled ONCE, here at plan time — the shipped
+// arrival odds kept verbatim (45 surrender / 30 flee / 25
+// combat); only the moment moved (plan, not arrival) and
+// the execution re-homed onto PC's on-foot rings
+// (CalloutA2SingleTick). PC rolls at accept too
+// (PersonWithKnife.cs: rnd.Next(8) in CalloutHandler).
+static int32_t CalloutA2PickSituation() {
+    const int32_t roll = CalloutRand(0, 99);
+    if (roll < 45) return kA2SitSurrender;
+    if (roll < 75) return kA2SitFlee;
+    return kA2SitCombat;
+}
+
+// The Warrant For Arrest situation (behaviour fix 4,
+// 2026-11-14): rolled ONCE at plan time like A2's, but at
+// StarkillerVv's flee-heavy weights (D7: 55 run / 25 give
+// up / 20 fight) — a wanted man mostly runs. The pure table
+// is CalloutA6WarrantSituationFor; CalloutA6EngageTick
+// executes it. Check ID keeps its own shipped 55/45 as the
+// close-up resolution — this roll does not replace it.
+static int32_t CalloutA6WarrantPickSituation() {
+    return CalloutA6WarrantSituationFor(CalloutRand(0, 99));
+}
+
+// The A2 pair's situation (behaviour fix 3, 2026-11-14):
+// rolled ONCE, here at plan time — the shipped arrival
+// odds kept verbatim (Fight 60/40, Shots Fired 40/30/30);
+// only the moment moved (plan, not arrival), so the
+// violence branches can execute at spawn while the rest
+// still execute at arrival (CalloutA2Engage).
+static int32_t CalloutA2PickPairSituation(int32_t variant) {
+    return CalloutA2PairSituationFor(variant,
+                                     CalloutRand(0, 99));
+}
+
 // --- Archetype planners ------------------------------------------
 // f[] scratch map (per archetype, fixed at build):
 //   A1: f0 = engaged stage mirror (unused), f1 = breath result
@@ -1778,6 +2313,12 @@ void CalloutPlanScene(int32_t cls) {
     CalloutScene& s = g_co.scene;
     const CalloutDesc& d = kCalloutDescs[s.descIdx];
     const Vector3 A = CalloutAnchor();
+    // Behaviour fix 6 (2026-11-14): in a mixed scene A is
+    // the road-EDGE anchor (the peds' home) and NA is the
+    // raw road node — the vehicle steps in those branches
+    // anchor on NA so the car stays in the lane. Everywhere
+    // else NA == A and the choice is invisible.
+    const Vector3 NA = CalloutNodeAnchor();
     const float H = s.heading;
     const uint32_t civ = CalloutCivPedModel(cls);
     CalloutPlanBegin(kCoBuildScene, CalloutNow());
@@ -1844,7 +2385,7 @@ void CalloutPlanScene(int32_t cls) {
                 // guard's watch (the custody recipe's own
                 // presentation). The player speaks with the
                 // guard, then escorts (the observe dwell).
-                const int32_t v = CalloutPlanVeh(0x885F3671u, A,
+                const int32_t v = CalloutPlanVeh(0x885F3671u, NA,
                                                  H, false); // pbus
                 CalloutPlanSeat(kCalloutPedRole[3], v,
                                 kCoRoleDriver);
@@ -1867,28 +2408,55 @@ void CalloutPlanScene(int32_t cls) {
                     s.descIdx == 14 ? 0xC703DB5Fu   // taxi
                     : s.descIdx == 15 ? 0xAFBB2CA4u // burrito
                                       : CalloutCivVehModel();
-                CalloutPlanVeh(vehModel, A, H, false);
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, -1.6f),
-                               H + 90.0f, kCoRoleSubject);
-                CalloutPlanPed(CalloutCivPedModel(cls),
-                               CalloutOffset(A, H, 0, 1.6f),
-                               H - 90.0f, kCoRoleSecond);
+                CalloutPlanVeh(vehModel, NA, H, false);
+                const int32_t dsp = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, -1.6f),
+                    H + 90.0f, kCoRoleSubject);
+                const int32_t dsp2 = CalloutPlanPed(
+                    CalloutCivPedModel(cls),
+                    CalloutOffset(A, H, 0, 1.6f), H - 90.0f,
+                    kCoRoleSecond);
+                // Behaviour fix 5: the pair argues from
+                // spawn (the game's own two-ped argument
+                // clips, one on each party).
+                CalloutPlanFx(dsp, kCoFxArgueAnim, dsp, 0, 0,
+                              0.0f);
+                CalloutPlanFx(dsp2, kCoFxArgueAnim, dsp2, 0, 1,
+                              0.0f);
             } else if (s.variant == 1) { // two-party dispute
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, -1.6f),
-                               H + 90.0f, kCoRoleSubject);
-                CalloutPlanPed(CalloutCivPedModel(cls),
-                               CalloutOffset(A, H, 0, 1.6f),
-                               H - 90.0f, kCoRoleSecond);
+                const int32_t dsp = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, -1.6f),
+                    H + 90.0f, kCoRoleSubject);
+                const int32_t dsp2 = CalloutPlanPed(
+                    CalloutCivPedModel(cls),
+                    CalloutOffset(A, H, 0, 1.6f), H - 90.0f,
+                    kCoRoleSecond);
+                // Behaviour fix 5: the pair argues from
+                // spawn, as the dispute-objects rows above.
+                CalloutPlanFx(dsp, kCoFxArgueAnim, dsp, 0, 0,
+                              0.0f);
+                CalloutPlanFx(dsp2, kCoFxArgueAnim, dsp2, 0, 1,
+                              0.0f);
             } else if (s.variant == 2) { // subject + vehicle
-                CalloutPlanVeh(CalloutCivVehModel(), A, H, false);
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.4f), H,
-                               kCoRoleSubject);
+                CalloutPlanVeh(CalloutCivVehModel(), NA, H, false);
+                const int32_t dsp = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, 2.4f), H,
+                    kCoRoleSubject);
                 if (s.descIdx == 17) {
                     // Blocked Driveway (Tier A): the homeowner
                     // whose driveway it is stands by too.
-                    CalloutPlanPed(CalloutCivPedModel(cls),
-                                   CalloutOffset(A, H, 0, -2.4f),
-                                   H + 180.0f, kCoRoleSecond);
+                    const int32_t dsp2 = CalloutPlanPed(
+                        CalloutCivPedModel(cls),
+                        CalloutOffset(A, H, 0, -2.4f),
+                        H + 180.0f, kCoRoleSecond);
+                    // Behaviour fix 5: subject and homeowner
+                    // argue from spawn, the dispute-pair
+                    // presentation (this row's pair stood
+                    // facing each other before).
+                    CalloutPlanFx(dsp, kCoFxArgueAnim, dsp, 0,
+                                  0, 0.0f);
+                    CalloutPlanFx(dsp2, kCoFxArgueAnim, dsp2, 0,
+                                  1, 0.0f);
                 }
             } else if (s.variant == 6) { // sergeant requested:
                                          // an officer on a stop
@@ -1906,7 +2474,13 @@ void CalloutPlanScene(int32_t cls) {
                 // Noise Disturbance - Band (Tier A): a band is
                 // a GROUP — three more members around the
                 // subject and their vehicle behind them.
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                // Behaviour fix 4: the frontman loiters
+                // (small-radius wander) like the other lone
+                // subjects; the members are dressing.
+                const int32_t front =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                CalloutPlanFx(front, kCoFxWanderPed, front, 0,
+                              0, 10.0f);
                 CalloutPlanPed(CalloutCivPedModel(cls),
                                CalloutOffset(A, H, 0.8f, 1.8f),
                                H - 90.0f, kCoRoleSecond);
@@ -1914,10 +2488,45 @@ void CalloutPlanScene(int32_t cls) {
                                CalloutOffset(A, H, 0.8f, -1.8f),
                                H + 90.0f, kCoRoleWorker);
                 CalloutPlanVeh(CalloutCivVehModel(),
-                               CalloutOffset(A, H, -3.5f, 0), H,
+                               CalloutOffset(NA, H, -3.5f, 0), H,
                                false);
             } else { // generic / welfare / drunk / sleeper
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                const int32_t p =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                // Behaviour fix 4: the lone ped loiters
+                // around the anchor from spawn instead of
+                // standing as a statue — EXCEPT the Park
+                // Bench Sleeper (descIdx 19), whose fiction
+                // is a man asleep on a bench: a wandering
+                // sleeper would be wrong.
+                // Behaviour fix 5: the two presented rows
+                // get their anim INSTEAD of the wander — a
+                // ped takes one spawn task (a second
+                // same-frame task issue deletes the first's
+                // queued event), and each anim is itself
+                // the anti-statue presentation: the Drunk
+                // (descIdx 4) staggers in place with the
+                // game's own drunk idle, and the Sleeper
+                // lies flat on his back. The sleeper's
+                // real bench spot (D6) could not be
+                // sourced from verified map data — so
+                // behaviour fix 8 discovers the bench in
+                // the running world instead (the accept
+                // attempt + tick retries in
+                // CalloutDiscoverObject): when one is
+                // found the anchor moved to it BEFORE this
+                // planner ran, and he lies along it; when
+                // none is found he lies at the shipped
+                // spot, exactly as before.
+                if (s.descIdx == 19)
+                    CalloutPlanFx(p, kCoFxSleepAnim, p, 0, 0,
+                                  0.0f);
+                else if (s.descIdx == 4)
+                    CalloutPlanFx(p, kCoFxDrunkAnim, p, 0, 0,
+                                  0.0f);
+                else
+                    CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                                  10.0f);
             }
             break;
         }
@@ -1941,17 +2550,57 @@ void CalloutPlanScene(int32_t cls) {
                                                  kCoRoleSubject);
                 CalloutPlanFx(p, kCoFxWeapon, p, 0x99B507EAu, 0,
                               0.0f);
-                if (s.descIdx == 25) {
-                    // Knife Attack (Tier A): somebody WAS
-                    // attacked — an injured victim beside the
-                    // attacker (the A3 low-health pattern).
-                    // Person With Knife (24) stays solo.
+                s.a2Sit = CalloutA2PickSituation();
+                if (s.a2Sit == kA2SitCombat) {
+                    // Behaviour fix 8: PC's AttackOtherPed —
+                    // the combat situation gains its victim.
+                    // The subject gets NO wander (one spawn
+                    // task per ped — the combat task replaces
+                    // it) and attacks THE VICTIM from spawn,
+                    // so the officer arrives on a stabbing in
+                    // progress, not a man waiting to fight
+                    // the officer. The victim is planned 3 m
+                    // in front of the subject (PC's shape:
+                    // CREATE_RANDOM_PED at the suspect + 3 m,
+                    // Health = 150) and faces him; the
+                    // shipped Knife Attack dressing (40 hp,
+                    // 1.2 m / 1.6 m) does NOT survive into
+                    // this branch — this ped IS the victim
+                    // now. The victim's step carries all
+                    // three (the cap, exactly): health, the
+                    // subject's combat on him (Fix 3's
+                    // convention — the later step carries
+                    // it), and his own flee from the subject
+                    // (PC's 10 m, -1).
                     const int32_t vic = CalloutPlanPed(
                         CalloutCivPedModel(cls),
-                        CalloutOffset(A, H, 1.2f, 1.6f), H,
-                        kCoRoleSecond);
-                    CalloutPlanFx(vic, kCoFxHealth, vic, 0, 40,
+                        CalloutOffset(A, H, 3.0f, 0.0f),
+                        H + 180.0f, kCoRoleSecond);
+                    CalloutPlanFx(vic, kCoFxHealth, vic, 0,
+                                  150, 0.0f);
+                    CalloutPlanFx(vic, kCoFxCombatAt, p, 0, vic,
                                   0.0f);
+                    CalloutPlanFx(vic, kCoFxFleeFrom, vic, 0, p,
+                                  0.0f);
+                } else {
+                    // Behaviour fix 1: he wanders from spawn
+                    // (PC's shape), and his situation was
+                    // rolled now — the rings execute it later.
+                    CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                                  30.0f);
+                    if (s.descIdx == 25) {
+                        // Knife Attack (Tier A): somebody WAS
+                        // attacked — an injured victim beside
+                        // the attacker (the A3 low-health
+                        // pattern). Person With Knife (24)
+                        // stays solo.
+                        const int32_t vic = CalloutPlanPed(
+                            CalloutCivPedModel(cls),
+                            CalloutOffset(A, H, 1.2f, 1.6f), H,
+                            kCoRoleSecond);
+                        CalloutPlanFx(vic, kCoFxHealth, vic, 0,
+                                      40, 0.0f);
+                    }
                 }
             } else if (s.variant == 1) { // brandish / open carry
                 const int32_t p = CalloutPlanPed(civ, A, H,
@@ -1962,6 +2611,14 @@ void CalloutPlanScene(int32_t cls) {
                     // Brandishing (Tier A): the menace has a
                     // target — a victim with his hands up.
                     // Open Carry (26) stays solo + lawful.
+                    // Behaviour fix 1: the brandishing
+                    // subject gets the knife pair's shape —
+                    // wander from spawn, situation rolled
+                    // now. Open Carry (26) gets neither: no
+                    // engage by design.
+                    CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                                  30.0f);
+                    s.a2Sit = CalloutA2PickSituation();
                     const int32_t vic = CalloutPlanPed(
                         CalloutCivPedModel(cls),
                         CalloutOffset(A, H, 0, 2.6f), H + 180.0f,
@@ -1971,20 +2628,53 @@ void CalloutPlanScene(int32_t cls) {
                 }
             } else if (s.variant == 2) { // shots fired: a pair,
                                          // one armed
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, -1.5f),
-                               H + 90.0f, kCoRoleSubject);
+                const int32_t p1 = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, -1.5f),
+                    H + 90.0f, kCoRoleSubject);
                 const int32_t p2 = CalloutPlanPed(
                     CalloutCivPedModel(cls),
                     CalloutOffset(A, H, 0, 1.5f), H - 90.0f,
                     kCoRoleSecond);
                 CalloutPlanFx(p2, kCoFxWeapon, p2, 0x1B06D571u, 0,
                               0.0f);
+                // Behaviour fix 3: the situation is rolled
+                // now (shipped 40/30/30) — a shootout pair is
+                // already shooting when the officer arrives
+                // (combat planned in both directions, the
+                // shipped weapons: the second's pistol, the
+                // subject unarmed); the flee/freeze
+                // situations keep the facing standoff at
+                // spawn and execute at arrival.
+                s.a2PairSit = CalloutA2PickPairSituation(2);
+                if (s.a2PairSit == kA2PairSitShootout) {
+                    CalloutPlanFx(p2, kCoFxCombatAt, p1, 0, p2,
+                                  0.0f);
+                    CalloutPlanFx(p2, kCoFxCombatAt, p2, 0, p1,
+                                  0.0f);
+                }
             } else if (s.variant == 3 || s.variant == 4) { // fight
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, -1.2f),
-                               H + 90.0f, kCoRoleSubject);
-                CalloutPlanPed(CalloutCivPedModel(cls),
-                               CalloutOffset(A, H, 0, 1.2f),
-                               H - 90.0f, kCoRoleSecond);
+                const int32_t p1 = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, -1.2f),
+                    H + 90.0f, kCoRoleSubject);
+                const int32_t p2 = CalloutPlanPed(
+                    CalloutCivPedModel(cls),
+                    CalloutOffset(A, H, 0, 1.2f), H - 90.0f,
+                    kCoRoleSecond);
+                // Behaviour fix 3: the situation is rolled
+                // now (shipped 60/40) — a brawling pair is
+                // already swinging when the officer arrives
+                // (combat planned in both directions); a
+                // break-up pair keeps the facing standoff at
+                // spawn and calms at arrival, the shipped
+                // 60% outcome.
+                s.a2PairSit =
+                    CalloutA2PickPairSituation(s.variant);
+                if (s.a2PairSit == kA2PairSitBrawl) {
+                    CalloutPlanFx(p2, kCoFxCombatAt, p1, 0, p2,
+                                  0.0f);
+                    CalloutPlanFx(p2, kCoFxCombatAt, p2, 0, p1,
+                                  0.0f);
+                }
                 if (s.variant == 4) {
                     // Bar Fight (Tier A): a bar crowd — two
                     // patrons on top of the pair, so it no
@@ -2016,10 +2706,22 @@ void CalloutPlanScene(int32_t cls) {
                               0.0f);
                 CalloutPlanFx(r2, kCoFxArmour, r2, 0, 50, 0.0f);
                 CalloutPlanVeh(CalloutCivVehModel(),
-                               CalloutOffset(A, H, -3.5f, 0), H,
+                               CalloutOffset(NA, H, -3.5f, 0), H,
                                false);
             } else { // public peace: one loud drunk
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                const int32_t p =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                // Behaviour fix 4 gave him the loiter
+                // wander; behaviour fix 5 replaces it with
+                // the drunk presentation itself — the
+                // game's own drunk idle, staggering in
+                // place (one spawn task per ped: a second
+                // same-frame issue would delete the
+                // first's queued event, so the anim stands
+                // in for the wander, exactly as the Drunk
+                // row's).
+                CalloutPlanFx(p, kCoFxDrunkAnim, p, 0, 0,
+                              0.0f);
             }
             break;
         }
@@ -2051,6 +2753,14 @@ void CalloutPlanScene(int32_t cls) {
                     kCalloutPedRole[3], A, H, kCoRoleSubject);
                 CalloutPlanFx(hurt, kCoFxHealth, hurt, 0, 30,
                               0.0f);
+                // Behaviour fix 5: he reads as what he is —
+                // the game's own injured idle (a hurt man
+                // sitting, waiting for help), looping from
+                // spawn. His partner keeps his shipped
+                // standing posture and the aid flow is
+                // untouched.
+                CalloutPlanFx(hurt, kCoFxWoundedAnim, hurt, 0,
+                              0, 0.0f);
                 CalloutPlanPed(kCalloutPedRole[3],
                                CalloutOffset(A, H, 1.5f, 2.0f), H,
                                kCoRoleSecond);
@@ -2078,15 +2788,26 @@ void CalloutPlanScene(int32_t cls) {
             if (s.variant == 9) { // T2 hit and run: the offender
                                   // seated in vehs[0]; the victim
                                   // car wrecked beside it, victim
-                                  // standing by (flees at arrival)
+                                  // standing by (flees at arrival).
+                                  // Behaviour fix 7 (D3): the
+                                  // offender is already leaving
+                                  // the scene of his accident —
+                                  // he cruises from spawn on his
+                                  // damage and burst tyre, and
+                                  // the flight proper still
+                                  // fires at arrival.
                 const int32_t v = CalloutPlanVeh(
-                    CalloutCivVehModel(), A, H, false);
+                    CalloutCivVehModel(), A, H, true);
                 // S10 tell: the offender's car hit something —
                 // it carries damage and a burst tyre too.
                 CalloutPlanFx(v, kCoFxEngineHealth, v, 0, 0,
                               250.0f);
                 CalloutPlanFx(v, kCoFxTyreBurst, v, 0, 0, 0.0f);
-                CalloutPlanSeat(civ, v, kCoRoleDriver);
+                const int32_t drv = CalloutPlanSeat(
+                    civ, v, kCoRoleDriver);
+                CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                              CalloutCruiseSpeed(kCoArchA4,
+                                                 s.variant));
                 const int32_t w = CalloutPlanVeh(
                     CalloutCivVehModel(),
                     CalloutOffset(A, H, 7.0f, 2.0f), H + 150.0f,
@@ -2098,14 +2819,30 @@ void CalloutPlanScene(int32_t cls) {
                                H, kCoRoleSecond);
             } else if (s.variant == 10) { // T2 aggressive driver:
                                           // seated, engine on —
-                                          // drives off at arrival
+                                          // behaviour fix 7 (D3):
+                                          // already driving
+                                          // aggressively from
+                                          // spawn; the flight
+                                          // fires at arrival
                 const int32_t v = CalloutPlanVeh(
                     CalloutCivVehModel(), A, H, true);
-                CalloutPlanSeat(civ, v, kCoRoleDriver);
-            } else if (s.variant == 11) { // T2 tractor pursuit
+                const int32_t drv = CalloutPlanSeat(
+                    civ, v, kCoRoleDriver);
+                CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                              CalloutCruiseSpeed(kCoArchA4,
+                                                 s.variant));
+            } else if (s.variant == 11) { // T2 tractor pursuit:
+                                          // behaviour fix 7 (D3)
+                                          // — the tractor is
+                                          // already rolling when
+                                          // found
                 const int32_t v = CalloutPlanVeh(0x61d6ba8cu, A, H,
-                                                 false);
-                CalloutPlanSeat(civ, v, kCoRoleDriver);
+                                                 true);
+                const int32_t drv = CalloutPlanSeat(
+                    civ, v, kCoRoleDriver);
+                CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                              CalloutCruiseSpeed(kCoArchA4,
+                                                 s.variant));
             } else if (s.variant == 0) { // MVA 1 (Everyday INI flavor)
                 const int32_t v = CalloutPlanVeh(
                     CalloutCivVehModel(), A, H, false);
@@ -2157,13 +2894,25 @@ void CalloutPlanScene(int32_t cls) {
                     // Driving Without Lights (Tier A): the
                     // headlights are FORCED OFF (the headlight
                     // system's probed FORCE pair) — a running
-                    // car, driver in, lights dark. No wander
-                    // step: the tree's only wander consumer is
-                    // the stage-21 pursuit latch, which would
-                    // re-fiction the call as a chase; the A4
-                    // verbs need the car at the kerb.
+                    // car, driver in, lights dark. The parked
+                    // staging was a deliberate simplification
+                    // (the old text here: no wander step, lest
+                    // the stage-21 pursuit latch re-fiction
+                    // the call as a chase and strand the A4
+                    // verbs, which need the car at the kerb).
+                    // StarkillerVv reversed it (D4, 2026-11-14:
+                    // "Make them moving too"): the offence is
+                    // DRIVING without lights, so the car
+                    // cruises from spawn — on kCoFxCruise,
+                    // which sets no stage and is not the
+                    // pursuit latch — and pulls up at the
+                    // officer's arrival (the scene tick), back
+                    // at the kerb for the verbs.
                     CalloutPlanFx(drv, kCoFxLightsOff, v, 0, 0,
                                   0.0f);
+                    CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                                  CalloutCruiseSpeed(
+                                      kCoArchA4, s.variant));
                 }
             } else if (s.variant == 5) { // illegal parking: car
                                          // only, nobody home.
@@ -2193,12 +2942,22 @@ void CalloutPlanScene(int32_t cls) {
             } else if (s.variant == 8) { // reckless dirt bike
                 // Tier A: the rider is ON the bike, engine
                 // running (he was standing beside a parked
-                // bike). No wander step — same stage-21 latch
-                // reasoning as v4; the verbs (Speak / Warn /
-                // Cite) bind at the bike.
+                // bike). The parked staging was deliberate
+                // (the old text here: no wander step, same
+                // stage-21 latch reasoning as v4) until
+                // StarkillerVv reversed it with v4 (D4,
+                // 2026-11-14): a reckless rider RIDES — the
+                // bike cruises from spawn on kCoFxCruise
+                // and pulls up at the officer's arrival;
+                // the verbs (Speak / Warn / Cite) then bind
+                // at the bike as shipped.
                 const int32_t v = CalloutPlanVeh(kCalloutVehBike[0],
                                                  A, H, true);
-                CalloutPlanSeat(civ, v, kCoRoleDriver);
+                const int32_t drv = CalloutPlanSeat(
+                    civ, v, kCoRoleDriver);
+                CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                              CalloutCruiseSpeed(kCoArchA4,
+                                                 s.variant));
             } else if (s.variant == 6) { // car accident
                 // Tier A tells: spun +140 degrees off the node
                 // line and a burst tyre separate it from the
@@ -2222,12 +2981,23 @@ void CalloutPlanScene(int32_t cls) {
         }
         case kCoArchA5: {
             if (s.variant == 2) { // road repair crew
-                CalloutPlanPed(kCalloutPedRole[0],
-                               CalloutOffset(A, H, 2.0f, -2.0f), H,
-                               kCoRoleWorker);
-                CalloutPlanPed(kCalloutPedRole[1],
-                               CalloutOffset(A, H, 4.0f, 2.0f), H,
-                               kCoRoleWorker);
+                const int32_t w1 = CalloutPlanPed(
+                    kCalloutPedRole[0],
+                    CalloutOffset(A, H, 2.0f, -2.0f), H,
+                    kCoRoleWorker);
+                const int32_t w2 = CalloutPlanPed(
+                    kCalloutPedRole[1],
+                    CalloutOffset(A, H, 4.0f, 2.0f), H,
+                    kCoRoleWorker);
+                // Behaviour fix 5: the crew works from
+                // spawn — one on the clipboard (the
+                // foreman), one directing traffic around
+                // the works (both clips cited from the
+                // game's own scripts; see the fix report).
+                CalloutPlanFx(w1, kCoFxWorkAnim, w1, 0, 0,
+                              0.0f);
+                CalloutPlanFx(w2, kCoFxWorkAnim, w2, 0, 1,
+                              0.0f);
             } else if (s.variant == 3) { // speed trap: no spawns
                 s.f[0] = float(g_toolsLog.overspeeds);
             } else if (s.variant == 4) { // blocking traffic
@@ -2247,12 +3017,21 @@ void CalloutPlanScene(int32_t cls) {
                 // Traffic Control's cause — a closure is
                 // CREW work. Two workers, no car (the closure
                 // furniture already places on arrival).
-                CalloutPlanPed(kCalloutPedRole[0],
-                               CalloutOffset(A, H, 2.0f, -2.0f), H,
-                               kCoRoleWorker);
-                CalloutPlanPed(kCalloutPedRole[1],
-                               CalloutOffset(A, H, 4.0f, 2.0f), H,
-                               kCoRoleWorker);
+                const int32_t w1 = CalloutPlanPed(
+                    kCalloutPedRole[0],
+                    CalloutOffset(A, H, 2.0f, -2.0f), H,
+                    kCoRoleWorker);
+                const int32_t w2 = CalloutPlanPed(
+                    kCalloutPedRole[1],
+                    CalloutOffset(A, H, 4.0f, 2.0f), H,
+                    kCoRoleWorker);
+                // Behaviour fix 5: the crew works from
+                // spawn, the road repair pairing — clipboard
+                // and traffic direction.
+                CalloutPlanFx(w1, kCoFxWorkAnim, w1, 0, 0,
+                              0.0f);
+                CalloutPlanFx(w2, kCoFxWorkAnim, w2, 0, 1,
+                              0.0f);
             } else if (s.variant == 5) {
                 // Ambulance Escort (Tier 3): the ambulance
                 // itself, crewed — paramedic driver seated,
@@ -2272,8 +3051,16 @@ void CalloutPlanScene(int32_t cls) {
                     CalloutCivVehModel(), A, H, false);
                 CalloutPlanFx(v, kCoFxEngineHealth, v, 0, 0,
                               300.0f);
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.6f), H,
-                               kCoRoleDriver);
+                const int32_t drv = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, 2.6f), H,
+                    kCoRoleDriver);
+                // Behaviour fix 5: this scene's only ped is
+                // the crash's own driver, not a crew member
+                // (stated in the fix report) — he directs
+                // traffic around his wreck until the officer
+                // takes over, which is the call's name.
+                CalloutPlanFx(drv, kCoFxWorkAnim, drv, 0, 1,
+                              0.0f);
             }
             if (s.variant <= 2) s.f[3] = 45000.0f; // dwell goal
             break;
@@ -2281,12 +3068,21 @@ void CalloutPlanScene(int32_t cls) {
         case kCoArchA6: {
             if (s.variant >= 9 && s.variant <= 17) {
                 // T2 chase skins: a driver seated in the skin's
-                // vehicle, engine off (17 = already rolling);
-                // the flee + pursuit latch fire at arrival
-                // (CalloutChaseFlee) or at the 150 m intercept
-                // (variant 17's stage 21). The stolen family
-                // flags its plate in the vehicle store, so ALPR
-                // and the computer agree it is stolen.
+                // vehicle, already driving (behaviour fix 7,
+                // 2026-11-14, D3: the family cruises from
+                // spawn, PC's shape — StolenPoliceVehicle.cs:
+                // 148; variants 9–16 ride kCoFxCruise at
+                // stage 0, variant 17 keeps its kCoFxWander21
+                // stage-21 intercept). The flee + pursuit
+                // latch fire at arrival (CalloutChaseFlee,
+                // measured to the moving car) or at the
+                // 150 m intercept (variant 17). The stolen
+                // family flags its plate in the vehicle store,
+                // so ALPR and the computer agree it is stolen.
+                // Stolen Bus Incident's victim (below) stays
+                // standing where his bus was taken — the bus
+                // now drives away from him, which is the
+                // crime he is reporting.
                 uint32_t model = 0;
                 switch (s.variant) {
                     case 9: model = 0x45d56adau; break;  // ambulance
@@ -2302,7 +3098,7 @@ void CalloutPlanScene(int32_t cls) {
                     default: model = CalloutCivVehModel(); break;
                 }
                 const int32_t v = CalloutPlanVeh(model, A, H,
-                                                 s.variant == 17);
+                                                 true);
                 const int32_t drv = CalloutPlanSeat(civ, v,
                                                     kCoRoleDriver);
                 if (s.variant == 11 && s.descIdx == 71) {
@@ -2325,6 +3121,10 @@ void CalloutPlanScene(int32_t cls) {
                 if (s.variant == 17)
                     CalloutPlanFx(drv, kCoFxWander21, drv, 0, 0,
                                   0.0f);
+                if (s.variant >= 9 && s.variant <= 16)
+                    CalloutPlanFx(drv, kCoFxCruise, drv, 0, 0,
+                                  CalloutCruiseSpeed(
+                                      kCoArchA6, s.variant));
             } else if (s.variant == 0) { // warrant: wanted guaranteed
                 if (s.descIdx == 50) {
                     // Outstanding Arrest Warrant (S8): the
@@ -2343,6 +3143,19 @@ void CalloutPlanScene(int32_t cls) {
                                                      kCoRoleSubject);
                     CalloutPlanFx(p, kCoFxPersonaF0, p, 0, 0,
                                   0.0f);
+                    // Behaviour fix 4: Warrant For Arrest
+                    // borrows the A2 engage — he goes about
+                    // his business (wander) and his reaction
+                    // is rolled now, at StarkillerVv's
+                    // flee-heavy weights (D7);
+                    // CalloutA6EngageTick executes it once
+                    // the warrant guarantee has landed. The
+                    // seated Outstanding skin above gets
+                    // neither — its serve flow is the shipped
+                    // window flow.
+                    CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                                  15.0f);
+                    s.a2Sit = CalloutA6WarrantPickSituation();
                 }
             } else if (s.variant == 22) {
                 // K9 Backup Required (Tier 3): the subject
@@ -2353,9 +3166,14 @@ void CalloutPlanScene(int32_t cls) {
                 CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.4f), H,
                                kCoRoleSubject);
             } else if (s.variant == 2) { // suspicious vehicle
-                CalloutPlanVeh(CalloutCivVehModel(), A, H, false);
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.4f), H,
-                               kCoRoleSubject);
+                CalloutPlanVeh(CalloutCivVehModel(), NA, H, false);
+                const int32_t p = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, 2.4f), H,
+                    kCoRoleSubject);
+                // Behaviour fix 4: he loiters around his car
+                // instead of standing beside it as a statue.
+                CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                              10.0f);
             } else if (s.variant == 3) { // parked car only
                 CalloutPlanVeh(CalloutCivVehModel(), A, H, false);
             } else if (s.variant == 6) { // poaching: armed,
@@ -2366,10 +3184,20 @@ void CalloutPlanScene(int32_t cls) {
                     A, H, kCoRoleSubject);
                 CalloutPlanFx(p, kCoFxWeapon, p, 0x83BF0278u, 0,
                               0.0f);
+                // Behaviour fix 4: the poacher works the land
+                // (small-radius wander) and borrows the A2
+                // engage whole — his situation is rolled now
+                // at A2's shipped 45/30/25, CalloutA6EngageTick
+                // runs the rings, and the D1 arrest gate
+                // applies to him the same way (see
+                // CalloutPedArrestGated).
+                CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                              15.0f);
+                s.a2Sit = CalloutA2PickSituation();
                 // Tier A: the hunter's own vehicle, parked by
                 // him — he drove here to hunt.
                 CalloutPlanVeh(CalloutCivVehModel(),
-                               CalloutOffset(A, H, -2.0f, 3.0f),
+                               CalloutOffset(NA, H, -2.0f, 3.0f),
                                H + 20.0f, false);
             } else if (s.variant == 7) { // citizens arrest
                 CalloutPlanPed(civ, CalloutOffset(A, H, 0, -1.4f),
@@ -2413,57 +3241,119 @@ void CalloutPlanScene(int32_t cls) {
                 // the car he is vandalising — damaged, engine
                 // health down.
                 const int32_t v = CalloutPlanVeh(
-                    CalloutCivVehModel(), A, H, false);
+                    CalloutCivVehModel(), NA, H, false);
                 CalloutPlanFx(v, kCoFxEngineHealth, v, 0, 0,
                               250.0f);
-                CalloutPlanPed(civ, CalloutOffset(A, H, 0, 2.2f),
-                               H, kCoRoleSubject);
+                const int32_t p = CalloutPlanPed(
+                    civ, CalloutOffset(A, H, 0, 2.2f), H,
+                    kCoRoleSubject);
+                // Behaviour fix 4: the crime is IN PROGRESS —
+                // he works the car over from spawn (looping
+                // anim, facing it) until the arrival latch
+                // clears the task and the shipped scene
+                // takes over.
+                CalloutPlanFx(p, kCoFxVandalAnim, p, 0, v,
+                              0.0f);
             } else if (s.variant == 1 && s.descIdx == 62) {
                 // Suspected Stalking (Tier A): the victim walks
                 // ahead, facing AWAY — somebody is being
-                // stalked now.
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
-                CalloutPlanPed(CalloutCivPedModel(cls),
-                               CalloutOffset(A, H, 6.0f, 0), H,
-                               kCoRoleSecond);
+                // stalked now. Behaviour fix 4: the tasks this
+                // comment always promised — the victim's
+                // walk-ahead wander (kCoFxWanderFwd, centred
+                // 12 m ahead of her spawn) and the subject's
+                // loiter anchored at his own spawn, behind
+                // her: a follow-at-distance posture.
+                const int32_t p =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                              8.0f);
+                const int32_t vic = CalloutPlanPed(
+                    CalloutCivPedModel(cls),
+                    CalloutOffset(A, H, 6.0f, 0), H,
+                    kCoRoleSecond);
+                CalloutPlanFx(vic, kCoFxWanderFwd, vic, 0, 12,
+                              6.0f);
             } else if (s.variant == 1 && s.descIdx == 60) {
                 // Suspicious Noise Behind Business (Tier A):
                 // the owner who called it in stands by (his
-                // line rides the objective).
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                // line rides the objective). Behaviour fix 4:
+                // the prowler loiters behind the business;
+                // the owner stands by — he called it in, and
+                // standing by IS his fiction.
+                const int32_t p =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                              10.0f);
                 CalloutPlanPed(CalloutCivPedModel(cls),
                                CalloutOffset(A, H, 1.5f, -2.2f),
                                H + 180.0f, kCoRoleSecond);
             } else { // suspicious person / garage / ATM
-                CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                const int32_t p =
+                    CalloutPlanPed(civ, A, H, kCoRoleSubject);
+                // Behaviour fix 4: the loiter layer — he
+                // hangs around the spot instead of standing
+                // as a statue until the officer arrives.
+                CalloutPlanFx(p, kCoFxWanderPed, p, 0, 0,
+                              10.0f);
             }
             break;
         }
         case kCoArchA7: {
             if (s.variant == 1) { // ATM robbery: robber only
-                const int32_t r = CalloutPlanPed(civ, A, H,
+                // Behaviour fix 8: when the live discovery
+                // found a real ATM (s.objHandle), the robber
+                // works THAT machine — he stands 0.65 m in
+                // front of it, facing it (heading + 180),
+                // gun on the machine from spawn via the
+                // scene-object sentinel (kCoFxAimAt with
+                // iparam kCoAimSceneObject — the executor
+                // aims at s.objHandle instead of a build
+                // step). Without a found ATM the shipped
+                // posture stands exactly (the Fix 2
+                // exception, retired as a statement only
+                // when discovery lands — the fallback is
+                // logged, so stations.txt shows it).
+                const Vector3 rp =
+                    s.objHandle
+                        ? CalloutOffset(A, H, 0.65f, 0.0f)
+                        : A;
+                const float rh =
+                    s.objHandle ? H + 180.0f : H;
+                const int32_t r = CalloutPlanPed(civ, rp, rh,
                                                  kCoRoleRobber);
                 CalloutPlanFx(r, kCoFxWeapon, r, 0x1B06D571u, 0,
                               0.0f);
+                if (s.objHandle)
+                    CalloutPlanFx(r, kCoFxAimAt, r, 0,
+                                  kCoAimSceneObject, 0.0f);
             } else if (s.variant == 3) { // bank: robber + guard
                                         // + clerk
                 const int32_t r = CalloutPlanPed(civ, A, H,
                                                  kCoRoleRobber);
                 CalloutPlanFx(r, kCoFxWeapon, r, 0x1B06D571u, 0,
                               0.0f);
-                CalloutPlanPed(kCalloutPedRole[3],
-                               CalloutOffset(A, H, 3.0f, 2.0f), H,
-                               kCoRoleSecond);
+                const int32_t guard = CalloutPlanPed(
+                    kCalloutPedRole[3],
+                    CalloutOffset(A, H, 3.0f, 2.0f), H,
+                    kCoRoleSecond);
                 // S1: the guard carries NO pistol (interim —
-                // he is a uniformed officer model standing
-                // idle; an armed guard waits on the Tier A
-                // security-model verification). The bank
-                // clerk gets the store clerk's hands-up.
+                // he is a uniformed officer model; an armed
+                // guard waits on the Tier A security-model
+                // verification). Behaviour fix 2
+                // (2026-11-14): an unarmed guard cannot take
+                // the aim-at-robber shape, so he gets the
+                // clerk's hands-up instead of standing idle —
+                // the whole staff is held at gunpoint. The
+                // bank clerk gets the store clerk's hands-up.
+                CalloutPlanFx(guard, kCoFxHandsUp, guard, 0, 0,
+                              0.0f);
                 const int32_t clerk = CalloutPlanPed(
                     CalloutCivPedModel(cls),
                     CalloutOffset(A, H, 1.0f, -2.0f), H,
                     kCoRoleSecond);
                 CalloutPlanFx(clerk, kCoFxHandsUp, clerk, 0, 0,
+                              0.0f);
+                CalloutPlanFx(clerk, kCoFxAimAt, r, 0, clerk,
                               0.0f);
             } else { // store robbery / silent alarm: robber +
                      // clerk, hands up
@@ -2476,6 +3366,13 @@ void CalloutPlanScene(int32_t cls) {
                     CalloutOffset(A, H, 1.5f, -1.5f), H,
                     kCoRoleSecond);
                 CalloutPlanFx(clerk, kCoFxHandsUp, clerk, 0, 0,
+                              0.0f);
+                // Behaviour fix 2 (2026-11-14): the robber
+                // aims at the clerk from spawn (PC
+                // StoreRobbery.cs:149); planned on the
+                // clerk's step so both peds exist when the
+                // effect runs.
+                CalloutPlanFx(clerk, kCoFxAimAt, r, 0, clerk,
                               0.0f);
             }
             break;
@@ -2544,23 +3441,439 @@ void CalloutPlaceDutyProps() {
     CalloutDriveBuild();
 }
 
-// The scene blip: blue, routed (the StopAddBlip family's
-// pattern for coordinate blips).
+// The scene blip's face follows the scene's archetype
+// (blip variety, 2026-11-14 — docs/BLIP-VARIETY-PROPOSAL.md
+// Part C): the descriptor already resolves A1-A8 into s.arch,
+// so the mark speaks the call's language. Routed, long-range
+// and steady in every row, as the shipped mark was; an
+// unresolved archetype keeps the shipped face (dot, blue).
+void CalloutArchBlip(int32_t arch, int32_t& sprite,
+                     int32_t& colour) {
+    switch (arch) {
+        case kCoArchA1: sprite = 32;  colour = 3;  break; // OBJECTIVE
+        case kCoArchA2: sprite = 58;  colour = 1;  break; // CRIM_WANTED
+        case kCoArchA3: sprite = 274; colour = 4;  break; // DEAD
+        case kCoArchA4: sprite = 145; colour = 1;  break; // OBJECTIVE_RED
+        case kCoArchA5: sprite = 570; colour = 5;  break; // TF_CHECKPOINT
+        case kCoArchA6: sprite = 58;  colour = 51; break; // CRIM_WANTED —
+                    // was 49 CRIM_ARREST until 2026-11-14: in the
+                    // enum, but its artwork is not in the port's
+                    // HUD dictionary, so the blip lived and routed
+                    // (orange) with no icon showing (his orange-
+                    // route / Stolen Commercial Vehicle reports).
+                    // His pick for the face: 58, the wanted star
+                    // A2 already wears.
+        case kCoArchA7: sprite = 52;  colour = 1;  break; // CRIM_HOLDUPS
+        case kCoArchA8: sprite = 32;  colour = 4;  break; // OBJECTIVE
+        default:        sprite = 1;   colour = 3;  break;
+    }
+}
+
+// The scene blip: archetype-faced, routed (the StopAddBlip
+// family's pattern for coordinate blips).
 void CalloutMakeBlip() {
     CalloutScene& s = g_co.scene;
     s.blip = HUD::ADD_BLIP_FOR_COORD(CalloutAnchor());
     if (!s.blip) return;
     BlipGraveyardForget(s.blip);
-    HUD::SET_BLIP_SPRITE(s.blip, 1);
-    HUD::SET_BLIP_COLOUR(s.blip, 3);
+    int32_t sprite = 1, colour = 3;
+    CalloutArchBlip(s.arch, sprite, colour);
+    BlipSetSprite(s.blip, sprite);
+    HUD::SET_BLIP_COLOUR(s.blip, colour);
     HUD::SET_BLIP_AS_SHORT_RANGE(s.blip, false);
     if (g_cun.blipRoute) HUD::SET_BLIP_ROUTE(s.blip, true);
 }
 
+// --- Spawn placement (behaviour fix 6, 2026-11-14, D2) -----
+// The road node the picker below lands on is a live traffic
+// lane, and every subject offset in the planner is a few
+// metres — an on-foot scene anchored there stands IN the
+// road (his photo: "standing in the middle of the road").
+// On-foot scenes resolve the anchor to the road's EDGE
+// instead: the stored anchor (s.ax/ay/az) moves, so the
+// blip, the arrival latch, the wander centres, the page
+// gate and the EMS/backup anchors — every consumer that
+// reads the anchor — follow it to where the subjects
+// actually stand. A mixed scene's vehicles stay on the
+// node: the planner's vehicle steps read the node fields
+// through CalloutNodeAnchor.
+
+int32_t CalloutSpotEdgeClass(int32_t arch, int32_t variant,
+                             int32_t descIdx, int32_t sheetIdx) {
+    // Sheet scenes keep their authored spots (the cast is
+    // choreographed across the anchor; the placement audit
+    // did not flag them and the fix brief holds them out).
+    if (sheetIdx >= 0) return kCoSpotKeep;
+    switch (arch) {
+        case kCoArchA1: {
+            if (variant == 7) return kCoSpotMixed; // prison
+                // transport: bus on the node, guard +
+                // prisoner at its edge
+            if (variant == 1) {
+                // Dispute objects (the pair argues in front
+                // of a real vehicle) split; the plain
+                // two-party dispute is pure on-foot.
+                if (descIdx == 3 || descIdx == 14 ||
+                    descIdx == 15)
+                    return kCoSpotMixed;
+                return kCoSpotFoot;
+            }
+            if (variant == 2) return kCoSpotMixed; // subject
+                // + his vehicle (Blocked Driveway's pair too)
+            if (variant == 6) return kCoSpotKeep; // sergeant
+                // requested: a stopped-car tableau — the car
+                // (driver seated) is the scene's home and the
+                // officer stands AT it; the stop-tableau
+                // exception, shared with A6 v8/v18-21
+            if (variant == 0 && descIdx == 2)
+                return kCoSpotMixed; // the band: the group
+                    // at the edge, their vehicle behind them
+            return kCoSpotFoot; // v0 lone peds, v3 welfare /
+                // clerk, v4 drunk, v5 sleeper — the planner's
+                // generic branch, one ped and no vehicle
+        }
+        case kCoArchA2: {
+            if (variant == 8) return kCoSpotMixed; // officer
+                // shootout: two robbers at their car
+            return kCoSpotFoot; // knife, brandish / carry,
+                // shots, fight, public peace (the else
+                // branch), the armored gunman — no vehicle
+                // step in any of them
+        }
+        case kCoArchA6: {
+            if (variant == 0) {
+                // Warrant For Arrest's subject stands;
+                // Outstanding's is seated in his own car —
+                // the car is his home, the window serve flow.
+                return descIdx == 50 ? kCoSpotKeep
+                                     : kCoSpotFoot;
+            }
+            if (variant == 1) {
+                if (descIdx == 61) return kCoSpotMixed;
+                    // vandalizing: the subject works the
+                    // victim car over from the edge of it
+                return kCoSpotFoot; // suspicious person /
+                    // noise (prowler + owner), stalking's
+                    // walking pair, the toilet paper bandit
+            }
+            if (variant == 2) return kCoSpotMixed; // the
+                // suspicious-vehicle subject loiters around
+                // his car
+            if (variant == 6) return kCoSpotMixed; // the
+                // poacher on foot, his car parked by him
+            if (variant == 7) return kCoSpotFoot; // citizens
+                // arrest: the held man and his holder
+            if (variant == 4 || variant == 5)
+                return kCoSpotFoot; // garage / ATM loiterers
+                    // (the planner's else branch)
+            return kCoSpotKeep; // v3 parked car only, v8 +
+                // v18-21 stop tableaux, v9-17 chase skins,
+                // v22 K9 (the subject waits AT his car —
+                // waiting is that call's fiction)
+        }
+        case kCoArchA7: {
+            // The exterior robbery: the ATM robber works
+            // alone on foot at a road node. The store/bank
+            // variants never reach the node picker (their
+            // named-spot tables serve them), so no other A7
+            // variant is classified here.
+            if (variant == 1) return kCoSpotFoot;
+            return kCoSpotKeep;
+        }
+        default:
+            // A3 casualty scenes (their cordon props anchor
+            // with the body), A4 vehicle incidents, A5 duty
+            // scenes, A8 false alarms: not placement-flagged
+            // by the audit, held out of this fix by its
+            // brief — verified, not moved.
+            return kCoSpotKeep;
+    }
+}
+
+bool CalloutEdgeAccept(float dx, float dy, float dz) {
+    const float dd = DoorSqrt(dx * dx + dy * dy);
+    if (dd < 2.0f || dd > 14.0f) return false;
+    if (dz < -4.0f || dz > 4.0f) return false;
+    return true;
+}
+
+// Resolve the road-edge point beside a road node. First
+// the game's own ped-safe coord (dev_ng
+// commands_path.sch:343 — GET_SAFE_COORD_FOR_PED(VECTOR,
+// BOOL, VECTOR&, flags); the SDK header carries the same
+// signature): candidates step off the node along its
+// heading's right vector — CalloutOffset's frame — at
+// 5.5 m and 8.5 m on a random first side; the first result
+// inside the acceptance window wins. Pass 1 asks for
+// pavement only (the sidewalk); pass 2 drops that (a rural
+// roadside has no pavement polygons — the dirt shoulder is
+// the edge there), still refusing interior/water polygons.
+// Then the shoulder fallback: the perpendicular point
+// itself, ground-snapped. False when nothing resolves —
+// the caller keeps the node; a scene never fails over
+// placement.
+bool CalloutResolveEdge(const Vector3& node, float heading,
+                        Vector3& edge) {
+    const float rad = heading * 0.017453292f;
+    const float rx = DoorCos(rad), ry = -DoorSin(rad);
+    const float side0 = CalloutRand(0, 1) ? 1.0f : -1.0f;
+    static const float kLat[2] = {5.5f, 8.5f};
+    if (g_con.safeCoord) {
+        for (int32_t pass = 0; pass < 2; ++pass) {
+            for (int32_t li = 0; li < 2; ++li) {
+                for (int32_t si = 0; si < 2; ++si) {
+                    const float side =
+                        si ? -side0 : side0;
+                    Vector3 cand = MakeVec(
+                        node.x + rx * kLat[li] * side,
+                        node.y + ry * kLat[li] * side,
+                        node.z + 1.0f);
+                    Vector3 res;
+                    // Pass 1: GSC_FLAG_ONLY_PAVEMENT (1).
+                    // Pass 2: NOT_INTERIOR (4) | NOT_WATER
+                    // (8) — dev_ng's GET_SAFE_COORD_FLAGS.
+                    if (PATH::GET_SAFE_COORD_FOR_PED(
+                            cand, pass == 0, &res,
+                            pass == 0 ? 1 : (4 | 8)) &&
+                        CalloutEdgeAccept(res.x - node.x,
+                                          res.y - node.y,
+                                          res.z - node.z)) {
+                        edge = res;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    if (g_con.groundZ) {
+        for (int32_t si = 0; si < 2; ++si) {
+            const float side = si ? -side0 : side0;
+            const float cx = node.x + rx * 5.5f * side;
+            const float cy = node.y + ry * 5.5f * side;
+            float gz = 0.0f;
+            if (MISC::GET_GROUND_Z_FOR_3D_COORD(
+                    MakeVec(cx, cy, node.z + 40.0f), &gz,
+                    false, false) &&
+                CalloutEdgeAccept(cx - node.x, cy - node.y,
+                                  gz - node.z)) {
+                edge = MakeVec(cx, cy, gz);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The bench set is the 13 placeable street benches of
+// v_seating_tables.xml; the ATM set is the 4 placeable
+// machines of v_utility.xml. Every hash below was checked
+// against the game's own archetype enum by name (joaat) —
+// script/dev_ng/core/game/data/model_enums.sch in the
+// build 2699 source tree.
+static const uint32_t kCoBenchModels[] = {
+    0x6BA514ACu, // prop_bench_01a
+    0x7977B051u, // prop_bench_01b
+    0xB78A2C75u, // prop_bench_01c
+    0xDA867F80u, // prop_bench_02
+    0xC0A6BCDDu, // prop_bench_03
+    0xD2786F70u, // prop_bench_04
+    0x9EC80810u, // prop_bench_05
+    0xB17EAD7Du, // prop_bench_06
+    0xFBBE41FBu, // prop_bench_07
+    0xE7ED1A59u, // prop_bench_08
+    0xFA11BEA2u, // prop_bench_09
+    0x1A117FD1u, // prop_bench_10
+    0x4CECE57Bu, // prop_bench_11
+};
+static const uint32_t kCoAtmModels[] = {
+    0xCC179926u, // prop_atm_01
+    0xBCDEFAB5u, // prop_atm_02
+    0xAEA85E48u, // prop_atm_03
+    0x1E34B5C2u, // prop_fleeca_atm
+};
+// Excluded by name, stated: the _DAM / _LOD* wreckage and
+// LOD shells, PROP_BENCH_DAM, the bus-shelter bench
+// (BUSSTOP5_BENCH), the backyard furniture family
+// (PROP_BYARD_BENCH*), the set piece PROP_LD_BENCH01, the
+// gym benches, heist-interior benches, and the ATM
+// _SCREEN / _L1 shells.
+
+// Behaviour fix 8 (2026-11-14): live world-object discovery
+// (D6's bench, the ATM robber's machine). Fix 5 proved no
+// bench POSITION DATA exists in any file on disk — so the
+// scene finds the bench in the RUNNING world instead,
+// around its own anchor, in the world the scene actually
+// occupies.
+int32_t CalloutBenchModelCount() { return 13; }
+
+uint32_t CalloutBenchModel(int32_t idx) {
+    return (idx >= 0 && idx < 13) ? kCoBenchModels[idx] : 0;
+}
+
+int32_t CalloutAtmModelCount() { return 4; }
+
+uint32_t CalloutAtmModel(int32_t idx) {
+    return (idx >= 0 && idx < 4) ? kCoAtmModels[idx] : 0;
+}
+
+// The gate, pure (battery-pinned): which scenes search the
+// running world for an object. The Park Bench Sleeper
+// (descriptor 19, A1 v5) looks for a bench; Active ATM
+// Robbery (A7 v1) looks for an ATM. Nothing else.
+bool CalloutObjectScene(int32_t arch, int32_t variant,
+                        int32_t descIdx) {
+    if (descIdx == 19) return true;
+    return arch == kCoArchA7 && variant == 1;
+}
+
+// The one search, over a model table: the nearest
+// instantiated world object of any listed model within
+// radius of centre — and within 8 m of the anchor's
+// height (no rooftop / underpass snaps). A model with no
+// live instance near the anchor simply has no answer;
+// the native returns 0 for it. Probe-gated: an
+// unavailable native means no find, never a scene
+// failure.
+bool CalloutFindWorldObject(const uint32_t* models,
+                            int32_t count,
+                            const Vector3& centre, float radius,
+                            int32_t& handle, Vector3& pos,
+                            float& heading) {
+    handle = 0;
+    if (!g_con.closestObj) return false;
+    const float lim = radius * radius;
+    float best = lim;
+    for (int32_t i = 0; i < count; ++i) {
+        Object o = OBJECT::GET_CLOSEST_OBJECT_OF_TYPE(
+            centre, radius, models[i], false, false, false);
+        if (!o || !ENTITY::DOES_ENTITY_EXIST(o)) continue;
+        Vector3 p = ENTITY::GET_ENTITY_COORDS(o, true);
+        const float dz = p.z - centre.z;
+        if (dz > 8.0f || dz < -8.0f) continue;
+        const float d2 = (p.x - centre.x) * (p.x - centre.x) +
+                         (p.y - centre.y) * (p.y - centre.y);
+        if (d2 < best) {
+            best = d2;
+            handle = o;
+            pos = p;
+            heading = ENTITY::GET_ENTITY_HEADING(o);
+        }
+    }
+    return handle != 0;
+}
+
+// The one-off stations line for a concluded discovery, in
+// Fix 6's voice: found vs none is readable from the
+// stations ring alone.
+void CalloutLogObjectSpot(bool bench, bool found) {
+    CalloutScene& s = g_co.scene;
+    StrBuf line;
+    line.Add(bench ? "callout spot bench '"
+                   : "callout spot atm '");
+    line.Add(kCalloutDescs[s.descIdx].name);
+    line.Add(found ? "' found" : "' none");
+    StopLogCp(line.buf);
+    g_stationLogDirty = true;
+}
+
+// Run one discovery attempt for the live scene. On a find
+// it applies it: at accept (prePlan) the anchor + heading
+// move before the planner reads them — the sleeper /
+// robber steps plan AT the bench / machine; in the tick
+// the already-built ped moves with the anchor and the
+// scene blip moves with it. A miss changes nothing and
+// returns false; the caller decides whether that miss is
+// the conclusion (the fallback line) or just the end of
+// one retry band.
+bool CalloutDiscoverObject(bool prePlan) {
+    CalloutScene& s = g_co.scene;
+    const bool bench = s.descIdx == 19;
+    const uint32_t* models =
+        bench ? kCoBenchModels : kCoAtmModels;
+    const int32_t count =
+        bench ? CalloutBenchModelCount() : CalloutAtmModelCount();
+    const Vector3 centre = MakeVec(s.ax, s.ay, s.az);
+    int32_t handle = 0;
+    Vector3 pos;
+    float heading = 0.0f;
+    if (!CalloutFindWorldObject(models, count, centre, 150.0f,
+                                handle, pos, heading))
+        return false;
+    s.objHandle = handle;
+    s.objState = 1;
+    if (bench) {
+        // The sleeper lies ALONG the bench: the bench's
+        // long axis runs 90 degrees off the prop's facing,
+        // and the anchor sits at seat height (~0.5 m above
+        // the prop's ground point — bench seats run
+        // ~0.45–0.55 m; the hardware row judges the number).
+        s.ax = pos.x;
+        s.ay = pos.y;
+        s.az = pos.z + 0.5f;
+        s.heading = heading + 90.0f;
+        if (!prePlan) {
+            Ped p = CalloutRolePed(kCoRoleSubject);
+            if (p && ENTITY::DOES_ENTITY_EXIST(p)) {
+                ENTITY::SET_ENTITY_COORDS(
+                    p, MakeVec(s.ax, s.ay, s.az),
+                    false, false, false, true);
+                ENTITY::SET_ENTITY_HEADING(p, s.heading);
+                // A teleport drops the ped's task — re-issue
+                // the lying anim Fix 5 staged, in the Fx
+                // executor's own shape (request + play in
+                // one breath; the task system waits on the
+                // dict).
+                const char* dict = nullptr;
+                const char* clip = nullptr;
+                int32_t flags = 0;
+                if (g_con.playAnim &&
+                    CalloutFxAnimFor(kCoFxSleepAnim, 0, dict,
+                                     clip, flags)) {
+                    if (g_con.reqDict)
+                        STREAMING::REQUEST_ANIM_DICT(dict);
+                    TASK::TASK_PLAY_ANIM(Ped(p), dict, clip,
+                                         8.0f, -8.0f, -1, flags,
+                                         0.0f, false, 0, false);
+                }
+            }
+        }
+    } else {
+        s.ax = pos.x;
+        s.ay = pos.y;
+        s.az = pos.z;
+        s.heading = heading;
+        if (!prePlan) {
+            Ped r = CalloutRolePed(kCoRoleRobber);
+            if (r && ENTITY::DOES_ENTITY_EXIST(r)) {
+                const Vector3 front = CalloutOffset(
+                    MakeVec(s.ax, s.ay, s.az), s.heading,
+                    0.65f, 0.0f);
+                ENTITY::SET_ENTITY_COORDS(r, front, false,
+                                          false, false, true);
+                ENTITY::SET_ENTITY_HEADING(r,
+                                           s.heading + 180.0f);
+                if (g_con.aimGun)
+                    TASK::TASK_AIM_GUN_AT_ENTITY(
+                        r, Entity(handle), -1, false);
+            }
+        }
+    }
+    if (!prePlan && s.blip)
+        HUD::SET_BLIP_COORDS(s.blip, MakeVec(s.ax, s.ay, s.az));
+    CalloutLogObjectSpot(bench, true);
+    return true;
+}
+
 // Accept: pick the spot (precomputed tables / road node in the
 // 250–500 m band), build the scene, route the officer.
+// Behaviour fix 6: on the road-node path, nodeOut always
+// receives the raw node and edgeOut reports whether out
+// resolved to the road's edge beside it (the named-spot
+// and MVA table paths anchor at authored places — nodeOut
+// mirrors out there and edgeOut stays false).
 bool CalloutFindSpot(const CalloutDesc& d, Vector3& out,
-                     float& heading) {
+                     float& heading, Vector3& nodeOut,
+                     bool& edgeOut) {
     Ped officer = 0;
     if (!PlayerReady(officer)) return false;
     Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
@@ -2607,6 +3920,8 @@ bool CalloutFindSpot(const CalloutDesc& d, Vector3& out,
             CalloutStrCpy(g_co.sceneSpotName,
                           int32_t(sizeof(g_co.sceneSpotName)),
                           tbl[pick].name);
+            nodeOut = out;
+            edgeOut = false;
             return true;
         }
     }
@@ -2647,6 +3962,8 @@ bool CalloutFindSpot(const CalloutDesc& d, Vector3& out,
         out.y = tbl[pick].y;
         out.z = tbl[pick].z;
         heading = tbl[pick].heading;
+        nodeOut = out;
+        edgeOut = false;
         return true;
     }
     if (!g_con.nodeHead) return false;
@@ -2668,18 +3985,46 @@ bool CalloutFindSpot(const CalloutDesc& d, Vector3& out,
         out.y = y;
         out.z = z;
         heading = h;
+        nodeOut = out;
+        edgeOut = false;
+        // Behaviour fix 6 (D2): an on-foot or mixed scene
+        // resolves its anchor to the road's edge beside
+        // this node. The resolved values ride the offer's
+        // staged resolution (offerArch/offerVariant are
+        // already final here — CalloutAccept stores them
+        // into the scene verbatim below). A resolution
+        // failure keeps the node: placement never fails a
+        // scene.
+        if (CalloutSpotEdgeClass(g_co.offerArch,
+                                 g_co.offerVariant,
+                                 g_co.offerDesc,
+                                 d.sheet) != kCoSpotKeep) {
+            Vector3 edge;
+            if (CalloutResolveEdge(nodeOut, h, edge)) {
+                out = edge;
+                edgeOut = true;
+            }
+        }
         return true;
     }
     return false;
 }
 
 void CalloutAccept(int32_t now) {
+    // The accept path never retires the offer card — the
+    // card lives out its display duration exactly as
+    // shipped (reported in the A/B report; unchanged
+    // without his word). Only the stored handle is
+    // dropped, so it can never be removed stale later.
+    CalloutRetireOfferCard(false);
     const int32_t idx = g_co.offerDesc;
     const CalloutDesc& d = kCalloutDescs[idx];
     Vector3 spot;
+    Vector3 node;
+    bool edge = false;
     float heading = 0;
     g_co.sceneSpotName[0] = 0; // FindSpot fills it on a place
-    if (!CalloutFindSpot(d, spot, heading)) {
+    if (!CalloutFindSpot(d, spot, heading, node, edge)) {
         Notify("Dispatch: unable to route that call");
         g_co.state = kCoIdle;
         g_co.offerDesc = -1;
@@ -2712,7 +4057,40 @@ void CalloutAccept(int32_t now) {
     s.ax = spot.x;
     s.ay = spot.y;
     s.az = spot.z;
+    s.nx = node.x;
+    s.ny = node.y;
+    s.nz = node.z;
+    s.edge = edge;
     s.heading = heading;
+    if (s.edge) {
+        // Behaviour fix 6: the placement proof, once per
+        // scene, in the station log's one-off line voice —
+        // the anchor sits this many metres off the road
+        // node, so stations.txt shows the edge placement
+        // working (and a missing line on an on-foot call
+        // means the node stood).
+        StrBuf line;
+        line.Add("callout spot edge '");
+        line.Add(d.name);
+        line.Add("' off ");
+        const float edx = s.ax - s.nx, edy = s.ay - s.ny;
+        line.Num(int32_t(DoorSqrt(edx * edx + edy * edy) +
+                         0.5f));
+        line.Add(" m");
+        StopLogCp(line.buf);
+        g_stationLogDirty = true;
+    }
+    if (CalloutObjectScene(s.arch, s.variant, idx)) {
+        // Behaviour fix 8: the live-discovery attempt at
+        // accept — the anchor may still be 230–560 m from
+        // the officer and the object may not be streamed
+        // yet, so a miss here is NOT the conclusion: the
+        // tick retries as the officer closes in (the 220 m
+        // and 120 m bands). A found bench / ATM moves the
+        // anchor before the planner reads it, so the
+        // sleeper / robber steps plan AT it.
+        CalloutDiscoverObject(true);
+    }
     s.startedAt = uint32_t(now);
     s.deadline = uint32_t(now + 12 * 60 * 1000);
     // B-01: the scene is ACTIVE from here (off-duty teardown,
@@ -2754,6 +4132,83 @@ void CalloutFinishAccept() {
                 STREAMING::REQUEST_ANIM_DICT(sh.beats[i].dict);
     }
     CalloutMakeBlip();
+    // DUI forcing (extended scan X-1 / callouts B-8,
+    // 2026-11-14): the DUI scene variants author an impaired
+    // driver — the A4 crash whose plan-time roll says
+    // intoxicated (variant 0, f[0]) and the A1 drunk
+    // disturbance (variant 4). Force over-limit values onto
+    // his persona HERE, at scene creation, through the
+    // setter (the checkpoint's idiom), preserving his
+    // generated drug truth — the breath action then READS
+    // the persona instead of rolling a fresh truth per
+    // press, and a later traffic stop of the same man reads
+    // the same levels.
+    {
+        Ped duiPed = 0;
+        if (s.arch == kCoArchA4 && s.variant == 0 && s.f[0] > 0)
+            duiPed = CalloutRolePed(kCoRoleDriver);
+        else if (s.arch == kCoArchA1 && s.variant == 4)
+            duiPed = CalloutSubjectPed();
+        if (duiPed) {
+            const int32_t slot =
+                PersonaEnsureGenerated(int32_t(duiPed));
+            const bool drugs =
+                slot >= 0 &&
+                g_core.personas[slot].impairDrugs != 0;
+            PersonaForceImpairment(int32_t(duiPed),
+                                   CalloutRand(8, 15), drugs);
+        }
+    }
+    // Owner binding at creation (extended scan X-3 /
+    // callouts B-4, 2026-11-14): G-D1's binding reached
+    // callouts only through two consult verbs (Ticket
+    // Vehicle, Run Plate) whose scenes are all driverless,
+    // so a seated-driver scene (MVA drivers, the seated
+    // warrant subject, stop-tableau drivers) kept the
+    // plate-hash stranger as its car's owner through the
+    // whole callout. Scene creation binds instead: every
+    // scene vehicle with a driver in the seat has its
+    // record bound to that driver HERE, once, through the
+    // shipped decision (VehRecApplyDriverOwner, via the
+    // vehicle form) — no new binding logic.
+    // ORDERING (why the stolen family keeps its stranger):
+    // FinishAccept runs strictly AFTER the whole build
+    // plan executed — every kCoFxFlagStolen effect has
+    // already created its record, marked it stolen and
+    // re-asserted the plate-hash owner — and the sweep
+    // skips a vehicle whose existing record is stolen
+    // before it ensures or creates anything; the decision
+    // itself refuses stolen records besides. The stranger
+    // survives on stolen scenes three times over.
+    // Creation is a WRITE path (B1's rule), so the
+    // driver's persona is ensure-GENERATED first — the
+    // consult form could never bind here, because a fresh
+    // scene driver's persona is never ready yet. A failed
+    // ensure (pool exhausted) simply leaves the old
+    // consult-time binding for later, as shipped. No ALPR
+    // migration at creation: a record created by this
+    // consult starts unstamped (alprSet false), so there
+    // is no phantom flag to rescue — the stop-time bind
+    // migrates, as shipped.
+    for (int32_t i = 0; i < 2; ++i) {
+        const Vehicle v = s.vehs[i];
+        if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) continue;
+        const Ped drv =
+            VEHICLE::GET_PED_IN_VEHICLE_SEAT(v, -1, false);
+        if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv)) continue;
+        Ped officer = 0;
+        if (PlayerReady(officer) && drv == officer) continue;
+        char plate[16];
+        if (!VehPlateOf(v, plate, 16)) continue;
+        const uint32_t model =
+            uint32_t(ENTITY::GET_ENTITY_MODEL(v));
+        const int32_t found = VehRecFindFor(plate, model);
+        if (found >= 0 && g_vehRecs[found].stolen) continue;
+        if (PersonaEnsureGenerated(int32_t(drv)) < 0) continue;
+        const int32_t slot = VehRecSlotFor(plate, model);
+        if (slot < 0) continue;
+        VehRecBindSlotVehicleDriver(slot, v, false);
+    }
     g_calloutLog.accepted += 1;
     PushEvent(LxApi::EV_CALLOUT, idx, 1);
     CalloutLog("accepted", d, 1);
@@ -2798,7 +4253,7 @@ void CalloutFinishAccept() {
 
 // Force-start (Callout Manager, prep 0b): stage the offer for
 // the chosen descriptor and accept it in the same press — the
-// offer STAGE (the 30 s card window, the A/B reads) is the only
+// offer STAGE (the shared card-lifetime window, the A/B reads) is the only
 // thing skipped. Location picking (CalloutFindSpot inside
 // CalloutAccept), the scene registry, the stats, the journal
 // and the Backup seam are the shipped path, byte for byte; a
@@ -2825,8 +4280,26 @@ bool CalloutOfficerAtScene(float range) {
     Ped officer = 0;
     if (!PlayerReady(officer)) return false;
     Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
-    const float dx = op.x - g_co.scene.ax;
-    const float dy = op.y - g_co.scene.ay;
+    // Behaviour fix 7 (D4): the cruising pair's encounter
+    // ends at the STOPPED CAR, not the spawn point — once
+    // the pair has arrived and pulled up (cruise cleared by
+    // the arrival latch), the scene's proximity reads from
+    // the vehicle, so the shipped page gate (CalloutHolds,
+    // 6 m) and availability (40 m) bind at the car the
+    // officer is standing beside. The anchor itself never
+    // moves — it stays the spawn point — and every other
+    // scene reads it exactly as before.
+    const CalloutScene& s = g_co.scene;
+    float refX = s.ax, refY = s.ay;
+    if (s.arrived && !s.cruise &&
+        CalloutCruiseIsPair(s.arch, s.variant) && s.vehs[0] &&
+        ENTITY::DOES_ENTITY_EXIST(s.vehs[0])) {
+        Vector3 vp = ENTITY::GET_ENTITY_COORDS(s.vehs[0], true);
+        refX = vp.x;
+        refY = vp.y;
+    }
+    const float dx = op.x - refX;
+    const float dy = op.y - refY;
     return dx * dx + dy * dy <= range * range;
 }
 
@@ -2868,6 +4341,220 @@ uint32_t CalloutPedSeed(Ped p) {
     return ps.used && ps.ready ? ps.seed : 0;
 }
 
+// The Open Carry failed line's records-hit clause (X-14
+// residue fix, 2026-11-14): the pure half of the verb's
+// failed-branch decision — trait values and the subject's own
+// wanted flag in, clause on/off out, no natives. The clause is
+// spoken only of an unlicensed carrier who is himself wanted;
+// an unreadable wanted flag reaches this function as false, so
+// no record behind the subject means no hit is ever claimed.
+bool CalloutOpenCarryHitClause(bool carries, bool licensed,
+                               bool wanted) {
+    return carries && !licensed && wanted;
+}
+
+// A2 behaviour fix 1 (2026-11-14): the armed single's pure
+// halves — no natives, both pinned in the boot battery.
+// The ring decision: PC's geometry from PersonWithKnife.cs
+// — the shared spine fires the flee at <15 m ON FOOT, then
+// the situation's own second ring decides the ending:
+// FleeStab fights at <8.5 m, PutHandsUp surrenders at
+// <10 m. The tree's situations map onto the same rings:
+// flee at the 15 m ring; combat (the attack family) at
+// 8.5 m; surrender at 10 m. A vehicle approach fires
+// nothing at any distance, exactly as PC tests it.
+int32_t CalloutA2RingAction(int32_t sit, float dist,
+                            bool onFoot) {
+    if (!onFoot) return kA2RingNone;
+    switch (sit) {
+        case kA2SitFlee:
+            return dist < 15.0f ? kA2RingFlee : kA2RingNone;
+        case kA2SitCombat:
+            return dist < 8.5f ? kA2RingCombat : kA2RingNone;
+        case kA2SitSurrender:
+            return dist < 10.0f ? kA2RingSurrender
+                                : kA2RingNone;
+        default:
+            return kA2RingNone;
+    }
+}
+
+// The arrest gate: PC sets SetPedCantBeArrestedByPlayer at
+// accept and clears it only when the situation's trigger
+// resolves. In stage terms the resolution is the stage
+// leaving 0 — every resolver lands there (the rings' 1/2/3
+// and the Drop verb's 1/3 alike), so the gate is exactly
+// "a situation was rolled and the stage still stands at 0".
+bool CalloutA2ArrestGated(int32_t sit, int32_t stage) {
+    return sit != kA2SitNone && stage == 0;
+}
+
+// Behaviour fix 8 (2026-11-14): the knife pair's two PC
+// branches as pure halves, pinned in the boot battery.
+// FleeStab's turn ring: while the flee situation runs
+// (stage 2) the subject turns and fights when the officer
+// closes on foot inside it — 8.5 m for the plain flee
+// draw; the attack branch's second watch is 10 m (PC's
+// AttackOtherPed: officer <10 m on foot → FightAgainst
+// player). Any other situation never turns.
+float CalloutA2TurnRing(int32_t sit) {
+    if (sit == kA2SitFlee) return 8.5f;
+    if (sit == kA2SitCombat) return 10.0f;
+    return 0.0f;
+}
+
+// The victim branch's stage-0 close trigger, pure:
+// AttackOtherPed's officer <15 m on foot turns the
+// stabbing into a flee (the subject runs from the
+// arriving officer; the turn ring above owns the rest).
+// Every other branch keeps the shipped ring table — this
+// helper covers ONLY the combat situation, and only at
+// stage 0.
+int32_t CalloutA2VictimAction(float dist, bool onFoot) {
+    return (onFoot && dist < 15.0f) ? kA2RingFlee : kA2RingNone;
+}
+
+// A6 behaviour fix 4 (2026-11-14): the warrant subject's
+// pure halves — no natives, both pinned in the boot
+// battery. The roll table is StarkillerVv's D7 decision
+// verbatim: 55 run / 25 give up / 20 fight.
+int32_t CalloutA6WarrantSituationFor(int32_t roll) {
+    if (roll < 55) return kA2SitFlee;
+    if (roll < 80) return kA2SitSurrender;
+    return kA2SitCombat;
+}
+
+// The warrant gate: D1's logic carried by the borrowed
+// engage's shape. For the flee / combat draws the man's
+// reaction must resolve before an arrest claim — exactly
+// why A2's gate exists. The surrender draw is never
+// gated: it IS the comply path wearing the engage's
+// clothes, and gating it would re-statue the scene (an
+// officer who walks up to a surrendering warrant subject
+// and presses Arrest must not be refused). The gate also
+// lifts the moment Check ID lands — stage 2 (comply) or
+// stage 3 (fled) means the scene's own resolution
+// instrument has engaged, so the custody that follows a
+// comply is never refused. While the engage stands
+// unresolved the scene sits at stage 0 (guarantee
+// pending) or stage 1 (its resting state) — those are the
+// gated stages.
+bool CalloutA6WarrantGated(int32_t sit, int32_t stage) {
+    return (sit == kA2SitFlee || sit == kA2SitCombat) &&
+           (stage == 0 || stage == 1);
+}
+
+// Behaviour fix 5 (2026-11-14): the presentation anim
+// table — pure, no natives, pinned in the boot battery.
+// Every dict/clip pair is cited from the game's own
+// script code on disk (build 2699 tree); the full
+// provenance table is in the fix report. Flags are
+// dev_ng ANIMATION_FLAGS (commands_task.sch): AF_LOOPING
+// = 1, AF_USE_KINEMATIC_PHYSICS = 262144.
+bool CalloutFxAnimFor(int32_t kind, int32_t iparam,
+                      const char*& dict, const char*& clip,
+                      int32_t& flags) {
+    switch (kind) {
+        case kCoFxArgueAnim:
+            // Assassin_Valet.sc:460-461 — the game's own
+            // two-ped argument: one talks, one argues,
+            // both TASK_PLAY_ANIM AF_LOOPING at -1.
+            dict = "oddjobs@assassinate@hotel@";
+            clip = iparam == 1 ? "argue_b" : "idle_a";
+            flags = 1; // AF_LOOPING
+            return true;
+        case kCoFxDrunkAnim:
+            // re_drunkdriver.sc:808-814 + :1112 — the
+            // game's own drunk ped idle, AF_LOOPING at -1
+            // (the standard variation of the three).
+            dict = "random@drunk_driver_1";
+            clip = "drunk_idle";
+            flags = 1; // AF_LOOPING
+            return true;
+        case kCoFxSleepAnim:
+            // GB_GANGOPS_PEDS.sch GET_PED_ANIM_DICT /
+            // GET_PED_ANIM_STRING / GET_PED_ANIM_FLAGS —
+            // the game's own back-lying pair, AF_LOOPING.
+            dict = "amb@world_human_sunbathe@female@back@base";
+            clip = "base";
+            flags = 1; // AF_LOOPING
+            return true;
+        case kCoFxWoundedAnim:
+            // Franklin2.sc:382 + :9142 — Lamar injured,
+            // sitting and waiting for help: AF_LOOPING |
+            // AF_USE_KINEMATIC_PHYSICS, the game's own
+            // flags for this exact clip.
+            dict = "missfra2";
+            clip = "lamar_base_idle";
+            flags = 1 | 262144;
+            return true;
+        case kCoFxWorkAnim:
+            if (iparam == 1) {
+                // agency_heist2.sc:5513 — a construction
+                // worker directing traffic.
+                dict = "missheist_agency2aig_1";
+                clip = "direct_traffic_c";
+            } else {
+                // Solomon1.sc:419 + :1169 — the clipboard
+                // idle, AF_LOOPING.
+                dict = "amb@world_human_clipboard@male@idle_a";
+                clip = "idle_a";
+            }
+            flags = 1; // AF_LOOPING
+            return true;
+        default:
+            return false;
+    }
+}
+
+// A2 behaviour fix 3 (2026-11-14): the pair decisions —
+// no natives, both pinned in the boot battery. The
+// situation table is the shipped arrival roll, moved to
+// plan time unchanged; the second act is the brawling
+// pair's arrival draw (the shipped 60% break-up weight,
+// the remainder split between scatter and turn).
+int32_t CalloutA2PairSituationFor(int32_t variant,
+                                  int32_t roll) {
+    if (variant == 2) { // shots fired pair: 40/30/30
+        if (roll < 40) return kA2PairSitShootout;
+        if (roll < 70) return kA2PairSitFlee;
+        return kA2PairSitFreeze;
+    }
+    if (variant == 3 || variant == 4) { // fight pair: 60/40
+        if (roll < 60) return kA2PairSitBreakup;
+        return kA2PairSitBrawl;
+    }
+    return kA2PairSitNone;
+}
+
+int32_t CalloutA2PairSecondAct(int32_t roll) {
+    if (roll < 60) return kA2PairActBreakup;
+    if (roll < 80) return kA2PairActScatter;
+    return kA2PairActTurn;
+}
+
+// The gate's ped-level form: the live scene's own Subject,
+// a situation rolled, the engage unresolved. Every other
+// ped in the world reads false. Behaviour fix 4
+// (2026-11-14): the A6 borrowers gate through here too —
+// Poaching under A2's rule verbatim (its stage model IS
+// A2's), Warrant For Arrest under CalloutA6WarrantGated
+// (flee/combat draws only; see its header for why the
+// surrender draw and the post-Check-ID stages stay open).
+bool CalloutPedArrestGated(Ped ped) {
+    const CalloutScene& s = g_co.scene;
+    if (!ped || !s.used) return false;
+    if (CalloutRolePed(kCoRoleSubject) != ped) return false;
+    if (s.arch == kCoArchA2)
+        return CalloutA2ArrestGated(s.a2Sit, s.stage);
+    if (s.arch == kCoArchA6 && s.variant == 6)
+        return CalloutA2ArrestGated(s.a2Sit, s.stage);
+    if (s.arch == kCoArchA6 && s.variant == 0 &&
+        s.descIdx == 49)
+        return CalloutA6WarrantGated(s.a2Sit, s.stage);
+    return false;
+}
+
 // First citation whose name contains either needle (the
 // CompuLite penal pack's own wording drives callout paperwork,
 // the section 19 mapping's approach).
@@ -2897,16 +4584,37 @@ int32_t CalloutFindCitation(const char* n1, const char* n2) {
     return -1;
 }
 
-// A breath test on the stop section's impairment brackets
-// (70% sober / 15% light / 15% over), forced over when the
-// scene's own roll says intoxicated. Returns BAC hundredths.
+// A breath test (extended scan X-1 / callouts B-8,
+// 2026-11-14): the reading is the subject's PERSONA alcohol
+// level — rolled once at his generation, forced over the
+// limit at scene creation for the DUI variants — so
+// re-tests agree with each other and with any later traffic
+// stop of the same man. The per-press roll this replaces
+// could blow 0.00 and 0.14 on the same driver in the same
+// scene. The shipped roll (with the forceDrunk leg) remains
+// only as the no-persona fallback: pool full, ped gone.
+// Returns BAC hundredths.
 int32_t CalloutBreath(Ped subject, bool forceDrunk) {
     int32_t bac = 0;
-    const int32_t roll = CalloutRand(0, 99);
-    if (forceDrunk || roll >= 85)
-        bac = CalloutRand(8, 15);
-    else if (roll >= 70)
-        bac = CalloutRand(3, 7);
+    bool read = false;
+    if (subject) {
+        const int32_t slot =
+            PersonaEnsureGenerated(int32_t(subject));
+        if (slot >= 0) {
+            const PersonaRec& p = g_core.personas[slot];
+            if (p.used && p.ready && p.ped == int32_t(subject)) {
+                bac = p.impairBac;
+                read = true;
+            }
+        }
+    }
+    if (!read) {
+        const int32_t roll = CalloutRand(0, 99);
+        if (forceDrunk || roll >= 85)
+            bac = CalloutRand(8, 15);
+        else if (roll >= 70)
+            bac = CalloutRand(3, 7);
+    }
     StrBuf m;
     m.Add("Breathalyzer: BAC 0.");
     if (bac < 10) m.Add("0");
@@ -2914,7 +4622,6 @@ int32_t CalloutBreath(Ped subject, bool forceDrunk) {
     m.Add(bac >= 8 ? " - over the limit" : bac > 0 ? " - under"
                                                    : " - clean");
     Notify(m.buf);
-    (void)subject;
     return bac;
 }
 
@@ -3406,18 +5113,60 @@ void CalloutDoAction(int32_t id) {
         }
         case kCoActCheckId: {
             if (s.arch == kCoArchA2 && s.descIdx == 26) {
-                // Open Carry (Tier A): 80% the permit is in
-                // order and the carry is lawful (release rows);
-                // 20% no permit / a records hit — Arrest opens.
-                if (CalloutRand(0, 99) < 80) {
+                // Open Carry (Tier A): the verdict is the
+                // carrier's own firearm traits — the bound
+                // seed derivation (PersonaSeedCarries /
+                // PersonaSeedFirearmLicensed) every other
+                // surface reads. The old 80/20 roll invented
+                // a "records hit" no record backed (extended
+                // scan X-14 / callouts B-2). Now: a licensed
+                // carrier's permit is in order (release
+                // rows); an unlicensed carrier fails on the
+                // permit alone, and the failed line adds its
+                // records-hit clause only when the subject's
+                // own persona is wanted — the wanted flag
+                // read off his resolved record exactly as the
+                // generic Check ID below reads it (X-14
+                // residue fix, 2026-11-14: B2 first shipped
+                // the clause on a population argument — the
+                // unlicensed population overlaps the wanted
+                // residue — which claimed a hit for every
+                // unlicensed carrier, wanted or not); a man
+                // whose record carries no firearm at all gets
+                // the plain observation — no permit on
+                // record, and no records claim beyond that.
+                // No resolvable persona: the check says so
+                // and the scene waits at stage 0. No roll
+                // anywhere in this verb.
+                const uint32_t seed = CalloutPedSeed(subject);
+                if (!seed) {
+                    Notify("No record available to check "
+                           "against.");
+                } else if (PersonaSeedFirearmLicensed(seed)) {
                     s.stage = 1;
                     Notify("Permit in order - the carry is "
                            "lawful.");
+                } else if (PersonaSeedCarries(seed)) {
+                    s.stage = 2;
+                    s.f[1] = 1.0f;
+                    PersonaRec* p =
+                        FindPersona(int32_t(subject));
+                    const bool wanted =
+                        p && p->ready && p->wanted;
+                    if (CalloutOpenCarryHitClause(
+                            PersonaSeedCarries(seed),
+                            PersonaSeedFirearmLicensed(seed),
+                            wanted)) {
+                        Notify("No permit - and the ID flags a "
+                               "records hit.");
+                    } else {
+                        Notify("No permit.");
+                    }
                 } else {
                     s.stage = 2;
                     s.f[1] = 1.0f;
-                    Notify("No permit - and the ID flags a "
-                           "records hit.");
+                    Notify("No permit on record - the carry "
+                           "is unpermitted.");
                 }
             } else if (s.arch == kCoArchA6 && s.variant == 0) {
                 Notify("Dispatch confirms: FELONY WARRANT - "
@@ -3431,10 +5180,25 @@ void CalloutDoAction(int32_t id) {
                     Notify("Subject runs!");
                 }
             } else {
-                const uint32_t seed = CalloutPedSeed(subject);
-                const bool wanted =
-                    seed && CalloutRand(0, 99) < 20;
-                if (wanted) {
+                // X-14 / callouts B-1: the verdict is the
+                // subject's own wanted flag, read off his
+                // resolved persona. The old fresh 20% roll
+                // was bound to nothing, so the same subject
+                // checked clean, then wanted, then clean
+                // across three presses — and a genuinely
+                // wanted man read clean 80% of the time, with
+                // no record ever created. Read paths stay
+                // lazy (B1's rule): no ready persona, no
+                // verdict — the verb says so plainly instead
+                // of rolling. f[2] still latches: the check
+                // was performed, whatever it could answer.
+                PersonaRec* p =
+                    subject ? FindPersona(int32_t(subject))
+                            : nullptr;
+                if (!p || !p->ready) {
+                    Notify("ID check: no record available for "
+                           "this subject.");
+                } else if (p->wanted) {
                     s.f[1] = 1.0f;
                     Notify("ID check: subject has an outstanding "
                            "warrant.");
@@ -3505,8 +5269,15 @@ void CalloutDoAction(int32_t id) {
             if (v && ENTITY::DOES_ENTITY_EXIST(v)) {
                 const char* plate =
                     VEHICLE::GET_VEHICLE_NUMBER_PLATE_TEXT(v);
-                VehRec& rec = g_vehRecs[VehRecSlotFor(
-                    plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)))];
+                const int32_t vslot = VehRecSlotFor(
+                    plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)));
+                // G-D1: a driven callout car consulted here
+                // binds to its seated driver (stolen keeps the
+                // stranger) before the ticket files on the
+                // owner — the acquitted owner binding, on the
+                // now-correct owner.
+                VehRecBindSlotVehicleDriver(vslot, v, true);
+                VehRec& rec = g_vehRecs[vslot];
                 const int32_t idx =
                     CalloutFindCitation("Parking", "Parked");
                 if (idx >= 0 && rec.ownerSeed) {
@@ -3533,17 +5304,48 @@ void CalloutDoAction(int32_t id) {
             if (v && ENTITY::DOES_ENTITY_EXIST(v)) {
                 const char* plate =
                     VEHICLE::GET_VEHICLE_NUMBER_PLATE_TEXT(v);
-                VehRec& rec = g_vehRecs[VehRecSlotFor(
-                    plate, uint32_t(ENTITY::GET_ENTITY_MODEL(v)))];
+                const uint32_t model =
+                    uint32_t(ENTITY::GET_ENTITY_MODEL(v));
+                // G-D4 "existed": THIS car's record (plate +
+                // model), probed before the slot call can
+                // create it — the ALPR sweep's own shape.
+                const bool existed =
+                    VehRecFindFor(plate, model) >= 0;
+                const int32_t vslot = VehRecSlotFor(plate, model);
+                // G-D1: same consult binding as the ticket
+                // action above — a driven scene car is its
+                // driver's, unless it rolled (or was flagged)
+                // stolen.
+                VehRecBindSlotVehicleDriver(vslot, v, true);
+                // X-2 (callouts B-3): the flag is CONSULTED,
+                // not merely read. The old body read
+                // rec.alprFlag off a record this very press
+                // may have created, so a first press always
+                // answered flag 0 — "no flags / Registration
+                // checks out" — whatever the record's standing
+                // truth said. ToolsAlprFlagFor is the one
+                // consult that populates the flag from that
+                // truth (and remembers it in the record); it
+                // runs AFTER the bind, the sweep's order, so an
+                // owner flag stamps the bound driver.
+                const int32_t flag = ToolsAlprFlagFor(vslot, existed);
                 StrBuf m;
                 m.Add("Plate ");
                 m.Add(plate);
                 m.Add(": ");
-                m.Add(rec.alprFlag ? ToolsAlprFlagText(rec.alprFlag)
-                                   : "no flags");
+                m.Add(flag ? ToolsAlprFlagText(flag) : "no flags");
                 Notify(m.buf);
                 if (s.arch == kCoArchA6 && s.variant == 3) {
-                    if (rec.alprFlag == 1) {
+                    // X-2: stolen is flag 5 in the flag's own
+                    // code space. The old test compared
+                    // against 1 — "Registration expired" — so
+                    // an expired car was announced STOLEN and
+                    // moved to the tow stage while a truly
+                    // stolen car (flag 5) "checked out". An
+                    // expired car now presents as expired (the
+                    // flag line above) and takes the non-stolen
+                    // branch, exactly as a clean car does.
+                    if (ToolsAlprFlagIsStolen(flag)) {
                         s.stage = 2;
                         Notify("Vehicle reported STOLEN.");
                     } else {
@@ -3552,7 +5354,7 @@ void CalloutDoAction(int32_t id) {
                     }
                 }
                 if (s.arch == kCoArchA6 && s.variant == 2 &&
-                    rec.alprFlag == 1)
+                    ToolsAlprFlagIsStolen(flag))
                     s.f[1] = 1.0f;
             }
             break;
@@ -3625,8 +5427,13 @@ void CalloutDoAction(int32_t id) {
                     WEAPON::REMOVE_WEAPON_FROM_PED(
                         subject, WEAPON::GET_SELECTED_PED_WEAPON(subject));
                     Ped off = officer;
+                    // Behaviour fix 1: the verb's success IS
+                    // the stage-1 surrender — its hands-up
+                    // obeys the surrender rule, indefinite
+                    // (PC's PutHandsUp(-1)), not the old
+                    // 8 s that expired under the officer.
                     if (off && g_cun.handsUp)
-                        TASK::TASK_HANDS_UP(subject, 8000, off, -1, 0);
+                        TASK::TASK_HANDS_UP(subject, -1, off, -1, 0);
                     s.stage = 1;
                     Notify("Subject drops the weapon.");
                 } else {
@@ -4251,12 +6058,39 @@ bool CalloutThreatSweep() {
         const bool threat = s.roles[i] == kCoRoleRobber ||
                             (s.arch == kCoArchA2 &&
                              (s.roles[i] == kCoRoleSubject ||
-                              s.roles[i] == kCoRoleSecond)) ||
+                              (s.roles[i] == kCoRoleSecond &&
+                               // Behaviour fix 8: in the knife
+                               // scenes (variant 0) the Second
+                               // is the VICTIM — the combat
+                               // situation's AttackOtherPed
+                               // victim since this fix, and
+                               // the shipped Knife Attack
+                               // dressing before it — never a
+                               // threat. A victim alive, fled
+                               // or downed neither resolves
+                               // nor blocks the scene; the
+                               // endings stay keyed to the
+                               // SUBJECT alone, exactly as
+                               // shipped. (This changes the
+                               // shipped ending behaviour of
+                               // Knife Attack: its dressing
+                               // victim blocked the sweep
+                               // until now — a deliberate,
+                               // brief-directed correction
+                               // inside the two in-scope
+                               // descriptors. Brandishing
+                               // (v1) keeps the shipped
+                               // treatment — its hands-up
+                               // victim still counts.)
+                               s.variant != 0))) ||
                             (s.arch == kCoArchA4 &&
                              s.roles[i] == kCoRoleDriver &&
                              s.stage == 7) ||
                             (s.arch == kCoArchA6 &&
                              s.variant == 0 && s.stage == 3 &&
+                             s.roles[i] == kCoRoleSubject) ||
+                            (s.arch == kCoArchA6 &&
+                             s.variant == 6 &&
                              s.roles[i] == kCoRoleSubject);
         if (!threat) continue;
         if (ENTITY::IS_ENTITY_DEAD(p, false)) {
@@ -4294,7 +6128,13 @@ bool CalloutThreatSweep() {
             // takes a wanted record, mirroring a Lost pursuit
             // (the live persona slot and the durable record
             // both).
-            const int32_t slot = PersonaEnsureSlot(p);
+            // X-4 (extended scan, 2026-11-14): the ensure is
+            // the WRITE-PATH form — ensure-and-generate. The
+            // lazy reserve left a first-contact subject
+            // (A2/A7/A4) with an ungenerated record at this
+            // line, the ready check failed, and the write
+            // landed nowhere: he fled and took no wanted.
+            const int32_t slot = PersonaEnsureGenerated(p);
             if (slot >= 0) {
                 PersonaRec& ps = g_core.personas[slot];
                 if (ps.used && ps.ready && !ps.wanted) {
@@ -4315,8 +6155,233 @@ bool CalloutThreatSweep() {
     return true;
 }
 
+// The A2 armed single's ring watch (behaviour fix 1,
+// 2026-11-14): runs on the 500 ms scene tick while the
+// scene stands at stage 0. The subject has wandered since
+// spawn (kCoFxWanderPed); when the officer closes ON FOOT,
+// the situation rolled at plan time executes through the
+// pure ring decision (CalloutA2RingAction) and lands on
+// the shipped stages — 1 surrender (hands up INDEFINITE:
+// PC's PutHandsUp(-1); the old 8 s expiry was half the
+// statue complaint), 2 flee (CalloutFleePed, the tree's
+// smart flee), 3 combat (CalloutCombatPed) — from where
+// the threat sweep owns the endings exactly as before.
+void CalloutA2SingleTick(Ped officer) {
+    CalloutScene& s = g_co.scene;
+    if (s.a2Sit == kA2SitNone || s.stage != 0) return;
+    Ped subject = CalloutRolePed(kCoRoleSubject);
+    if (!subject) {
+        // The missing-subject stage-1 fallback its siblings
+        // carry (the G-11 pattern the v7 branch documents):
+        // a subject who never spawned leaves stage 1 so the
+        // scene can resolve instead of standing at 0.
+        s.stage = 1;
+        return;
+    }
+    if (!ENTITY::DOES_ENTITY_EXIST(subject)) return;
+    if (ENTITY::IS_ENTITY_DEAD(subject, false)) {
+        // Downed before any ring (traffic, a fall): the old
+        // arrival roll advanced the stage over a corpse and
+        // let the sweep close him as resolved (outcome 0) —
+        // the same handover, kept.
+        s.stage = 1;
+        return;
+    }
+    // A subject already in the custody system's hands (a
+    // Stop The Ped detain — detain is not the arrest verb
+    // and is not gated) is being resolved through those
+    // flows; the rings stand down while the entry stands
+    // and re-arm if it clears.
+    if (CustodyHasEntry(subject)) return;
+    const bool onFoot =
+        !PED::IS_PED_IN_ANY_VEHICLE(officer, false);
+    Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(subject, true);
+    const float dx = op.x - sp.x, dy = op.y - sp.y;
+    const float dist = DoorSqrt(dx * dx + dy * dy);
+    if (s.variant == 0 && s.a2Sit == kA2SitCombat) {
+        // Behaviour fix 8: PC's AttackOtherPed — the
+        // combat situation has its victim (the subject is
+        // stabbing HIM, not waiting for the officer), so
+        // the shipped ring's direct-officer combat does
+        // NOT run here. The branch's close trigger is the
+        // flee at 15 m on foot; once it lands on stage 2,
+        // the turn watch (CalloutA2TurnTick) owns the
+        // 10 m turn-fight. The shipped ring function and
+        // its A6 borrowers are untouched — this branch is
+        // the knife scenes' private divergence. The D1
+        // gate needs nothing: it reads (sit, stage) and
+        // lifts when the flee lands on stage 2.
+        if (CalloutA2VictimAction(dist, onFoot) ==
+            kA2RingFlee) {
+            CalloutFleePed(subject, officer);
+            s.stage = 2;
+            Notify("Subject runs!");
+        }
+        return;
+    }
+    switch (CalloutA2RingAction(s.a2Sit, dist, onFoot)) {
+        case kA2RingFlee:
+            CalloutFleePed(subject, officer);
+            s.stage = 2;
+            Notify("Subject runs!");
+            break;
+        case kA2RingCombat:
+            CalloutCombatPed(subject, officer);
+            s.stage = 3;
+            Notify("Subject attacks!");
+            break;
+        case kA2RingSurrender:
+            if (g_cun.handsUp)
+                TASK::TASK_HANDS_UP(subject, -1, officer, -1,
+                                    0);
+            s.stage = 1;
+            Notify("Subject surrenders - hands up.");
+            break;
+        default:
+            break;
+    }
+}
+
+// Behaviour fix 8 (2026-11-14): the knife pair's
+// mid-flee turn-fight — PC's FleeStab. While the flee
+// situation runs (stage 2, the subject fleeing via
+// CalloutFleePed), an officer who closes ON FOOT inside
+// the turn ring makes the subject turn and FIGHT
+// (CalloutCombatPed, stage 3). The ring is the pure
+// CalloutA2TurnRing (8.5 m for the flee draw, 10 m for
+// the attack branch's second watch — PC's
+// AttackOtherPed: officer <10 m → FightAgainst player).
+// Variant 0 only: Brandishing (v1) has no flee
+// situation of its own, so its flee stays sweep-owned
+// as shipped. The guards mirror Fix 1's watch
+// (missing / dead / custody-entry subject stands the
+// watch down); the D1 gate needs nothing — a turned
+// subject has resolved, and arrest follows the combat
+// flow as shipped.
+void CalloutA2TurnTick(Ped officer) {
+    CalloutScene& s = g_co.scene;
+    if (s.variant != 0 || s.stage != 2) return;
+    const float ring = CalloutA2TurnRing(s.a2Sit);
+    if (ring <= 0.0f) return;
+    Ped subject = CalloutRolePed(kCoRoleSubject);
+    if (!subject) return;
+    if (!ENTITY::DOES_ENTITY_EXIST(subject)) return;
+    if (ENTITY::IS_ENTITY_DEAD(subject, false)) return;
+    if (CustodyHasEntry(subject)) return;
+    if (PED::IS_PED_IN_ANY_VEHICLE(officer, false)) return;
+    Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(subject, true);
+    const float dx = op.x - sp.x, dy = op.y - sp.y;
+    const float dist = DoorSqrt(dx * dx + dy * dy);
+    if (dist < ring) {
+        CalloutCombatPed(subject, officer);
+        s.stage = 3;
+        Notify("Subject turns and attacks!");
+    }
+}
+
+// The borrowed engage (behaviour fix 4, 2026-11-14): A6
+// had no engage of its own — the audit's ruling was to let
+// its armed / loitering variants borrow A2's rather than
+// build a second system. Two scenes ride it, both rolled
+// at plan time into s.a2Sit and executed through the SAME
+// pure ring decision (CalloutA2RingAction) and the same
+// executors as CalloutA2SingleTick above:
+//   - Poaching (v6): A2's shape verbatim — the stage-0
+//     watch, A2's missing/dead fallbacks, landings on
+//     stages 1/2/3, and the threat sweep extended to own
+//     his endings (see the tick).
+//   - Warrant For Arrest (v0, descIdx 49): his stage model
+//     differs — the guarantee moves him to stage 1 on an
+//     early tick and Check ID is the scene's own resolution
+//     instrument — so the watch arms at stage 1 (never
+//     stage 0: the guarantee must land first, and it lands
+//     long before any on-foot approach can), yields the
+//     moment Check ID lands (stage 2/3), and lands
+//     flee/combat on stage 3, where the C-F3 sweep already
+//     owns a fled warrant subject's endings. His situation
+//     clears when the engage fires: stage 1 is his resting
+//     state, so the sit itself is the resolution latch
+//     here, where A2's stage carries it.
+void CalloutA6EngageTick(Ped officer) {
+    CalloutScene& s = g_co.scene;
+    if (s.a2Sit == kA2SitNone) return;
+    const bool warrant = s.descIdx == 49;
+    if (warrant) {
+        if (s.stage >= 2) {
+            // Check ID resolved the approach first — the
+            // borrowed engage stands down for good.
+            s.a2Sit = kA2SitNone;
+            return;
+        }
+        if (s.stage != 1) return; // guarantee still pending
+    } else if (s.stage != 0) {
+        return;
+    }
+    Ped subject = CalloutRolePed(kCoRoleSubject);
+    if (!subject) {
+        // Poaching keeps A2's G-11 fallback verbatim. The
+        // warrant scene has no such fallback today, and the
+        // gate cannot fire without a subject ped either
+        // way — return silently there.
+        if (!warrant) s.stage = 1;
+        return;
+    }
+    if (!ENTITY::DOES_ENTITY_EXIST(subject)) return;
+    if (ENTITY::IS_ENTITY_DEAD(subject, false)) {
+        if (!warrant) {
+            // A2's sweep handover, verbatim.
+            s.stage = 1;
+        } else {
+            // Downed before he could react: the engage is
+            // spent (the gate opens with it); his endings
+            // stay exactly as shipped.
+            s.a2Sit = kA2SitNone;
+        }
+        return;
+    }
+    // The custody stand-down, shared with A2's watch: a
+    // subject already in the custody system's hands is
+    // being resolved through those flows.
+    if (CustodyHasEntry(subject)) return;
+    const bool onFoot =
+        !PED::IS_PED_IN_ANY_VEHICLE(officer, false);
+    Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+    Vector3 sp = ENTITY::GET_ENTITY_COORDS(subject, true);
+    const float dx = op.x - sp.x, dy = op.y - sp.y;
+    const float dist = DoorSqrt(dx * dx + dy * dy);
+    switch (CalloutA2RingAction(s.a2Sit, dist, onFoot)) {
+        case kA2RingFlee:
+            CalloutFleePed(subject, officer);
+            s.stage = warrant ? 3 : 2;
+            if (warrant) s.a2Sit = kA2SitNone;
+            Notify("Subject runs!");
+            break;
+        case kA2RingCombat:
+            CalloutCombatPed(subject, officer);
+            s.stage = 3;
+            if (warrant) s.a2Sit = kA2SitNone;
+            Notify("Subject attacks!");
+            break;
+        case kA2RingSurrender:
+            if (g_cun.handsUp)
+                TASK::TASK_HANDS_UP(subject, -1, officer, -1,
+                                    0);
+            if (!warrant) s.stage = 1;
+            else s.a2Sit = kA2SitNone;
+            Notify("Subject surrenders - hands up.");
+            break;
+        default:
+            break;
+    }
+}
+
 // The A2 compliance roll on first approach (armed skins and
-// fight pairs; the prep's odds).
+// fight pairs; the prep's odds). The pairs' situations are
+// rolled at plan time since behaviour fix 3 (2026-11-14) —
+// this is where their non-violence branches execute, and
+// where a brawling fight pair draws its second act.
 void CalloutA2Engage(Ped officer) {
     CalloutScene& s = g_co.scene;
     Ped subject = CalloutRolePed(kCoRoleSubject);
@@ -4367,31 +6432,58 @@ void CalloutA2Engage(Ped officer) {
         // below belongs to Brandishing and the knife skins.
         return;
     }
-    const int32_t roll = CalloutRand(0, 99);
     if (s.variant == 3 || s.variant == 4) { // fight pair
-        if (roll < 60) {
+        // Behaviour fix 3 (2026-11-14): the situation was
+        // rolled at plan time. A break-up pair never fought
+        // — arrival calms them into stage 1, the shipped
+        // 60% outcome verbatim. A brawling pair has been
+        // fighting since spawn (kCoFxCombatAt); the arrival
+        // roll is now only the SECOND act
+        // (CalloutA2PairSecondAct): break up (tasks cleared
+        // — the separation is real, not a stage number laid
+        // over a running fight), scatter, or turn on the
+        // officer. The Break It Up verb is untouched: it
+        // still separates a pair the officer reaches before
+        // the latch, into the same stage-1 rows.
+        if (s.a2PairSit != kA2PairSitBrawl) {
             s.stage = 1;
             Notify("They break it up as you arrive.");
-        } else {
-            // Tier A: the 40% branch fights EACH OTHER (the
-            // Shots Fired pattern, both directions) — stage
-            // stays 0 so Break It Up is reachable while they
-            // swing; it separates them into the stage-1 rows.
-            if (second && subject)
-                CalloutCombatPed(second, subject);
-            if (subject && second)
-                CalloutCombatPed(subject, second);
-            Notify("They are fighting each other!");
+            return;
+        }
+        switch (CalloutA2PairSecondAct(CalloutRand(0, 99))) {
+            case kA2PairActScatter:
+                if (subject) CalloutFleePed(subject, officer);
+                if (second) CalloutFleePed(second, officer);
+                s.stage = 2;
+                Notify("They scatter as you arrive!");
+                break;
+            case kA2PairActTurn:
+                if (subject) CalloutCombatPed(subject, officer);
+                if (second) CalloutCombatPed(second, officer);
+                s.stage = 3;
+                Notify("They turn on you!");
+                break;
+            default: // kA2PairActBreakup
+                if (subject) TASK::CLEAR_PED_TASKS(subject);
+                if (second) TASK::CLEAR_PED_TASKS(second);
+                s.stage = 1;
+                Notify("They break it up as you arrive.");
+                break;
         }
         return;
     }
     if (s.variant == 2) { // shots fired pair
-        if (roll < 40) {
-            if (second && subject)
-                CalloutCombatPed(second, subject);
+        // Behaviour fix 3: the situation was rolled at plan
+        // time (shipped 40/30/30). A shootout pair has been
+        // shooting since spawn (kCoFxCombatAt) — arrival
+        // only lands it on the combat stage the shipped
+        // branch used, and the threat sweep owns the
+        // endings from there. The flee and freeze branches
+        // execute here, the shipped branches verbatim.
+        if (s.a2PairSit == kA2PairSitShootout) {
             s.stage = 3;
             Notify("They are shooting at each other!");
-        } else if (roll < 70) {
+        } else if (s.a2PairSit == kA2PairSitFlee) {
             if (second) CalloutFleePed(second, officer);
             s.stage = 2;
             Notify("The shooter runs!");
@@ -4405,25 +6497,15 @@ void CalloutA2Engage(Ped officer) {
         s.stage = 1;
         return;
     }
-    // Armed single subject: 45 surrender / 30 flee / 25 fight.
-    if (!subject) {
-        s.stage = 1;
-        return;
-    }
-    if (roll < 45) {
-        if (g_cun.handsUp)
-            TASK::TASK_HANDS_UP(subject, 8000, officer, -1, 0);
-        s.stage = 1;
-        Notify("Subject surrenders - hands up.");
-    } else if (roll < 75) {
-        CalloutFleePed(subject, officer);
-        s.stage = 2;
-        Notify("Subject runs!");
-    } else {
-        CalloutCombatPed(subject, officer);
-        s.stage = 3;
-        Notify("Subject attacks!");
-    }
+    // The armed single (the knife pair, Brandishing) no
+    // longer resolves here (behaviour fix 1, 2026-11-14):
+    // its situation was rolled at plan time and executes on
+    // PC's on-foot rings in CalloutA2SingleTick — arriving
+    // at the anchor says nothing, in or out of the car. The
+    // missing-subject fallback the branch carried lives in
+    // the watch now. (The pairs above resolve here, but on
+    // their plan-time situations since behaviour fix 3;
+    // the single never reaches them.)
 }
 
 // The A7 arrival reaction.
@@ -4450,12 +6532,69 @@ void CalloutA7Engage(Ped officer) {
 // driver flees BY CAR at arrival; the pursuit adopts the pair.
 // (High Speed Pursuit is the exception: it spawns rolling and
 // latches at the 150 m intercept, stage 21.)
+// Behaviour fix 7 (2026-11-14, D3 + D4): the cruising
+// classification, pure. The chase family is CalloutIsChase
+// Desc's set (A6 v9–16, A4 v9–11); the pair is the two
+// parked offences (A4 v4, A4 v8). A6 v17 already rolls via
+// kCoFxWander21 and is not reclassed here.
+bool CalloutCruisesAtSpawn(int32_t arch, int32_t variant) {
+    if (arch == kCoArchA6) return variant >= 9 && variant <= 16;
+    if (arch == kCoArchA4)
+        return (variant >= 9 && variant <= 11) ||
+               variant == 4 || variant == 8;
+    return false;
+}
+bool CalloutCruiseIsPair(int32_t arch, int32_t variant) {
+    return arch == kCoArchA4 && (variant == 4 || variant == 8);
+}
+float CalloutCruiseSpeed(int32_t arch, int32_t variant) {
+    if (!CalloutCruisesAtSpawn(arch, variant)) return 0.0f;
+    // The pair dawdles at the tree's move-along speed; the
+    // chase family cruises at PC's cited 18 m/s
+    // (StolenPoliceVehicle.cs:148).
+    return CalloutCruiseIsPair(arch, variant) ? 10.0f : 18.0f;
+}
+bool CalloutFleeBlipBand(int32_t stage, bool cruise) {
+    return stage == 21 || stage == 22 ||
+           (stage == 0 && cruise);
+}
+
 bool CalloutIsChaseDesc() {
     const CalloutScene& s = g_co.scene;
     return (s.arch == kCoArchA6 && s.variant >= 9 &&
             s.variant <= 16) ||
            (s.arch == kCoArchA4 && s.variant >= 9 &&
             s.variant <= 11);
+}
+
+// The marker handover at the pursuit latch (2026-11-14,
+// his photo: "callout transformed into pursuit, but
+// ping/blip not on the car, still on the callout scene").
+// The scene blip is a static routed blip at the anchor
+// (CalloutMakeBlip); the pursuit carries its own red entity
+// blip on the suspect vehicle (PursuitStart), which rides
+// the car for the whole chase and follows the D3 primary
+// by construction — each suspect's blip stands on his own
+// car, so a primary change moves the marker with the role.
+// While both stood, the routed scene blip was the marker he
+// followed, parked at the scene. So at the latch the
+// callout retires ITS blip through the same burial the
+// ending uses (buryBlip + the verified burst; CalloutsTick's
+// grind keeps sweeping it until the game agrees it is
+// gone), and CalloutBlipKeep stands down for stage 20 —
+// one marker, on the car. When the pursuit ends, the
+// stage-20 consumption ends the scene exactly as before;
+// the burial then meets a zero handle and no-ops.
+void CalloutBlipYieldToPursuit() {
+    CalloutScene& s = g_co.scene;
+    if (s.blip) {
+        g_co.buryBlip = s.blip;
+        g_co.buryAt = 0;
+    }
+    StopRemoveBlip(s.blip);
+    // Blip variety N2: the pre-latch flee mark retires with
+    // the yield — the pursuit's suspect mark takes over.
+    StopRemoveBlip(s.fleeBlip);
 }
 
 // The arrival flee for chase skins: hand the pair to the pursuit
@@ -4467,8 +6606,13 @@ void CalloutChaseFlee() {
     Ped drv = CalloutRolePed(kCoRoleDriver);
     Vehicle veh = s.vehs[0];
     if (!drv || !veh) return;
+    // Behaviour fix 7: the flight supersedes the cruise —
+    // the stages own the scene from here (the flee mark's
+    // band reads the stage, not the flag, at 20/22).
+    s.cruise = false;
     if (PursuitStartFromCallout(drv, veh)) {
         s.stage = 20; // pursuit linked
+        CalloutBlipYieldToPursuit();
     } else {
         if (g_sn.driveWander)
             TASK::TASK_VEHICLE_DRIVE_WANDER(drv, veh, 26.0f,
@@ -4478,10 +6622,52 @@ void CalloutChaseFlee() {
     Notify("The driver flees!");
 }
 
+// Blip variety N2 (2026-11-14): while a chase scene stands
+// pre-latch (stage 21 intercept-pending, stage 22 fled
+// unlatched) the fleeing car itself carries a mark — the
+// criminal-player face in red, steady — so the officer hunts
+// the car, not the static scene anchor. It retires at the
+// pursuit latch (CalloutBlipYieldToPursuit) or with the scene
+// (CalloutEndScene); this supervision is the keeper: created
+// on the chase cadence if missing, dropped the moment the
+// stage leaves the pre-latch band. Behaviour fix 7
+// (2026-11-14): the band (CalloutFleeBlipBand) also covers a
+// stage-0 scene whose cruise still stands — a cruising
+// scene's car carries this same mark from spawn, exactly the
+// mark High Speed Pursuit's rolling scene already wore at
+// stage 21, and the scene tick calls this keeper for such
+// scenes ahead of the stage fork (CalloutChaseTick500's
+// stage >= 20 call covers the rest). One keeper, one mark —
+// no second tracking system. The scene blip itself stays at
+// the anchor (the spawn point) under CalloutBlipKeep, as it
+// does for HSP.
+void CalloutFleeBlipKeep() {
+    CalloutScene& s = g_co.scene;
+    if (!CalloutFleeBlipBand(s.stage, s.cruise)) {
+        StopRemoveBlip(s.fleeBlip);
+        return;
+    }
+    const Vehicle veh = s.vehs[0];
+    if (!veh || !ENTITY::DOES_ENTITY_EXIST(veh)) return;
+    if (s.fleeBlip) {
+        if (!g_sn.blipExists || HUD::DOES_BLIP_EXIST(s.fleeBlip))
+            return; // alive — or unprovable, the keepers' rule
+        s.fleeBlip = 0; // the game took it; replace below
+    }
+    ProbeStopNatives();
+    if (!g_sn.blipAdd) return;
+    s.fleeBlip = HUD::ADD_BLIP_FOR_ENTITY(veh);
+    if (!s.fleeBlip) return;
+    BlipGraveyardForget(s.fleeBlip);
+    BlipSetSprite(s.fleeBlip, 54); // RADAR_TRACE_CRIM_PLAYER
+    if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(s.fleeBlip, 1);
+}
+
 // Chase-stage supervision, called from CalloutSceneTick500 ahead
 // of the deadline/abandon rules: the pursuit owns these endings.
 void CalloutChaseTick500(Ped officer) {
     CalloutScene& s = g_co.scene;
+    CalloutFleeBlipKeep();
     Ped drv = CalloutRolePed(kCoRoleDriver);
     Vehicle veh = s.vehs[0];
     if (s.stage == 21) {
@@ -4499,6 +6685,7 @@ void CalloutChaseTick500(Ped officer) {
         if (dist <= 150.0f) {
             if (PursuitStartFromCallout(drv, veh)) {
                 s.stage = 20;
+                CalloutBlipYieldToPursuit();
                 Notify("Pursuit joined - suspect fleeing");
             } else {
                 s.stage = 22;
@@ -4549,8 +6736,28 @@ void CalloutChaseTick500(Ped officer) {
     Vector3 sp = ENTITY::GET_ENTITY_COORDS(drv, true);
     Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
     const float dx = sp.x - op.x, dy = sp.y - op.y;
-    if (dx * dx + dy * dy > 300.0f * 300.0f)
+    if (dx * dx + dy * dy > 300.0f * 300.0f) {
+        // X-4 (extended scan, 2026-11-14): this escape had
+        // NO write site at all — the unlatched driver simply
+        // left. He takes the same consequence the threat
+        // sweep's flee write gives (S9 above): wanted on the
+        // live persona and the durable record, through the
+        // write-path ensure so a first-contact driver is
+        // generated before the write.
+        const int32_t slot = PersonaEnsureGenerated(drv);
+        if (slot >= 0) {
+            PersonaRec& ps = g_core.personas[slot];
+            if (ps.used && ps.ready && !ps.wanted) {
+                ps.wanted = 1;
+                const int32_t ri = RecEnsure(ps.seed, ps.gender);
+                if (ri >= 0) {
+                    g_recPersons[ri].wanted = 1;
+                    RecPersonsSave();
+                }
+            }
+        }
         CalloutEndScene(2, true);
+    }
 }
 
 // The scene blip's keeper (the lifecycle's middle,
@@ -4571,10 +6778,36 @@ void CalloutChaseTick500(Ped officer) {
 void CalloutBlipKeep() {
     CalloutScene& s = g_co.scene;
     if (!s.used || s.buildAcceptPending) return;
+    // While the scene's pursuit is linked (stage 20) the
+    // marker rides the suspect: CalloutBlipYieldToPursuit
+    // retired this blip at the latch and the pursuit's own
+    // red suspect blip is the marker for the chase's whole
+    // duration — the keeper must not re-assert the anchor
+    // blip under it (2026-11-14, his photo: the pursuit live,
+    // the ping still parked on the callout scene).
+    if (s.stage == 20) return;
     if (s.blip != 0) {
-        if (!g_sn.blipExists || HUD::DOES_BLIP_EXIST(s.blip))
+        if (!g_sn.blipExists || HUD::DOES_BLIP_EXIST(s.blip)) {
+            // Alive — and once per scene, prove its face on
+            // the live blip (hardening, 2026-11-14): creation's
+            // readback runs in the set's own frame, and the
+            // sprite-49 lesson was that an iconless blip hides
+            // — existence is not a face. The keeper reads the
+            // settled blip back through the same
+            // BlipVerifySprite seam, so a sprite that does not
+            // stick names itself in the log on its first
+            // callout, beside the scene's own lines. (The seam
+            // keeps its per-session first-use rule: an id
+            // already proven this session stands down.)
+            if (!s.blipProven) {
+                s.blipProven = true;
+                int32_t sprite = 1, colour = 3;
+                CalloutArchBlip(s.arch, sprite, colour);
+                BlipVerifySprite(s.blip, sprite);
+            }
             return; // alive — or unprovable, the station
                     // keeper's faith in its handles
+        }
         s.blip = 0; // the game took it; fall through, replace
     }
     CalloutMakeBlip();
@@ -4896,7 +7129,7 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
                         ChoreoSlotReleased(s, r.slot))
                         continue;
                     // Shipped-script arguments (Prologue1.sc):
-                    // blends -1.0 / 1.0 in original enum terms
+                    // blends -1.0 / 1.0 in the original enum terms
                     // ride as 8.0 / -8.0 floats here per the
                     // tree's TASK_PLAY_ANIM calls; playback
                     // flags from the row (USE_PHYSICS |
@@ -5242,13 +7475,38 @@ void CalloutSceneTick500(int32_t now) {
         CalloutChaseTick500(officer);
         return;
     }
+    // Behaviour fix 7: a cruising scene stands here at stage
+    // 0 with its car already moving — the flee mark's keeper
+    // supervises it on this path too (CalloutChaseTick500's
+    // call covers stages >= 20). The s.fleeBlip term keeps
+    // the supervision alive for the one tick after the
+    // cruising pair's pull-up clears the cruise flag, which
+    // is the tick that retires the mark.
+    if (s.cruise || s.fleeBlip) CalloutFleeBlipKeep();
     if (uint32_t(now) > s.deadline) {
         CalloutEndScene(5, false);
         Notify("Dispatch: call timed out - cleared");
         return;
     }
     Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
-    const float dx = op.x - s.ax, dy = op.y - s.ay;
+    // Behaviour fix 7: while a scene's cruise stands, the
+    // encounter is the CAR, not its spawn point — the
+    // abandon rule and the arrival latch below both measure
+    // to the scene vehicle. On the shipped anchor
+    // measurement a cruising car broke both rules by
+    // driving: the officer following the car away from the
+    // spawn point read as abandoning the scene, and
+    // "arrival" fired at an empty point the car had left.
+    // (For every parked scene the two points are the same
+    // place and nothing changes.)
+    float refX = s.ax, refY = s.ay;
+    if (s.cruise && s.vehs[0] &&
+        ENTITY::DOES_ENTITY_EXIST(s.vehs[0])) {
+        Vector3 vp = ENTITY::GET_ENTITY_COORDS(s.vehs[0], true);
+        refX = vp.x;
+        refY = vp.y;
+    }
+    const float dx = op.x - refX, dy = op.y - refY;
     const float dist = DoorSqrt(dx * dx + dy * dy);
     // Abandon: 650 m away for 10 s ends the call.
     if (dist > 650.0f) {
@@ -5260,6 +7518,35 @@ void CalloutSceneTick500(int32_t now) {
         }
     } else {
         s.awayAt = 0;
+    }
+    // Behaviour fix 8: live-discovery retries — the accept
+    // attempt ran while the officer was hundreds of metres
+    // away and the object may not have been streamed yet,
+    // so the search runs again as he closes in: once at
+    // <=220 m, once at <=120 m (PC's own victim-spawn
+    // distance), one attempt per band. A find relocates
+    // the built ped + the anchor + the blip
+    // (CalloutDiscoverObject). A miss at the final band —
+    // or an arrival with the search still pending — is the
+    // conclusion: the fallback line fires once and the
+    // shipped posture stands for the rest of the scene.
+    // No relocation ever happens after arrival.
+    if (s.objState == 0 &&
+        CalloutObjectScene(s.arch, s.variant, s.descIdx)) {
+        const bool bench = s.descIdx == 19;
+        if (s.arrived) {
+            s.objState = 2;
+            CalloutLogObjectSpot(bench, false);
+        } else if (dist <= 120.0f && s.objBand < 2) {
+            s.objBand = 2;
+            if (!CalloutDiscoverObject(false)) {
+                s.objState = 2;
+                CalloutLogObjectSpot(bench, false);
+            }
+        } else if (dist <= 220.0f && s.objBand < 1) {
+            s.objBand = 1;
+            CalloutDiscoverObject(false);
+        }
     }
     // Arrival.
     if (!s.arrived && dist < 25.0f) {
@@ -5290,6 +7577,24 @@ void CalloutSceneTick500(int32_t now) {
             CalloutA7Engage(officer);
         if (s.stage == 0 && CalloutIsChaseDesc())
             CalloutChaseFlee();
+        if (s.cruise && CalloutCruiseIsPair(s.arch, s.variant)) {
+            // Behaviour fix 7 (D4): the cruising pair pulls
+            // up at the officer's arrival — arrival here was
+            // measured to the CAR (above), so the officer is
+            // on it when this fires. The cruise task ends at
+            // the latch (the vandal anim's arrival shape),
+            // the car coasts to a stop with the driver
+            // seated, and the shipped A4 verbs take the
+            // scene from here; their page gate follows the
+            // stopped car (CalloutOfficerAtScene). The
+            // cruise flag clears with the motion — the
+            // flee mark retires on the next tick's keeper
+            // call, and the anchor stays the spawn point.
+            Ped drv = CalloutRolePed(kCoRoleDriver);
+            if (drv && ENTITY::DOES_ENTITY_EXIST(drv))
+                TASK::CLEAR_PED_TASKS(drv);
+            s.cruise = false;
+        }
         if (s.arch == kCoArchA4 && s.f[5] > 0) {
             // The MVA INI flee-on-sight roll, live.
             Ped drv = CalloutRolePed(kCoRoleDriver);
@@ -5300,6 +7605,15 @@ void CalloutSceneTick500(int32_t now) {
                 s.stage = 7;
                 Notify("The driver bolts on foot!");
             }
+        }
+        if (s.arch == kCoArchA6 && s.descIdx == 61) {
+            // Behaviour fix 4: the vandal's crime was in
+            // progress until the officer arrived — the
+            // arrival latch ends the anim task and the
+            // shipped scene takes over from here.
+            Ped subj = CalloutRolePed(kCoRoleSubject);
+            if (subj && ENTITY::DOES_ENTITY_EXIST(subj))
+                TASK::CLEAR_PED_TASKS(subj);
         }
     }
     // Tier 3 arrival beat: the first tick the scene's Backup
@@ -5360,6 +7674,27 @@ void CalloutSceneTick500(int32_t now) {
             }
         }
     }
+    // A2 armed single (behaviour fix 1): the on-foot rings
+    // replace the arrival-latch roll for the knife pair and
+    // Brandishing — the watch runs every tick at stage 0,
+    // ahead of the sweep so a resolution it lands is swept
+    // on this same tick, as the arrival roll's were.
+    if (s.arch == kCoArchA2 && s.stage == 0 && s.sheetIdx < 0)
+        CalloutA2SingleTick(officer);
+    // Behaviour fix 8: the knife pair's mid-flee turn-fight
+    // (PC's FleeStab) — the watch runs every tick at stage
+    // 2, ahead of the sweep so a turn it lands is swept on
+    // this same tick, exactly as the stage-0 watch above.
+    if (s.arch == kCoArchA2 && s.stage == 2 && s.sheetIdx < 0)
+        CalloutA2TurnTick(officer);
+    // A6 borrowed engage (behaviour fix 4): Poaching and
+    // Warrant For Arrest run A2's rings through
+    // CalloutA6EngageTick — see its header for the two
+    // stage models it reconciles.
+    if (s.arch == kCoArchA6 && s.sheetIdx < 0 &&
+        (s.variant == 6 ||
+         (s.variant == 0 && s.descIdx == 49)))
+        CalloutA6EngageTick(officer);
     // Threat resolution (engaged A2/A7, fled MVA driver).
     if ((s.arch == kCoArchA2 || s.arch == kCoArchA7) &&
         s.stage >= 1) {
@@ -5376,6 +7711,14 @@ void CalloutSceneTick500(int32_t now) {
     // does), >300 m ends it as fled (outcome 2), dead
     // as resolved (outcome 0) — all through CalloutEndScene.
     if (s.arch == kCoArchA6 && s.variant == 0 && s.stage == 3) {
+        if (CalloutThreatSweep()) return;
+    }
+    // Behaviour fix 4: the engaged poacher (v6) resolves
+    // through the same sweep — arrested in custody ends the
+    // call arrested (outcome 1), >300 m ends it fled
+    // (outcome 2, with the sweep's S9 wanted write), dead
+    // as resolved (outcome 0): A2's endings, borrowed whole.
+    if (s.arch == kCoArchA6 && s.variant == 6 && s.stage >= 1) {
         if (CalloutThreatSweep()) return;
     }
     // A5 duty dwell / observe dwell.
@@ -5512,6 +7855,72 @@ void DrawDispatchBox(float bottom, float w, int32_t rows,
     }
 }
 
+// The offer prompt box (2026-11-14, his order + photo:
+// "under the dispatch card, should add a other box A
+// accect, b decline" / "Green and red"). While an offer
+// stands, a one-row box stands under the feed-post card:
+// the real A glyph + "Accept" in green, the real B glyph
+// + "Decline" in red — the tree's SHVNX texture route
+// (btnicons, the Zacksly glyphs, surface base 40) with the
+// tree's text fallback (the letter drawn as coloured text)
+// when the textures are unavailable. The card itself is
+// untouched — its token line stays the game's rendering.
+// The box is a per-frame draw keyed on the offer state
+// alone, so its life is the offer's life by construction:
+// it appears the frame the offer stages, and the frame
+// the state leaves kCoOffer — accept, decline, expiry,
+// off-duty — it is simply not drawn. No residue, no second
+// box; manager force-starts never stand as offers, so they
+// never draw it. Placement: directly under the card —
+// see the geometry note below.
+// Geometry (his verdict on the fixed-constant build,
+// 2026-11-14: "still not attached and the same size as
+// dispatch card" on his two-line-RP offer): the feed
+// sizes the card to its content, so fixed constants tuned
+// on a one-line card leave the box mis-sized and
+// detached on any other composition. The rect is now
+// computed per offer at stage time from the composed
+// lines themselves (CalloutOfferBoxRect — width from the
+// longest rendered line, top from the wrapped line
+// count) and stored in g_co; this draw only reads it.
+// The box's top edge IS the card's bottom edge — flush,
+// zero gap — and the row height below is unchanged.
+void CalloutDrawOfferPrompt() {
+    const float x = g_co.offerBoxX;
+    const float w = g_co.offerBoxW;
+    const float h = 0.006f + 0.025f;
+    const float top = g_co.offerBoxTop;
+    ToolsPanelRect(x + w * 0.5f, top + h * 0.5f, w, h,
+                   ToolsTxdReady());
+    const float scale = 0.27f;
+    const float ty = top + 0.002f;
+    const float cy = top + h * 0.5f;
+    const bool icons = BtnIconsReady();
+    if (icons) BtnIconsBeginSurface(40);
+    float cx = x + 0.008f;
+    // A — Accept, green.
+    if (icons) {
+        const float iw = BtnIconWidth(0.024f);
+        BtnDrawIcon(kBtnA, cx + iw * 0.5f, cy, 0.024f, 1.0f);
+        cx += iw + 0.005f;
+    } else {
+        DrawText("A", cx, ty, scale, 90, 220, 90);
+        cx += kMenuK * scale * MenuTextEm("A") + 0.005f;
+    }
+    DrawText("Accept", cx, ty, scale, 90, 220, 90);
+    cx += kMenuK * scale * MenuTextEm("Accept") + 0.018f;
+    // B — Decline, red.
+    if (icons) {
+        const float iw = BtnIconWidth(0.024f);
+        BtnDrawIcon(kBtnB, cx + iw * 0.5f, cy, 0.024f, 1.0f);
+        cx += iw + 0.005f;
+    } else {
+        DrawText("B", cx, ty, scale, 235, 70, 60);
+        cx += kMenuK * scale * MenuTextEm("B") + 0.005f;
+    }
+    DrawText("Decline", cx, ty, scale, 235, 70, 60);
+}
+
 // --- The subsystem tick --------------------------------------------
 void CalloutsTick() {
     ProbeCalloutNatives();
@@ -5550,6 +7959,10 @@ void CalloutsTick() {
     // scene cleans through the registry, availability clears).
     if (!g_core.onDuty) {
         if (g_co.state == kCoOffer) {
+            // The withdrawal keeps the card's shipped
+            // behaviour (it lives out its display duration);
+            // only the stored handle is dropped.
+            CalloutRetireOfferCard(false);
             g_co.state = kCoIdle;
             g_co.offerDesc = -1;
         }
@@ -5677,6 +8090,9 @@ void CalloutsTick() {
                 {235, 240, 245}};
             DrawDispatchBox(kDispatchBoxBottom, 0.238f, 3, texts, rgb);
         }
+        // The offer prompt box: stands exactly while an
+        // offer stands (see CalloutDrawOfferPrompt).
+        if (g_co.state == kCoOffer) CalloutDrawOfferPrompt();
     }
 }
 

@@ -1849,7 +1849,10 @@ constexpr int32_t kChkDeployMs = 5000;   // staged-load deadline
 // short-range TRUE like the stations' (the full-map exception
 // was retired 2026-10-19 at his report — a checkpoint blip
 // visible from anywhere on the map is noise, not navigation).
-constexpr int32_t kChkBlipSprite = 60;   // police-station badge
+constexpr int32_t kChkBlipSprite = 570;  // TF_CHECKPOINT flag
+                                         // (blip variety,
+                                         // 2026-11-14: the badge
+                                         // goes back to stations)
 constexpr int32_t kChkBlipColour = 5;    // BLIP_COLOUR_YELLOW
 constexpr float kChkHomeRange = 300.0f;  // prop materialization
                                          // radius (the sheriff-
@@ -1975,11 +1978,12 @@ int32_t ChkAdoptLayout(float x, float y) {
     return best;
 }
 // One blip creation for homes and live operations alike: the
-// badge sprite in checkpoint yellow, on both displays,
+// checkpoint flag in checkpoint yellow, on both displays,
 // short-range TRUE (the stations' rule — the full-map
 // exception was retired 2026-10-19), named for the legend.
 // Every setter rides the station keeper's probe set; a miss
-// just leaves a barer blip.
+// just leaves a barer blip. The flag's first creation carries
+// the shared readback verification (blip variety, 2026-11-14).
 Blip ChkMakeBlip(float x, float y, float z) {
     ProbeStationBlipNatives();
     const StationBlipNatives& bn = g_stationBlipNat;
@@ -1987,7 +1991,10 @@ Blip ChkMakeBlip(float x, float y, float z) {
     const Blip b = HUD::ADD_BLIP_FOR_COORD(MakeVec(x, y, z));
     if (b == 0) return 0;
     BlipGraveyardForget(b);
-    if (bn.sprite) HUD::SET_BLIP_SPRITE(b, kChkBlipSprite);
+    if (bn.sprite) {
+        HUD::SET_BLIP_SPRITE(b, kChkBlipSprite);
+        BlipVerifySprite(b, kChkBlipSprite);
+    }
     if (bn.colour) HUD::SET_BLIP_COLOUR(b, kChkBlipColour);
     if (bn.display) HUD::SET_BLIP_DISPLAY(b, kStationBlipDisplay);
     if (bn.shortRange) HUD::SET_BLIP_AS_SHORT_RANGE(b, true);
@@ -2594,36 +2601,47 @@ void ChkDetainPress() {
     ChkLogSync();
     Notify("Checkpoint - vehicle detained");
 }
-// Checkpoint impairment seeding (see the section header): the
-// detained stop's lazy roll is pre-empted at its complying
-// arrival with the checkpoint's incidence, in the stop's own
-// truth fields, before any test or question can read them.
+// Checkpoint impairment seeding (see the section header):
+// rewritten for X-1 (extended scan, 2026-11-14) — impairment
+// lives on the persona now, so the checkpoint's incidence is
+// a WRITER of forced values onto the detained driver's
+// persona (the PersonaForceImpairment setter), and the
+// stop's own reads pick the forced values up from there.
+// Its gate is unchanged (the hour's incidence percent, the
+// kind bands below); what changed is the target. Two
+// deliberate consequences: a gate MISS writes nothing — the
+// driver's generated truth stands (the old code pre-empted
+// the stop sober, which is exactly the per-encounter lie
+// X-1 removes); and a hit's values outlive the checkpoint —
+// the same driver tests the same at his next stop.
 void ChkSeedImpairment() {
-    Pullover& s = g_stop;
-    if (s.impairRolled) return;
-    s.impairRolled = true;
-    s.impairBac = 0;
-    s.impairDrugs = false;
     ProbeChkNatives();
-    if (!g_sn.randomInt) return; // no roll source: sober truth
+    if (!g_sn.randomInt) return; // no roll source: no forcing
     const int32_t hour =
         g_chkn.clockHours ? CLOCK::GET_CLOCK_HOURS() : 12;
     if (MISC::GET_RANDOM_INT_IN_RANGE(0, 100) >= ChkImpairPct(hour))
         return;
     const int32_t kind = MISC::GET_RANDOM_INT_IN_RANGE(0, 100);
+    int32_t bac = 0;
+    bool drugs = false;
     if (kind < 70 || kind >= 90) { // alcohol (70%) or both (10%)
-        s.impairBac = MISC::GET_RANDOM_INT_IN_RANGE(0, 2) == 0
-                          ? 8 + MISC::GET_RANDOM_INT_IN_RANGE(0, 8)
-                          : 3 + MISC::GET_RANDOM_INT_IN_RANGE(0, 5);
+        bac = MISC::GET_RANDOM_INT_IN_RANGE(0, 2) == 0
+                  ? 8 + MISC::GET_RANDOM_INT_IN_RANGE(0, 8)
+                  : 3 + MISC::GET_RANDOM_INT_IN_RANGE(0, 5);
     }
-    if (kind >= 70) s.impairDrugs = true; // drugs (20%) or both
+    if (kind >= 70) drugs = true; // drugs (20%) or both
+    PersonaForceImpairment(int32_t(g_stop.driver), bac, drugs);
 }
 // The DUI verdict, read off the stop's own test flags once both
 // tests have run: section 18's over-the-limit band (BAC >= 8)
 // or a positive swab. The check itself is the Traffic Stop
 // menu's rows — this only reads their outcome.
 bool ChkVerdictDui() {
-    return (g_stop.breathDone && g_stop.impairBac >= 8) ||
+    // A refused breath attempt produced no reading, so it
+    // cannot carry the alcohol leg of the verdict (the
+    // refusal is its own offence, not a DUI pass).
+    return (g_stop.breathDone && !g_stop.testRefused &&
+            g_stop.impairBac >= 8) ||
            (g_stop.swabDone && g_stop.impairDrugs);
 }
 

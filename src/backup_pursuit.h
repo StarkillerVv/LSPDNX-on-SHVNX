@@ -42,6 +42,10 @@ struct VehicleService {
     int32_t reloc; // watchdog: relocates used this call
                    // (kSvcMaxReloc node relocates, then one
                    // fallback placement at the car itself)
+    Blip blip;     // blip variety N1 (2026-11-14): the
+                   // responder's trade-icon mark, from spawn
+                   // to the handover (arrival); StopServiceReset
+                   // is the failsafe removal on every exit
 };
 
 enum SvcStage : int32_t {
@@ -100,6 +104,7 @@ int32_t BackupTier3Dispatch(int32_t descIdx, float ax, float ay,
                             float az, float ah, Ped officer);
 bool BackupTier3Arrived();
 void BackupOnStopEnd(int32_t why);
+bool BackupFelonyActive();
 bool BackupSuggestionLive();
 void BackupSuggestionAccept();
 bool BackupPursuitActive();

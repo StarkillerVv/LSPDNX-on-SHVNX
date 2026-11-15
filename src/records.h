@@ -55,6 +55,19 @@ struct RecPerson {
     int32_t wanted = 0;
     int32_t license = 3;      // ELicenseState (+ 5 Revoked, court)
     int32_t suspMonths = 0;   // court suspension length on record
+    // Licence-consequence expiry (extended scan §2, his pick
+    // 2026-11-14: "Expire in play time — 1 month = 10 minutes
+    // played"): a court suspension/revocation is a TERM served
+    // in played time. suspExpirySec is the play-clock second
+    // (g_playClockSec) at which the running term ends; 0 = no
+    // stamped term (a pre-B7 record — stamped lazily at its
+    // first evaluation, full term from that moment). suspPrev
+    // is the licence state the term restores to on expiry,
+    // captured when the consequence lands (a lazy stamp writes
+    // the legacy default 3, Valid — pre-B7 records carry no
+    // earlier standing to restore).
+    int32_t suspPrev = 0;        // licence restored on expiry
+    uint32_t suspExpirySec = 0;  // play-clock second the term ends
     int32_t timesStopped = 0;
     int32_t arrests = 0;      // bookings written by Custody
                               // (CUSTODY.md): packed into the
@@ -78,7 +91,25 @@ struct CompNatives {
 struct VehRec {
     char plate[16]{};
     uint32_t model = 0;
-    uint32_t ownerSeed = 0; // plate hash: the owner's identity seed
+    uint32_t ownerSeed = 0; // the owner's identity seed: the plate
+                            // hash until a driver binding moves it
+                            // to the driver's persona seed (G-D1)
+    // G-D1 (2026-11-14, his pick: driver is the owner, except
+    // stolen cars): true once ownerSeed has been bound to a
+    // driver's persona seed. A bound record never rebinds to a
+    // later driver of the same plate. Session cache only, like
+    // the record itself — no store format carries it.
+    bool ownerDriverBound = false;
+    // Borrowed (his amendment, 2026-11-14): a rare third
+    // ownership state — the driver genuinely is not the
+    // registered owner, but the car is NOT stolen. Rolled in
+    // VehRecFillDeterministic on its own hash slice at the
+    // stolen roll's rarity. A borrowed record never binds to
+    // its driver and never migrates: the plate-hash stranger
+    // IS the true owner, so his record keeps any ALPR owner
+    // flags, the card shows him with no stolen flag, and the
+    // whose-vehicle answer is the borrowing branch.
+    bool borrowed = false;
     bool insValid = true, regValid = true, stolen = false;
     bool used = false;
     // ALPR (RADAR-ALPR.md): the flag rolled/derived once for this
@@ -138,11 +169,107 @@ extern DocketStore* g_docketStore;
 
 void RecPersonsSave();
 int32_t RecFind(uint32_t seed);
+// The play clock (Decision 2): accumulated seconds of actual
+// play, advanced by PlayClockTick from the game timer (which
+// freezes in pause/loading, so only played time counts),
+// persisted inside the LXP7 persons words (w[255], layout v2)
+// and saved with every persons save plus a 60 s cadence save
+// from the tick itself. 1 suspension month = 600 played
+// seconds (10 minutes), his conversion.
+constexpr uint32_t kSuspMonthPlaySec = 600;
+extern uint32_t g_playClockSec;
+void PlayClockTick();
+// Licence-consequence expiry (Decision 2): the pure decision
+// and its applying forms. RecSuspExpiredAt is the read-time
+// evaluation every licence read path shares — a record whose
+// term has run out reads as restored, so no sweep can miss
+// it. RecEvaluateSuspension applies it to one durable record
+// (lazy-stamping an unstamped term first); the slot form also
+// persists the change and mirrors a restoration into the live
+// persona, the verdict writer's own pattern. True when the
+// record changed.
+bool RecSuspExpiredAt(const RecPerson& r, uint32_t nowSec);
+int32_t RecSuspRestoredLicense(const RecPerson& r);
+bool RecSuspEvaluate(RecPerson& r, uint32_t nowSec);
+bool RecEvaluateSuspension(int32_t slot);
+// Court memory (Decision 3, as amended — priors raise the
+// odds AND the punishment): pure censuses and curves over the
+// docket. A prior = one of the person's OTHER cases already
+// decided against him (citation upheld, charge guilty in any
+// of its three states); pending and dismissed never count.
+// RecChargeCaseCountIn is Decision 1's census: the person's
+// charge cases (kind 1) on file, any state — citations never
+// qualify a booking.
+int32_t RecPriorCountIn(const RecCase* arr, int32_t cap,
+                        uint32_t seed);
+int32_t RecChargeCaseCountIn(const RecCase* arr, int32_t cap,
+                             uint32_t seed);
+int32_t CourtConvictPct(int32_t priors);    // 85 + 3/prior, cap 98
+int32_t CourtPunishMultPct(int32_t priors); // 100 + 10/prior, cap 200
 void RecSyncLog();
 int32_t RecEnsure(uint32_t seed, int32_t gender);
+// X-17b (extended scan, 2026-11-14): RecEnsure's eviction
+// decision as a pure scan (the boot battery's shape, like
+// VehRecFindIn): the least-recently-touched used record whose
+// seed carries no pending case (caseSeeds) and is not held by
+// a live persona (liveSeeds); when every case-free record is
+// live-held, the least-recently-touched case-free record
+// anyway, with tookLiveHeld set — a full store must not
+// deadlock a write, but the forced eviction is never silent
+// (RecEnsure logs it). -1 when every record carries a
+// pending case. Ties keep the first record in array order
+// (the shipped loop's strict-< discipline).
+int32_t RecEvictPickIn(const RecPerson* arr, int32_t cap,
+                       const uint32_t* caseSeeds,
+                       int32_t nCaseSeeds,
+                       const uint32_t* liveSeeds,
+                       int32_t nLiveSeeds, bool& tookLiveHeld);
+// X-17a (extended scan, 2026-11-14): the open computer
+// vehicle card's slot defence as a pure decision — the
+// record under the card's cached slot index is the card's
+// car only while it is used and still carries the plate the
+// card was opened on. The card read (CompVehRecord) applies
+// it, plus a live plate cross-check against the card's
+// vehicle handle.
+bool CompVehSlotOk(const VehRec& vr, const char* plate);
 uint32_t PlateHash(const char* s);
 int32_t VehRecFind(const char* plate);
+// G-D4 (2026-11-14): the model-aware find — a plate match
+// with a DIFFERENT model is a different vehicle and does
+// not match. A stored model of 0 (a record created before
+// its car's model was known) matches any model and is
+// completed by VehRecSlotFor; a query model of 0 degrades
+// to the plate-only find. VehRecFindIn is the pure scan
+// over a caller array (the boot battery's shape);
+// VehRecFind / VehRecFindFor wrap it over the live cache.
+int32_t VehRecFindIn(const VehRec* arr, int32_t cap,
+                     const char* plate, uint32_t model);
+int32_t VehRecFindFor(const char* plate, uint32_t model);
 int32_t VehRecSlotFor(const char* plate, uint32_t model);
 PersonaRec* RecLivePersona(uint32_t seed);
+// G-D1 owner binding (2026-11-14): the owner's gender, derived
+// from the owner persona itself — the live persona when the
+// owner seed is a live persona seed, else the durable record,
+// else the seed bit (the unbound plate-hash stranger, who has
+// no persona). Every owner-name consumer reads gender here.
+int32_t VehOwnerGender(const VehRec& r);
+// Bind a vehicle record's owner to a driver's persona (the
+// PC rule: driver is the owner, except stolen cars — a stolen
+// record, a BORROWED record, an already-bound record, and an
+// unready persona all refuse). migrateAlpr first moves an
+// ALPR-stamped wanted / licence state from the old owner
+// record onto the driver's record (and live persona), so no
+// flag is orphaned by the move; it runs only when the binding
+// actually changes the owner, so stolen and borrowed cars
+// keep the stranger's record untouched. The migration logs
+// once. False = no binding happened.
+bool VehRecBindSlotPersona(int32_t slot, PersonaRec* driver,
+                           bool migrateAlpr);
+// The vehicle form: the driver is whoever sits in the vehicle's
+// driver seat (never the player), bound through his EXISTING
+// ready persona — this helper never reserves a persona, so the
+// ALPR's wide scans cannot drain the 16-record pool.
+bool VehRecBindSlotVehicleDriver(int32_t slot, Vehicle veh,
+                                 bool migrateAlpr);
 bool RecFileCharge(uint32_t seed, int32_t chargeIdx);
 void RecCasesSave();

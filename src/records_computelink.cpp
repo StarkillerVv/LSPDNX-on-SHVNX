@@ -32,11 +32,25 @@ RecCase g_recCases[kRecCaseCap];
 uint32_t g_recTouchClock = 0;
 
 // Word layouts (each store is one SavedSettings<256> record):
-//   persons: w0 = count; slot i at w[1 + i*6]:
-//     {seed, gender | wanted<<8, license, suspMonths,
-//      timesStopped, touch}
+//   persons (layout v2, B7 2026-11-14): w0 = count; slot i at
+//     w[1 + i*6]:
+//     {seed, gender | wanted<<8 | arrests<<16,
+//      license | suspMonths<<8 | suspPrev<<24,
+//      suspExpirySec, timesStopped, touch}
+//     w[253] = kPersonsLayoutV2 (the in-band format marker);
+//     w[255] = the play clock (g_playClockSec). Words
+//     241..252 stay spare, zeroed as before.
+//   persons (legacy layout, everything saved before B7): the
+//     marker word is absent (the old pack zeroed every spare
+//     word), s[2] = license alone, s[3] = suspMonths, and a
+//     record carries no expiry stamp or restoration state —
+//     Unpack converts in place (expiry 0 = unstamped; the
+//     term is stamped lazily at first evaluation, suspPrev
+//     defaulting to Valid there). Existing saves load.
 //   docket:  w0 = count; slot i at w[1 + i*5]:
 //     {seed, kind<<16 | idx, fine, state, jail<<16 | susp}
+constexpr uint32_t kPersonsLayoutV2 = 0x4C58B707u; // "LX" + B7/07
+uint32_t g_playClockSec = 0;
 void RecPersonsPack(const RecPerson* arr, int32_t count,
                     uint32_t (&w)[256]) {
     for (auto& x : w) x = 0;
@@ -49,14 +63,23 @@ void RecPersonsPack(const RecPerson* arr, int32_t count,
         s[1] = uint32_t(arr[i].gender) |
                (uint32_t(arr[i].wanted) << 8) |
                (uint32_t(arr[i].arrests & 0xFF) << 16);
-        s[2] = uint32_t(arr[i].license);
-        s[3] = uint32_t(arr[i].suspMonths);
+        int32_t months = arr[i].suspMonths;
+        if (months < 0) months = 0;
+        if (months > 0xFFFF) months = 0xFFFF;
+        s[2] = uint32_t(arr[i].license & 0xFF) |
+               (uint32_t(months) << 8) |
+               (uint32_t(arr[i].suspPrev & 0xFF) << 24);
+        s[3] = arr[i].suspExpirySec;
         s[4] = uint32_t(arr[i].timesStopped);
         s[5] = arr[i].touch;
     }
+    w[253] = kPersonsLayoutV2;
+    w[255] = g_playClockSec;
 }
 int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr,
                          int32_t cap) {
+    const bool v2 = w[253] == kPersonsLayoutV2;
+    if (v2) g_playClockSec = w[255];
     int32_t count = int32_t(w[0]);
     if (count < 0) count = 0;
     if (count > cap) count = cap;
@@ -69,15 +92,54 @@ int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr,
         r.gender = int32_t(s[1] & 0xFFu) ? 1 : 0;
         r.wanted = int32_t((s[1] >> 8) & 0xFFu) ? 1 : 0;
         r.arrests = int32_t((s[1] >> 16) & 0xFFu);
-        // Validate the raw persisted word before narrowing to signed.
-        // A high-bit value must not pass as a negative enum.
-        r.license = s[2] <= 5u ? int32_t(s[2]) : 3;
-        r.suspMonths = int32_t(s[3]);
+        if (v2) {
+            // Validate the raw persisted fields before
+            // narrowing to signed. A high-bit value must not
+            // pass as a negative enum.
+            const uint32_t lic = s[2] & 0xFFu;
+            r.license = lic <= 5u ? int32_t(lic) : 3;
+            r.suspMonths = int32_t((s[2] >> 8) & 0xFFFFu);
+            const uint32_t prev = (s[2] >> 24) & 0xFFu;
+            r.suspPrev = prev <= 5u ? int32_t(prev) : 3;
+            r.suspExpirySec = s[3];
+        } else {
+            r.license = s[2] <= 5u ? int32_t(s[2]) : 3;
+            r.suspMonths = int32_t(s[3]);
+            r.suspPrev = 0;
+            r.suspExpirySec = 0; // unstamped — see the header
+        }
         r.timesStopped = int32_t(s[4]);
         r.touch = s[5];
         r.used = true;
     }
     return n;
+}
+// The play clock (Decision 2): played seconds accumulate from
+// the game timer, whose own behaviour is the "actually
+// playing" test — it freezes while the pause menu is up (the
+// Run loop never reaches this tick then), across loading and
+// through the MP transition, so none of those count. A delta
+// over one second is a seam (a load/teleport/session edge),
+// not play, and is dropped whole rather than clamped into
+// the count. The clock persists inside the persons words, so
+// it rides every persons save; the tick additionally saves
+// the persons store once per accumulated minute so a long
+// quiet session's play time is not lost on exit.
+void PlayClockTick() {
+    static int32_t s_lastTimer = -1;
+    static uint32_t s_ms = 0;
+    static uint32_t s_savedAtSec = 0;
+    const int32_t now = MISC::GET_GAME_TIMER();
+    if (s_lastTimer < 0) { s_lastTimer = now; return; }
+    int32_t d = now - s_lastTimer;
+    s_lastTimer = now;
+    if (d < 0 || d > 1000) d = 0;
+    s_ms += uint32_t(d);
+    while (s_ms >= 1000) { s_ms -= 1000; ++g_playClockSec; }
+    if (g_playClockSec - s_savedAtSec >= 60) {
+        s_savedAtSec = g_playClockSec;
+        RecPersonsSave();
+    }
 }
 void RecCasesPack(const RecCase* arr, int32_t count,
                   uint32_t (&w)[256]) {
@@ -153,10 +215,61 @@ void RecSyncLog() {
     }
     g_stationLogDirty = true;
 }
+bool RecSeedListed(const uint32_t* seeds, int32_t n,
+                   uint32_t seed) {
+    for (int32_t i = 0; i < n; ++i)
+        if (seeds[i] == seed) return true;
+    return false;
+}
+// X-17b: the eviction decision, pure (see records.h). Pass 1
+// never takes a record a live persona still holds; pass 2 is
+// the shipped rule alone (a full store must not deadlock a
+// write) and reports the forced live-held take so the caller
+// can log it.
+int32_t RecEvictPickIn(const RecPerson* arr, int32_t cap,
+                       const uint32_t* caseSeeds,
+                       int32_t nCaseSeeds,
+                       const uint32_t* liveSeeds,
+                       int32_t nLiveSeeds, bool& tookLiveHeld) {
+    tookLiveHeld = false;
+    int32_t slot = -1;
+    uint32_t oldest = 0xFFFFFFFFu;
+    for (int32_t i = 0; i < cap; ++i) {
+        if (!arr[i].used) continue;
+        if (RecSeedListed(caseSeeds, nCaseSeeds, arr[i].seed))
+            continue;
+        if (RecSeedListed(liveSeeds, nLiveSeeds, arr[i].seed))
+            continue;
+        if (arr[i].touch < oldest) {
+            oldest = arr[i].touch;
+            slot = i;
+        }
+    }
+    if (slot >= 0) return slot;
+    oldest = 0xFFFFFFFFu;
+    for (int32_t i = 0; i < cap; ++i) {
+        if (!arr[i].used) continue;
+        if (RecSeedListed(caseSeeds, nCaseSeeds, arr[i].seed))
+            continue;
+        if (arr[i].touch < oldest) {
+            oldest = arr[i].touch;
+            slot = i;
+        }
+    }
+    if (slot >= 0) tookLiveHeld = true;
+    return slot;
+}
+// X-17a: the open vehicle card's slot defence, pure (see
+// records.h).
+bool CompVehSlotOk(const VehRec& vr, const char* plate) {
+    return vr.used && plate[0] != '\0' && PlateEq(vr.plate, plate);
+}
 // Create-or-find the durable record for a seed. When the store
 // is full, the least-recently-touched record with NO pending
-// cases is evicted (its decided history goes with it); a store
-// full of open cases refuses, and filings fail clean.
+// cases is evicted (its decided history goes with it) — except
+// that a record a live persona still holds is skipped while
+// any other candidate exists (X-17b); a store full of open
+// cases refuses, and filings fail clean.
 int32_t RecEnsure(uint32_t seed, int32_t gender) {
     // G-06/07 Gate B (2026-10-28 gameplay audit): seed 0 is "no
     // seed" everywhere else in the records paths (RecFind,
@@ -175,13 +288,37 @@ int32_t RecEnsure(uint32_t seed, int32_t gender) {
     for (int32_t i = 0; i < kRecPersonCap; ++i)
         if (!g_recPersons[i].used) { slot = i; break; }
     if (slot < 0) {
-        uint32_t oldest = 0xFFFFFFFFu;
-        for (int32_t i = 0; i < kRecPersonCap; ++i) {
-            if (RecPendingFor(g_recPersons[i].seed) > 0) continue;
-            if (g_recPersons[i].touch < oldest) {
-                oldest = g_recPersons[i].touch;
-                slot = i;
-            }
+        // X-17b (extended scan, 2026-11-14): the shipped
+        // eviction never checked whether a live persona still
+        // holds the evicted record's seed — a long-session
+        // persona could outlive his durable record, and his
+        // later writes (the stop mirror above all) landed
+        // nowhere. The candidate sets are censused once, the
+        // decision itself is the pure RecEvictPickIn: pending
+        // cases lock a record (as shipped), a live-held seed
+        // skips it while any other candidate exists, and a
+        // forced live-held take — every case-free record held
+        // — is logged, never silent.
+        uint32_t caseSeeds[kRecCaseCap];
+        int32_t nCaseSeeds = 0;
+        for (const auto& c : g_recCases)
+            if (c.used && c.state == 0)
+                caseSeeds[nCaseSeeds++] = c.seed;
+        uint32_t liveSeeds[16];
+        int32_t nLiveSeeds = 0;
+        for (const auto& p : g_core.personas)
+            if (p.used && p.ready && p.seed != 0)
+                liveSeeds[nLiveSeeds++] = p.seed;
+        bool tookLiveHeld = false;
+        slot = RecEvictPickIn(g_recPersons, kRecPersonCap,
+                              caseSeeds, nCaseSeeds, liveSeeds,
+                              nLiveSeeds, tookLiveHeld);
+        if (slot >= 0 && tookLiveHeld) {
+            StrBuf line;
+            line.Add("rec evict: live-held seed=");
+            line.Num(int32_t(g_recPersons[slot].seed));
+            line.Add(" (store full)");
+            StopLogCp(line.buf);
         }
         if (slot < 0) return -1;
     }
@@ -228,6 +365,11 @@ void RecOverlayPersona(PersonaRec& p) {
         }
         return;
     }
+    // Decision 2: a term that ran out while this person was
+    // out of the world restores BEFORE the overlay copies the
+    // licence — the live persona is born with the licence as
+    // it stands now, never with a served suspension.
+    RecEvaluateSuspension(slot);
     const RecPerson& r = g_recPersons[slot];
     p.license = r.license;
     p.wanted = r.wanted;
@@ -237,8 +379,35 @@ void RecOverlayPersona(PersonaRec& p) {
 }
 void RecMirrorStops(const PersonaRec& p) {
     if (!p.ready || p.seed == 0) return;
-    const int32_t slot = RecFind(p.seed);
-    if (slot < 0) return;
+    int32_t slot = RecFind(p.seed);
+    if (slot < 0) {
+        // X-17c (extended scan, 2026-11-14): the shipped early
+        // return dropped the count silently whenever the
+        // durable record had been LRU-evicted between the stop
+        // and this mirror — the live persona outlives his
+        // record, and nothing said so. A write path ensures
+        // (the X-4 discipline the filings below have always
+        // followed): re-ensure from the live persona itself —
+        // his identity is the seed, byte-stable — seeded with
+        // his live licence/wanted exactly as a filing seeds a
+        // fresh record, then mirror. A store that refuses
+        // (wall-to-wall pending cases) logs the drop loudly;
+        // silent loss is the only forbidden outcome.
+        const int32_t made = RecEnsure(p.seed, p.gender);
+        if (made < 0) {
+            StrBuf line;
+            line.Add("rec mirror: stops dropped seed=");
+            line.Num(int32_t(p.seed));
+            line.Add(" (store full)");
+            StopLogCp(line.buf);
+            return;
+        }
+        RecPerson& r = g_recPersons[made];
+        r.license = p.license;
+        r.wanted = p.wanted;
+        RecPersonsSave();
+        slot = made;
+    }
     if (g_recPersons[slot].timesStopped == p.timesStopped) return;
     g_recPersons[slot].timesStopped = p.timesStopped;
     RecPersonsSave();
@@ -324,8 +493,10 @@ bool RecFileCharge(uint32_t seed, int32_t chargeIdx) {
 
 // ---------- court -------------------------------------------------------------
 // Processing resolves a case from its own data. Citations are
-// upheld (the fine stands). Charges roll a verdict — 85% guilty
-// (v1 choice; without the RNG probe the court reads the case as
+// upheld (the fine stands, prior-scaled). Charges roll a
+// verdict — 85% guilty at the anchor, raised by the person's
+// priors (Decision 3; v1 choice; without the RNG probe the
+// court reads the case as
 // proven, the mod's fail-closed habit) — then sentencing: the
 // fine rolls 25-100% of the pack's maximum, probation_chance can
 // commute the jail term, the jail term rolls inside the pack's
@@ -341,6 +512,8 @@ struct CourtResult {
     int32_t jail = 0;    // months; kRecLifeJail = life
     int32_t susp = 0;    // months
     bool revoked = false;
+    int32_t priors = 0;  // Decision 3: priors weighed in this
+                         // verdict (0 = the shipped flat form)
 };
 int32_t CompRnd(int32_t lo, int32_t hi) {
     if (hi <= lo) return lo;
@@ -353,24 +526,162 @@ bool CompRndPct(int32_t pct) {
     if (!g_sn.randomInt) return true; // probe-less: the roll lands
     return MISC::GET_RANDOM_INT_IN_RANGE(0, 100) < pct;
 }
+// ---------- licence-consequence expiry + court memory -----------------------
+// Decision 2's evaluation (pure decision first): a suspension
+// or revocation is a term in played time — licence 4 or 5 with
+// months on record and a stamped expiry at or before now has
+// been SERVED, and the licence reads as its pre-consequence
+// standing again.
+bool RecSuspExpiredAt(const RecPerson& r, uint32_t nowSec) {
+    return (r.license == 4 || r.license == 5) &&
+           r.suspMonths > 0 && r.suspExpirySec != 0 &&
+           nowSec >= r.suspExpirySec;
+}
+int32_t RecSuspRestoredLicense(const RecPerson& r) {
+    // The captured standing; a corrupt or self-referential
+    // value (a suspension restoring to a suspension) falls
+    // back to Valid.
+    return (r.suspPrev >= 0 && r.suspPrev <= 3) ? r.suspPrev : 3;
+}
+bool RecSuspEvaluate(RecPerson& r, uint32_t nowSec) {
+    if (r.license != 4 && r.license != 5) return false;
+    if (r.suspMonths <= 0) return false;
+    if (r.suspExpirySec == 0) {
+        // Unstamped term (a pre-B7 record, or one carried by
+        // the ALPR migration before B7): the term starts at
+        // its first evaluation, full length — the clock only
+        // exists from this build on. The restoration state is
+        // the legacy default (Valid): the record carries no
+        // earlier standing.
+        r.suspPrev = 3;
+        r.suspExpirySec =
+            nowSec + uint32_t(r.suspMonths) * kSuspMonthPlaySec;
+        return true;
+    }
+    if (!RecSuspExpiredAt(r, nowSec)) return false;
+    r.license = RecSuspRestoredLicense(r);
+    r.suspMonths = 0;
+    r.suspExpirySec = 0;
+    r.suspPrev = 0;
+    return true;
+}
+bool RecEvaluateSuspension(int32_t slot) {
+    if (slot < 0 || slot >= kRecPersonCap) return false;
+    RecPerson& r = g_recPersons[slot];
+    if (!r.used) return false;
+    const int32_t before = r.license;
+    if (!RecSuspEvaluate(r, g_playClockSec)) return false;
+    RecPersonsSave();
+    RecSyncLog();
+    // A restoration reaches the live persona too (the verdict
+    // writer's pattern: durable and live move together). A
+    // lazy stamp changes nothing the live side can see.
+    if (r.license != before)
+        if (PersonaRec* live = RecLivePersona(r.seed)) {
+            live->license = r.license;
+            g_core.dirty = true;
+        }
+    return true;
+}
+// Decision 3's prior census (pure): the person's decided-
+// against cases — citations upheld (state 1), charges guilty
+// (states 3/4/5). The case being processed is still pending
+// (state 0) when its verdict rolls, so it never counts
+// itself; dismissed (2) and pending (0) never count.
+int32_t RecPriorCountIn(const RecCase* arr, int32_t cap,
+                        uint32_t seed) {
+    if (seed == 0) return 0;
+    int32_t n = 0;
+    for (int32_t i = 0; i < cap; ++i) {
+        const RecCase& c = arr[i];
+        if (!c.used || c.seed != seed) continue;
+        if (c.state == 1 || c.state == 3 || c.state == 4 ||
+            c.state == 5)
+            ++n;
+    }
+    return n;
+}
+// Decision 1's census (pure): the person's charge cases on
+// file, any state — the docket's kind 1. Citations (kind 0)
+// are the traffic-ticket track and never qualify a booking.
+int32_t RecChargeCaseCountIn(const RecCase* arr, int32_t cap,
+                             uint32_t seed) {
+    if (seed == 0) return 0;
+    int32_t n = 0;
+    for (int32_t i = 0; i < cap; ++i)
+        if (arr[i].used && arr[i].seed == seed && arr[i].kind == 1)
+            ++n;
+    return n;
+}
+// Decision 3's curves (his picks, as amended): the shipped
+// anchors are the floor — a first offender (0 priors) keeps
+// the flat 85% conviction exactly, and the citation uphold
+// anchor is already 100%, so priors express there only
+// through the punishment multiplier. Each prior adds 3
+// conviction points (cap 98 — the court can always still
+// acquit) and 10% punishment (cap x2.00), applied at verdict
+// time to the rolled fine, jail term and licence term; the
+// tables' own base values never change.
+int32_t CourtConvictPct(int32_t priors) {
+    if (priors < 0) priors = 0;
+    const int32_t pct = kCourtGuiltyPct + 3 * priors;
+    return pct > 98 ? 98 : pct;
+}
+int32_t CourtPunishMultPct(int32_t priors) {
+    if (priors < 0) priors = 0;
+    const int32_t m = 100 + 10 * priors;
+    return m > 200 ? 200 : m;
+}
+// One consequence landing on a record (Decision 2's stacking
+// rule, the shipped overwrite semantics extended): the new
+// term REPLACES the running one — length and expiry restart
+// from this verdict — while the restoration standing is
+// preserved from before the FIRST active consequence, so a
+// second verdict mid-term cannot make the suspension restore
+// to "Suspended".
+void RecImposeLicenceConsequence(RecPerson& r, int32_t lic,
+                                 int32_t months,
+                                 uint32_t nowSec) {
+    if (!((r.license == 4 || r.license == 5) && r.suspMonths > 0))
+        r.suspPrev = r.license;
+    r.license = lic;
+    r.suspMonths = months;
+    r.suspExpirySec =
+        months > 0 ? nowSec + uint32_t(months) * kSuspMonthPlaySec
+                   : 0;
+}
+
 bool RecProcessCase(int32_t slot, CourtResult& out) {
     if (slot < 0 || slot >= kRecCaseCap) return false;
     RecCase& c = g_recCases[slot];
     if (!c.used || c.state != 0) return false;
     out = CourtResult{};
     out.ok = true;
+    // Court memory (Decision 3, as amended): the person's
+    // prior decided-against cases weigh on this verdict —
+    // the conviction roll and every punishment magnitude —
+    // while a first offender (0 priors) gets the shipped flat
+    // form exactly (85% / x1.00; the citation anchor is 100%
+    // already, so priors move only its fine).
+    const int32_t priors =
+        RecPriorCountIn(g_recCases, kRecCaseCap, c.seed);
+    out.priors = priors;
+    const int32_t mult = CourtPunishMultPct(priors);
     if (c.kind == 0) {
-        c.state = 1; // citation upheld — the fine stands
+        c.state = 1; // citation upheld — the fine stands,
+                     // scaled by the prior weight
         out.code = 0;
-        out.fine = c.fine;
+        out.fine = (c.fine * mult) / 100;
+        c.fine = out.fine;
     } else {
         const ClChargeDef& ch = kClCharges[c.idx];
-        if (!CompRndPct(kCourtGuiltyPct)) {
+        if (!CompRndPct(CourtConvictPct(priors))) {
             c.state = 2; // dismissed
             c.fine = 0;
             out.code = 1;
         } else {
             out.fine = (ch.fine * CompRnd(25, 100)) / 100;
+            out.fine = (out.fine * mult) / 100;
             c.fine = out.fine;
             if (CompRndPct(ch.probation)) {
                 c.state = 4; // probation commutes the jail term
@@ -382,30 +693,43 @@ bool RecProcessCase(int32_t slot, CourtResult& out) {
                 out.jail = kRecLifeJail;
             } else {
                 c.jail = CompRnd(ch.jailMin, ch.jailMax);
+                if (c.jail > 0) c.jail = (c.jail * mult) / 100;
                 out.jail = c.jail;
                 if (c.jail > 0) { c.state = 5; out.code = 4; }
                 else { c.state = 3; out.code = 2; }
             }
-            // Traffic charges: the license pays too.
+            // Traffic charges: the license pays too — as a
+            // TERM in played time now (Decision 2): both the
+            // suspension and the revocation carry the charge's
+            // rolled term (prior-scaled), stamped against the
+            // play clock by RecImposeLicenceConsequence; at
+            // expiry the licence restores to its standing
+            // before the consequence.
             if (ch.suspChance >= 0) {
                 const int32_t pslot = RecFind(c.seed);
                 if (CompRndPct(ch.revokeChance)) {
                     out.revoked = true;
-                    if (pslot >= 0) {
-                        g_recPersons[pslot].license = 5;
-                        g_recPersons[pslot].suspMonths = 0;
-                    }
+                    out.susp =
+                        (CompRnd(ch.suspMin, ch.suspMax) * mult) /
+                        100;
+                    c.susp = out.susp;
+                    if (pslot >= 0)
+                        RecImposeLicenceConsequence(
+                            g_recPersons[pslot], 5, out.susp,
+                            g_playClockSec);
                     if (PersonaRec* live = RecLivePersona(c.seed)) {
                         live->license = 5;
                         g_core.dirty = true;
                     }
                 } else if (CompRndPct(ch.suspChance)) {
-                    out.susp = CompRnd(ch.suspMin, ch.suspMax);
+                    out.susp =
+                        (CompRnd(ch.suspMin, ch.suspMax) * mult) /
+                        100;
                     c.susp = out.susp;
-                    if (pslot >= 0) {
-                        g_recPersons[pslot].license = 4;
-                        g_recPersons[pslot].suspMonths = out.susp;
-                    }
+                    if (pslot >= 0)
+                        RecImposeLicenceConsequence(
+                            g_recPersons[pslot], 4, out.susp,
+                            g_playClockSec);
                     if (PersonaRec* live = RecLivePersona(c.seed)) {
                         live->license = 4;
                         g_core.dirty = true;
@@ -415,10 +739,71 @@ bool RecProcessCase(int32_t slot, CourtResult& out) {
             }
         }
     }
+    {
+        StrBuf line;
+        line.Add("court: verdict seed=");
+        line.Num(int32_t(c.seed));
+        line.Add(" priors=");
+        line.Num(priors);
+        line.Add(" code=");
+        line.Num(out.code);
+        StopLogCp(line.buf);
+    }
     PushEvent(LxApi::EV_COURT, out.code, int32_t(c.seed));
     RecCasesSave();
     RecSyncLog();
     return true;
+}
+// ---------- G-D1 owner binding: the pure decisions ---------------------------
+// The two decisions inside the driver-is-the-owner binding,
+// kept pure (plain structs in, plain structs out — no stores,
+// no natives) so the boot battery can pin them inside
+// RecordsSelfTest below. The live binding that applies them
+// (VehRecBindSlotPersona) sits with the vehicle records.
+// Apply a driver binding to a vehicle record: a stolen record
+// keeps the plate-hash stranger (owner != driver IS the stolen
+// tell), a borrowed record keeps him too (he IS the true
+// owner — the driver really is just borrowing the car), a
+// bound record never rebinds to a later driver, and a
+// seedless driver binds nothing. True when the record changed.
+bool VehRecApplyDriverOwner(VehRec& r, uint32_t driverSeed) {
+    if (r.stolen || r.borrowed || r.ownerDriverBound ||
+        driverSeed == 0)
+        return false;
+    const bool changed = r.ownerSeed != driverSeed;
+    r.ownerSeed = driverSeed;
+    r.ownerDriverBound = true;
+    return changed;
+}
+// Transfer the ALPR-stamped state off the old owner record
+// onto the driver's: the flag names WHICH state was stamped —
+// flag 6 stamped wanted; flags 7-10 stamped the licence (with
+// its suspension months when the state is Suspended, cleared
+// otherwise). The unstamped field is never touched: the old
+// record's other field is a RecEnsure default, not evidence.
+// True when the driver's record changed.
+bool VehOwnerApplyAlprState(RecPerson& to, const RecPerson& from,
+                            int32_t alprFlag) {
+    if (alprFlag == 6) {
+        if (to.wanted == from.wanted) return false;
+        to.wanted = from.wanted;
+        return true;
+    }
+    if (alprFlag >= 7 && alprFlag <= 10) {
+        const int32_t susp = from.license == 4 ? from.suspMonths : 0;
+        if (to.license == from.license && to.suspMonths == susp)
+            return false;
+        to.license = from.license;
+        to.suspMonths = susp;
+        // Decision 2: the licence's term travels with it — the
+        // stamped expiry and the restoration standing move to
+        // the bound record whole, so the migrated suspension
+        // ends on its own clock, not a fresh lazy stamp.
+        to.suspPrev = from.suspPrev;
+        to.suspExpirySec = from.license == 4 ? from.suspExpirySec : 0;
+        return true;
+    }
+    return false;
 }
 // The store roundtrip check (self-test stage 3): synthetic
 // records through the same pack/unpack pair the stores use —
@@ -428,9 +813,11 @@ bool RecordsSelfTest() {
     RecPerson pin[3];
     pin[0].used = true; pin[0].seed = 123456u; pin[0].gender = 1;
     pin[0].wanted = 1; pin[0].license = 5; pin[0].suspMonths = 7;
+    pin[0].suspPrev = 2; pin[0].suspExpirySec = 123456u;
     pin[0].timesStopped = 9; pin[0].touch = 42; pin[0].arrests = 3;
     pin[1].used = true; pin[1].seed = 77u; pin[1].gender = 0;
     pin[1].wanted = 0; pin[1].license = 4; pin[1].suspMonths = 24;
+    pin[1].suspPrev = 3; pin[1].suspExpirySec = 999999u;
     pin[1].timesStopped = 1; pin[1].touch = 43; pin[1].arrests = 0;
     pin[2].used = true; pin[2].seed = 999999u; pin[2].license = 3;
     uint32_t w[256]{};
@@ -444,6 +831,8 @@ bool RecordsSelfTest() {
             pout[i].wanted != pin[i].wanted ||
             pout[i].license != pin[i].license ||
             pout[i].suspMonths != pin[i].suspMonths ||
+            pout[i].suspPrev != pin[i].suspPrev ||
+            pout[i].suspExpirySec != pin[i].suspExpirySec ||
             pout[i].timesStopped != pin[i].timesStopped ||
             pout[i].arrests != pin[i].arrests ||
             pout[i].touch != pin[i].touch)
@@ -469,6 +858,378 @@ bool RecordsSelfTest() {
             cout[i].state != cin[i].state ||
             cout[i].jail != cin[i].jail ||
             cout[i].susp != cin[i].susp)
+            return false;
+    }
+    // G-D1 owner binding, the pure decisions: a normal record
+    // binds to its driver and then never rebinds to a second
+    // driver; a stolen record keeps the plate stranger, and a
+    // borrowed record keeps him too (he is the true owner);
+    // the ALPR migration moves exactly the stamped field
+    // (wanted for flag 6, the licence — with its suspension
+    // months — for flags 7-10) and leaves the other field
+    // alone.
+    {
+        VehRec vr;
+        vr.used = true;
+        vr.ownerSeed = 424242u;
+        if (!VehRecApplyDriverOwner(vr, 777u)) return false;
+        if (vr.ownerSeed != 777u || !vr.ownerDriverBound)
+            return false;
+        if (VehRecApplyDriverOwner(vr, 888u)) return false;
+        if (vr.ownerSeed != 777u) return false;
+        VehRec vs;
+        vs.used = true;
+        vs.ownerSeed = 424242u;
+        vs.stolen = true;
+        if (VehRecApplyDriverOwner(vs, 777u)) return false;
+        if (vs.ownerSeed != 424242u || vs.ownerDriverBound)
+            return false;
+        VehRec vb;
+        vb.used = true;
+        vb.ownerSeed = 424242u;
+        vb.borrowed = true;
+        if (VehRecApplyDriverOwner(vb, 777u)) return false;
+        if (vb.ownerSeed != 424242u || vb.ownerDriverBound)
+            return false;
+        RecPerson drv, own;
+        drv.wanted = 0; drv.license = 3; drv.suspMonths = 0;
+        own.wanted = 1; own.license = 3; own.suspMonths = 0;
+        if (!VehOwnerApplyAlprState(drv, own, 6)) return false;
+        if (drv.wanted != 1 || drv.license != 3) return false;
+        RecPerson drv2, own2;
+        drv2.wanted = 1; drv2.license = 3; drv2.suspMonths = 0;
+        own2.wanted = 0; own2.license = 4; own2.suspMonths = 12;
+        if (!VehOwnerApplyAlprState(drv2, own2, 9)) return false;
+        if (drv2.license != 4 || drv2.suspMonths != 12 ||
+            drv2.wanted != 1)
+            return false;
+        RecPerson drv3, own3;
+        drv3.wanted = 0; drv3.license = 3;
+        own3.wanted = 0; own3.license = 1;
+        if (!VehOwnerApplyAlprState(drv3, own3, 7)) return false;
+        if (drv3.license != 1 || drv3.wanted != 0) return false;
+        if (VehOwnerApplyAlprState(drv3, own3, 5)) return false;
+    }
+    // G-D2 (2026-11-14): the seed mix is deterministic, and
+    // the counter term separates peds of the same model first
+    // seen at the same spot — the car-occupants case that
+    // used to merge identities. Model and position terms
+    // separate too, and the mix never yields the no-persona
+    // seed 0 (the all-zero corner included).
+    {
+        const uint32_t pm = PersonaSeedMix(4242u, 0x12345678u, 7u);
+        if (pm == 0) return false;
+        if (PersonaSeedMix(4242u, 0x12345678u, 7u) != pm)
+            return false;
+        if (PersonaSeedMix(4242u, 0x12345678u, 8u) == pm)
+            return false;
+        if (PersonaSeedMix(4242u, 0x87654321u, 7u) == pm)
+            return false;
+        if (PersonaSeedMix(4243u, 0x12345678u, 7u) == pm)
+            return false;
+        if (PersonaSeedMix(0u, 0u, 0u) == 0) return false;
+        uint32_t seen[32];
+        for (uint32_t c = 0; c < 32u; ++c) {
+            seen[c] = PersonaSeedMix(9000u, 0x0BADF00Du, c + 1u);
+            if (seen[c] == 0) return false;
+            for (uint32_t j = 0; j < c; ++j)
+                if (seen[c] == seen[j]) return false;
+        }
+    }
+    // G-D4 (2026-11-14): the plate + model scan — same plate
+    // and same model is the same car; same plate, different
+    // model is a different car (no match, so VehRecSlotFor
+    // creates its own record); a stored model of 0 completes
+    // against any model; a query model of 0 is the plate-only
+    // question; unused records never match.
+    {
+        VehRec va[4];
+        for (int32_t i = 0; i < 4; ++i) va[i] = VehRec{};
+        auto setPlate = [](VehRec& r, const char* p) {
+            int32_t i = 0;
+            while (p[i] && i < 15) { r.plate[i] = p[i]; ++i; }
+            r.plate[i] = '\0';
+        };
+        va[0].used = true; setPlate(va[0], "AAA 111");
+        va[0].model = 1111u; va[0].ownerSeed = 111u;
+        va[1].used = true; setPlate(va[1], "AAA 111");
+        va[1].model = 2222u; va[1].ownerSeed = 222u;
+        va[2].used = true; setPlate(va[2], "BBB 222");
+        va[2].model = 0u;
+        setPlate(va[3], "AAA 111"); va[3].model = 3333u; // unused
+        if (VehRecFindIn(va, 4, "AAA 111", 1111u) != 0)
+            return false;
+        if (VehRecFindIn(va, 4, "AAA 111", 2222u) != 1)
+            return false;
+        if (VehRecFindIn(va, 4, "AAA 111", 3333u) != -1)
+            return false;
+        if (VehRecFindIn(va, 4, "AAA 111", 0u) != 0)
+            return false;
+        if (VehRecFindIn(va, 4, "BBB 222", 9999u) != 2)
+            return false;
+        if (VehRecFindIn(va, 4, "CCC 333", 1u) != -1)
+            return false;
+    }
+    // X-6 (extended scan, 2026-11-14): the contraband
+    // derivation — deterministic, seed 0 carries nothing,
+    // values stay inside the two category bits, and the rate
+    // over a raw seed sweep sits in a loose band around the
+    // carry class's 1-in-8 (the mixed seeds generation feeds
+    // it are ~uniform, like this sweep).
+    {
+        if (PersonaSeedContraband(0u) != 0) return false;
+        int32_t carriers = 0;
+        for (uint32_t sd = 1; sd <= 800u; ++sd) {
+            const uint32_t cb = PersonaSeedContraband(sd);
+            if (cb & ~3u) return false;
+            if (PersonaSeedContraband(sd) != cb) return false;
+            if (cb) ++carriers;
+        }
+        if (carriers < 60 || carriers > 140) return false;
+    }
+    // X-1 (extended scan, 2026-11-14): the impairment
+    // derivation's bracket edges — sober below 70, the
+    // under band 3..7 across [70,85), the over band 8..15
+    // from 85, and the drug draw's 20% edge.
+    {
+        int32_t bac = -1, drugs = -1;
+        PersonaImpairFromRolls(69, 7, 4, 0, bac, drugs);
+        if (bac != 0 || drugs != 1) return false;
+        PersonaImpairFromRolls(70, 7, 0, 19, bac, drugs);
+        if (bac != 3 || drugs != 1) return false;
+        PersonaImpairFromRolls(84, 7, 4, 20, bac, drugs);
+        if (bac != 7 || drugs != 0) return false;
+        PersonaImpairFromRolls(85, 0, 4, 99, bac, drugs);
+        if (bac != 8 || drugs != 0) return false;
+        PersonaImpairFromRolls(99, 7, 4, 0, bac, drugs);
+        if (bac != 15 || drugs != 1) return false;
+        PersonaImpairFromRolls(0, 0, 0, 20, bac, drugs);
+        if (bac != 0 || drugs != 0) return false;
+    }
+    // Fail-to-provide gate (Traffic Policer's ini 15%): the
+    // draw's edge sits exactly at 15.
+    {
+        if (!PersonaImpairRefuses(0)) return false;
+        if (!PersonaImpairRefuses(14)) return false;
+        if (PersonaImpairRefuses(15)) return false;
+        if (PersonaImpairRefuses(99)) return false;
+    }
+    // X-14 (callouts B-2): the Open Carry trait gate — the
+    // pair the callout verb reads. Seed 5: carries (5 % 8)
+    // and licensed (5 % 11 != 0). Seed 77: carries
+    // (77 % 8 == 5) and UNLICENSED (77 % 11 == 0 — the
+    // wanted residue; the records-hit population). Seed 6:
+    // no carry trait at all. Seed 0: no persona, no traits.
+    {
+        if (!PersonaSeedCarries(5u)) return false;
+        if (!PersonaSeedFirearmLicensed(5u)) return false;
+        if (!PersonaSeedCarries(77u)) return false;
+        if (PersonaSeedFirearmLicensed(77u)) return false;
+        if (PersonaSeedCarries(6u)) return false;
+        if (PersonaSeedFirearmLicensed(6u)) return false;
+        if (PersonaSeedCarries(0u)) return false;
+        if (PersonaSeedFirearmLicensed(0u)) return false;
+    }
+    // X-17b (extended scan, 2026-11-14): the eviction
+    // decision — a case-locked record is never taken, a
+    // live-held record is skipped while any other candidate
+    // exists, the forced take (every case-free record
+    // live-held) still lands on the least-recently-touched
+    // case-free record and flags itself, and a wall of
+    // pending cases refuses outright. Ties keep array order.
+    {
+        RecPerson ea[4];
+        for (int32_t i = 0; i < 4; ++i) ea[i] = RecPerson{};
+        ea[0].used = true; ea[0].seed = 101u; ea[0].touch = 5;
+        ea[1].used = true; ea[1].seed = 102u; ea[1].touch = 3;
+        ea[2].used = true; ea[2].seed = 103u; ea[2].touch = 1;
+        ea[3].used = true; ea[3].seed = 104u; ea[3].touch = 3;
+        const uint32_t caseSeeds[1] = {102u};
+        const uint32_t liveSeeds[1] = {103u};
+        bool forced = true;
+        // 103 is the true LRU but live-held, 102 ties next
+        // but is case-locked: the pick falls to 104 (touch 3,
+        // ahead of 101's 5) — neither defence is decorative.
+        if (RecEvictPickIn(ea, 4, caseSeeds, 1, liveSeeds, 1,
+                           forced) != 3)
+            return false;
+        if (forced) return false;
+        const uint32_t liveAll[3] = {101u, 103u, 104u};
+        // Every case-free record live-held: the forced take
+        // lands on the case-free LRU (103, touch 1) and flags
+        // itself.
+        if (RecEvictPickIn(ea, 4, caseSeeds, 1, liveAll, 3,
+                           forced) != 2)
+            return false;
+        if (!forced) return false;
+        const uint32_t caseAll[4] = {101u, 102u, 103u, 104u};
+        if (RecEvictPickIn(ea, 4, caseAll, 4, liveSeeds, 1,
+                           forced) != -1)
+            return false;
+        // Tie-break: 103 locked away, 102 and 104 tie at
+        // touch 3 — the first in array order wins (the
+        // shipped strict-< discipline).
+        const uint32_t case103[1] = {103u};
+        if (RecEvictPickIn(ea, 4, case103, 1, liveSeeds, 0,
+                           forced) != 1)
+            return false;
+        if (forced) return false;
+    }
+    // X-17a (extended scan, 2026-11-14): the open vehicle
+    // card's slot defence — the record under the cached slot
+    // is the card's car only while used and still carrying
+    // the plate the card opened on; a recycled slot (another
+    // plate) and an empty selection both refuse.
+    {
+        VehRec cv;
+        cv.used = true;
+        int32_t i = 0;
+        const char* cp = "AAA 111";
+        while (cp[i] && i < 15) { cv.plate[i] = cp[i]; ++i; }
+        cv.plate[i] = '\0';
+        if (!CompVehSlotOk(cv, "AAA 111")) return false;
+        if (CompVehSlotOk(cv, "BBB 222")) return false;
+        if (CompVehSlotOk(cv, "")) return false;
+        cv.used = false;
+        if (CompVehSlotOk(cv, "AAA 111")) return false;
+    }
+    // B7 (2026-11-14) — Decision 2's format migration: a
+    // legacy persons payload (no v2 marker; license alone in
+    // s[2], months alone in s[3]) unpacks to the same record
+    // with no stamp and no restoration state.
+    {
+        uint32_t lw[256]{};
+        lw[0] = 1;
+        uint32_t* s = &lw[1];
+        s[0] = 555u; s[1] = 0; s[2] = 4u; s[3] = 18u;
+        s[4] = 2u; s[5] = 9u;
+        RecPerson lout[kRecPersonCap];
+        if (RecPersonsUnpack(lw, lout, kRecPersonCap) != 1)
+            return false;
+        if (lout[0].seed != 555u || lout[0].license != 4 ||
+            lout[0].suspMonths != 18 || lout[0].suspPrev != 0 ||
+            lout[0].suspExpirySec != 0 ||
+            lout[0].timesStopped != 2)
+            return false;
+    }
+    // B7 — Decision 2's evaluation: a stamped term restores
+    // at its expiry second (not before) to the captured
+    // standing; an unstamped term is stamped at first
+    // evaluation with the legacy default standing; inert
+    // shapes (no suspension state, no months) never change.
+    {
+        RecPerson r;
+        r.used = true; r.seed = 42u; r.license = 4;
+        r.suspMonths = 12; r.suspPrev = 2;
+        r.suspExpirySec = 7200u;
+        if (RecSuspExpiredAt(r, 7199u)) return false;
+        if (!RecSuspExpiredAt(r, 7200u)) return false;
+        if (RecSuspEvaluate(r, 7199u)) return false;
+        if (r.license != 4 || r.suspMonths != 12) return false;
+        if (!RecSuspEvaluate(r, 7200u)) return false;
+        if (r.license != 2 || r.suspMonths != 0 ||
+            r.suspExpirySec != 0)
+            return false;
+        RecPerson u;
+        u.used = true; u.seed = 43u; u.license = 5;
+        u.suspMonths = 24; u.suspPrev = 0; u.suspExpirySec = 0;
+        if (!RecSuspEvaluate(u, 1000u)) return false;
+        if (u.license != 5 || u.suspPrev != 3 ||
+            u.suspExpirySec != 1000u + 24u * kSuspMonthPlaySec)
+            return false;
+        if (!RecSuspEvaluate(u, 1000u + 24u * kSuspMonthPlaySec))
+            return false;
+        if (u.license != 3 || u.suspMonths != 0) return false;
+        RecPerson inert;
+        inert.used = true; inert.seed = 44u; inert.license = 3;
+        inert.suspMonths = 12; inert.suspExpirySec = 1u;
+        if (RecSuspEvaluate(inert, 999999u)) return false;
+        RecPerson nomonths;
+        nomonths.used = true; nomonths.seed = 45u;
+        nomonths.license = 4; nomonths.suspMonths = 0;
+        nomonths.suspExpirySec = 1u;
+        if (RecSuspEvaluate(nomonths, 999999u)) return false;
+        // Stacking: a second consequence mid-term replaces
+        // the term but keeps the first standing.
+        RecPerson st;
+        st.used = true; st.seed = 46u; st.license = 3;
+        RecImposeLicenceConsequence(st, 4, 12, 0u);
+        if (st.suspPrev != 3 || st.suspExpirySec != 7200u)
+            return false;
+        RecImposeLicenceConsequence(st, 5, 24, 100u);
+        if (st.license != 5 || st.suspPrev != 3 ||
+            st.suspExpirySec != 100u + 14400u)
+            return false;
+        if (!RecSuspEvaluate(st, 100u + 14400u)) return false;
+        if (st.license != 3) return false;
+    }
+    // B7 — Decisions 1 + 3 censuses and curves: priors count
+    // decided-against cases only; the booking census counts
+    // charge cases only; the curves hold their anchors at 0
+    // priors and their caps at the top.
+    {
+        RecCase ca[6];
+        ca[0].used = true; ca[0].seed = 700u; ca[0].kind = 0;
+        ca[0].state = 1; // citation upheld — a prior
+        ca[1].used = true; ca[1].seed = 700u; ca[1].kind = 1;
+        ca[1].state = 2; // charge dismissed — not a prior
+        ca[2].used = true; ca[2].seed = 700u; ca[2].kind = 1;
+        ca[2].state = 5; // charge guilty — a prior
+        ca[3].used = true; ca[3].seed = 700u; ca[3].kind = 1;
+        ca[3].state = 0; // charge pending — not a prior,
+                         // but a filed charge case
+        ca[4].used = true; ca[4].seed = 701u; ca[4].kind = 1;
+        ca[4].state = 3; // another person's guilty charge
+        ca[5].used = true; ca[5].seed = 700u; ca[5].kind = 0;
+        ca[5].state = 0; // citation pending — neither
+        if (RecPriorCountIn(ca, 6, 700u) != 2) return false;
+        if (RecPriorCountIn(ca, 6, 701u) != 1) return false;
+        if (RecPriorCountIn(ca, 6, 702u) != 0) return false;
+        if (RecPriorCountIn(ca, 6, 0u) != 0) return false;
+        if (RecChargeCaseCountIn(ca, 6, 700u) != 3)
+            return false;
+        if (RecChargeCaseCountIn(ca, 6, 701u) != 1)
+            return false;
+        if (RecChargeCaseCountIn(ca, 6, 702u) != 0)
+            return false;
+        if (CourtConvictPct(0) != 85) return false;
+        if (CourtConvictPct(1) != 88) return false;
+        if (CourtConvictPct(4) != 97) return false;
+        if (CourtConvictPct(5) != 98) return false;
+        if (CourtConvictPct(40) != 98) return false;
+        if (CourtPunishMultPct(0) != 100) return false;
+        if (CourtPunishMultPct(1) != 110) return false;
+        if (CourtPunishMultPct(10) != 200) return false;
+        if (CourtPunishMultPct(11) != 200) return false;
+    }
+    // B7 — Decision 6: the revoke spike is gone. The Hit and
+    // Run (Victim Injured) row carries the modal revoke rate
+    // of its own class (traffic felonies, derived from the
+    // table itself here), and no charge in the table carries
+    // a revoke chance above 100.
+    {
+        int32_t counts[512];
+        for (auto& x : counts) x = 0;
+        int32_t target = -1;
+        for (int32_t i = 0; i < kClChargeCount; ++i) {
+            const ClChargeDef& ch = kClCharges[i];
+            if (ch.revokeChance < 0 || ch.revokeChance > 100)
+                return false;
+            const char* want = "(F)Hit and Run (Victim Injured)";
+            const char* nm = ch.name;
+            int32_t k = 0;
+            while (want[k] && nm[k] == want[k]) ++k;
+            if (want[k] == '\0' && nm[k] == '\0') target = i;
+            if (nm[1] == 'F' && ch.suspChance >= 0 &&
+                ch.revokeChance >= 0 && ch.revokeChance < 512)
+                counts[ch.revokeChance]++;
+        }
+        if (target < 0) return false;
+        int32_t modal = 0;
+        for (int32_t v = 1; v < 512; ++v)
+            if (counts[v] > counts[modal]) modal = v;
+        if (modal != 100) return false;
+        if (kClCharges[target].revokeChance != modal)
             return false;
     }
     return true;
@@ -504,7 +1265,7 @@ void RecDob(uint32_t seed, int32_t& d, int32_t& m, int32_t& y) {
 // roll — a normal carrier ALWAYS has a valid licence, and the
 // unlicensed carrier is the persona's criminal side, read off
 // the SAME residue that stamps generation's wanted flag
-// (duty.cpp: (h % 11) == 0). Illegal carry therefore exists
+// (duty.cpp: (seed % 11) == 0). Illegal carry therefore exists
 // only inside the can-be-wanted population, by construction.
 constexpr uint32_t kPersonaCarryMod = 8;     // 1 persona in 8
 constexpr uint32_t kPersonaCarryResidue = 5; // carries
@@ -515,8 +1276,78 @@ bool PersonaSeedCarries(uint32_t seed) {
 bool PersonaSeedFirearmLicensed(uint32_t seed) {
     return PersonaSeedCarries(seed) && seed % kPersonaWantedMod != 0;
 }
+// Contraband (extended scan X-6, 2026-11-14): the Questions
+// page always read PersonaRec.contraband as a pre-existing
+// truth, but generation never derived it and its only writer
+// was the generic API field handler — the over-denial branch
+// was dead for every ambient driver, and the search rolls
+// derived from nothing. Now derived in the same idiom as the
+// firearm traits above: the p-files give no contraband rate
+// (PC's per-ped list is decomp-proven, its rate is not), so
+// the rate is the firearm-carry rate's class — 1 persona in
+// 8 — on a DIFFERENT residue than carry's, so the two traits
+// are independent dice. The value is a category bitmask
+// (api.h PF_CONTRABAND): bit 0 = drugs, bit 1 = illicit
+// goods; a carrier holds one category, sometimes both (the
+// second bit reads a higher residue, 1-in-4 of carriers).
+constexpr uint32_t kPersonaContrabandMod = 8;     // 1 in 8
+constexpr uint32_t kPersonaContrabandResidue = 3;  // carries it
+uint32_t PersonaSeedContraband(uint32_t seed) {
+    if (seed == 0 ||
+        seed % kPersonaContrabandMod != kPersonaContrabandResidue)
+        return 0;
+    uint32_t bits = 1u << ((seed / kPersonaContrabandMod) % 2u);
+    if ((seed / 64u) % 4u == 0u)
+        bits |= 1u << (1u - ((seed / kPersonaContrabandMod) % 2u));
+    return bits;
+}
+// G-D2 (2026-11-14, the derivation sweep's serious one):
+// identity used to be POSITIONAL — GeneratePersona seeded a
+// ped from |round(x) + round(y)| of where he stood when first
+// ensured, so the occupants of one car landed on equal or
+// neighbouring seeds: the same surname in ~98% of pairs (the
+// surname reads (seed/100) % 100), near-identical DOBs, and
+// on an exact collision two different peds MERGED into one
+// seed-keyed records identity (RecLivePersona returns the
+// first match — court outcomes landed on the wrong twin).
+// PC generates a random Persona per ped and stores it per
+// ped. The mix keeps generation deterministic and seed-shaped
+// — every consumer (name, DOB, the owner-gender bit, licence,
+// the firearm traits above) already reads a full-range
+// uint32 seed, and the ALPR plate-hash owner seeds already
+// live in the same stores at full range — while making the
+// seed per-PERSON:
+//   seed = Finalize(posSum ^ model*K1 ^ counter*K2)
+// posSum keeps a weak place flavour; the ped's model hash
+// separates different people standing together; the session
+// generation counter (GeneratePersona's, incremented once
+// per generation and never reused within the session)
+// separates even two peds of the SAME model at the SAME
+// spot: distinct counters give distinct pre-finalizer values
+// (multiplication by the odd K2 is a bijection on uint32),
+// and the finalizer is itself a bijection (xorshift steps
+// and odd multipliers are each invertible), so distinct
+// inputs can never collide into one seed. The residue
+// derivations downstream (% 5 / % 9 / % 11 for licence and
+// wanted, % 8 / % 11 for the firearm traits, % 100 /
+// % 100 / % 50 / % 12 / % 28 for name and DOB) read
+// ~uniform residues off the mixed seed, so every shipped
+// rate is preserved. A zero result is remapped: seed 0
+// means "no persona" to the consumers.
+uint32_t PersonaSeedMix(uint32_t posSum, uint32_t model,
+                        uint32_t counter) {
+    uint32_t x = posSum ^ (model * 0x9E3779B1u) ^
+                 (counter * 0x85EBCA6Bu);
+    x ^= x >> 16;
+    x *= 0x85EBCA6Bu;
+    x ^= x >> 13;
+    x *= 0xC2B2AE35u;
+    x ^= x >> 16;
+    if (x == 0) x = 0x9E3779B9u;
+    return x;
+}
 
-// ---------- vehicle records (session cache, keyed by plate) -----------------
+// ---------- vehicle records (session cache, keyed by plate + model) -------
 // One generator, two readers: Request ID rolls the stop car's
 // record into this cache (RecVehiclePublish) or adopts the
 // cached truth (RecVehicleAdopt); a computer-first lookup fills
@@ -561,11 +1392,32 @@ bool VehPlateOf(Vehicle veh, char* out, int32_t cap) {
     out[i] = '\0';
     return i > 0;
 }
-int32_t VehRecFind(const char* plate) {
-    for (int32_t i = 0; i < kVehRecCap; ++i)
-        if (g_vehRecs[i].used && PlateEq(g_vehRecs[i].plate, plate))
+// G-D4 (2026-11-14): the cache key is plate AND model. The
+// shipped find matched the plate alone and VehRecSlotFor
+// silently overwrote the stored model on a repeat consult,
+// so a recycled plate made a different car inherit the
+// first car's owner / stolen / ALPR state. The scan below
+// is pure (array in, index out) for the boot battery: a
+// record matches when the plate matches AND the models
+// agree — where a stored model of 0 (created before the
+// car's model was known) agrees with any model, and a
+// query model of 0 asks the plate-only question.
+int32_t VehRecFindIn(const VehRec* arr, int32_t cap,
+                     const char* plate, uint32_t model) {
+    for (int32_t i = 0; i < cap; ++i) {
+        if (!arr[i].used || !PlateEq(arr[i].plate, plate))
+            continue;
+        if (model == 0 || arr[i].model == 0 ||
+            arr[i].model == model)
             return i;
+    }
     return -1;
+}
+int32_t VehRecFind(const char* plate) {
+    return VehRecFindIn(g_vehRecs, kVehRecCap, plate, 0);
+}
+int32_t VehRecFindFor(const char* plate, uint32_t model) {
+    return VehRecFindIn(g_vehRecs, kVehRecCap, plate, model);
 }
 void VehRecFillDeterministic(VehRec& r) {
     const uint32_t h = PlateHash(r.plate);
@@ -573,11 +1425,34 @@ void VehRecFillDeterministic(VehRec& r) {
     r.insValid = (h % 100u) >= 15u;
     r.regValid = ((h / 100u) % 100u) >= 10u;
     r.stolen = ((h / 10000u) % 25u) == 0u;
+    // Borrowed (his amendment, 2026-11-14): the same 1-in-25
+    // rarity on a DIFFERENT slice of the same hash — the
+    // quotient two digits higher (h/1000000 vs the stolen
+    // roll's h/10000). Because 100 % 25 == 0, the stolen
+    // residue is fixed by the hash's lower digit groups and
+    // this one by the higher quotient, so the two rolls read
+    // different parts of the hash and land independently.
+    // Stolen wins a double hit: a stolen car is stolen, not
+    // merely borrowed.
+    r.borrowed = !r.stolen && ((h / 1000000u) % 25u) == 0u;
 }
 int32_t VehRecSlotFor(const char* plate, uint32_t model) {
-    int32_t slot = VehRecFind(plate);
+    // G-D4: resolve THIS car — same plate + same model is
+    // the existing record, byte-stable; a plate hit whose
+    // stored model is a different real model is a DIFFERENT
+    // vehicle and falls through to a fresh record of its
+    // own (fresh deterministic fill for that plate+model)
+    // instead of inheriting or overwriting. A stored model
+    // of 0 is completed with the caller's model — filling a
+    // blank, never overwriting a known model. A bound
+    // record (G-D1) is only ever returned to consults for
+    // its own model, and VehRecApplyDriverOwner refuses
+    // rebinds besides, so no model-mismatch path can move
+    // a bound owner.
+    int32_t slot = VehRecFindFor(plate, model);
     if (slot >= 0) {
-        if (model) g_vehRecs[slot].model = model;
+        if (model && !g_vehRecs[slot].model)
+            g_vehRecs[slot].model = model;
         return slot;
     }
     slot = -1;
@@ -594,6 +1469,119 @@ int32_t VehRecSlotFor(const char* plate, uint32_t model) {
     VehRecFillDeterministic(r);
     return slot;
 }
+// The owner's gender (Trap 1 of the derivation sweep): the
+// seed-bit form was a coin flip, so once the owner IS a person
+// with a persona, his gender comes from that persona — the
+// live pool first (the driver in the seat), then the durable
+// record (which generation wrote from the same live gender).
+// Only the unbound plate-hash stranger, who has neither, keeps
+// the seed bit.
+int32_t VehOwnerGender(const VehRec& r) {
+    if (PersonaRec* live = RecLivePersona(r.ownerSeed))
+        return live->gender ? 1 : 0;
+    const int32_t slot = RecFind(r.ownerSeed);
+    if (slot >= 0) return g_recPersons[slot].gender ? 1 : 0;
+    return int32_t((r.ownerSeed >> 9) & 1u);
+}
+// The live owner binding (G-D1): move a record's owner onto
+// its driver. The pure decision (VehRecApplyDriverOwner)
+// carries the stolen / borrowed / already-bound / seedless
+// refusals, and the borrowed refusal lands HERE, before any
+// migration: migration exists to rescue flags stamped on a
+// PHANTOM owner, and it runs only when the binding actually
+// changes the owner (the normal case). On a borrowed car the
+// plate-hash stranger is the true owner — his record keeps
+// his ALPR flags untouched, exactly as a stolen car's does.
+// With migrateAlpr, an ALPR-stamped state on the old owner
+// record (the record's own alprFlag >= 6 is the stamp's proof)
+// moves onto the driver's durable record AND live persona
+// BEFORE the owner pointer moves — if the driver's record
+// cannot be ensured, the binding refuses outright rather than
+// orphan the flag. The migration logs once, in stations.txt.
+bool VehRecBindSlotPersona(int32_t slot, PersonaRec* driver,
+                           bool migrateAlpr) {
+    if (slot < 0 || slot >= kVehRecCap || !driver ||
+        !driver->ready || driver->seed == 0)
+        return false;
+    VehRec& r = g_vehRecs[slot];
+    if (!r.used || r.stolen || r.borrowed || r.ownerDriverBound)
+        return false;
+    const uint32_t oldSeed = r.ownerSeed;
+    if (oldSeed == driver->seed) {
+        r.ownerDriverBound = true;
+        return false;
+    }
+    bool migrated = false;
+    int32_t migWanted = 0, migLicense = 0;
+    if (migrateAlpr && r.alprSet && r.alprFlag >= 6) {
+        const int32_t oldSlot = RecFind(oldSeed);
+        if (oldSlot >= 0) {
+            const RecPerson from = g_recPersons[oldSlot]; // copy:
+            // ensuring the driver's record may evict this slot
+            const bool hadDriver = RecFind(driver->seed) >= 0;
+            const int32_t drvSlot =
+                RecEnsure(driver->seed, driver->gender);
+            if (drvSlot < 0) return false; // never orphan a flag
+            RecPerson& to = g_recPersons[drvSlot];
+            if (!hadDriver) {
+                // A first record starts from the live persona,
+                // the RecFileCitation shape; the stamped field
+                // then overrides it below.
+                to.license = driver->license;
+                to.wanted = driver->wanted;
+                to.timesStopped = driver->timesStopped;
+            }
+            migrated = VehOwnerApplyAlprState(to, from, r.alprFlag);
+            // The live persona carries the same state at the
+            // window, so it takes the stamped field too.
+            if (r.alprFlag == 6) {
+                driver->wanted = from.wanted;
+                migWanted = from.wanted;
+            } else {
+                driver->license = from.license;
+                migLicense = from.license;
+            }
+            g_core.dirty = true;
+            if (migrated) RecPersonsSave();
+            RecSyncLog();
+        }
+    }
+    if (!VehRecApplyDriverOwner(r, driver->seed)) return false;
+    if (migrated) {
+        StrBuf line;
+        line.Add("owner bind: migrated flags plate=");
+        line.Add(r.plate);
+        line.Add(" flag=");
+        line.Num(r.alprFlag);
+        if (r.alprFlag == 6) {
+            line.Add(" wanted=");
+            line.Num(migWanted);
+        } else {
+            line.Add(" license=");
+            line.Num(migLicense);
+        }
+        StopLogCp(line.buf);
+    }
+    return true;
+}
+// The vehicle form of the binding: the seated driver's
+// EXISTING ready persona, or nothing. Never PersonaEnsureSlot
+// — a creation site that meets many cars (the ALPR sweep)
+// must not reserve pool records for drivers nobody will meet;
+// a driver with no persona yet binds later, at the stop.
+bool VehRecBindSlotVehicleDriver(int32_t slot, Vehicle veh,
+                                 bool migrateAlpr) {
+    if (!veh || !ENTITY::DOES_ENTITY_EXIST(veh)) return false;
+    ProbePhase2Natives();
+    if (!g_p2n.seatPed) return false;
+    const Ped drv = VEHICLE::GET_PED_IN_VEHICLE_SEAT(veh, -1, false);
+    if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv)) return false;
+    Ped player = 0;
+    if (PlayerReady(player) && drv == player) return false;
+    PersonaRec* p = FindPersona(int32_t(drv));
+    if (!p || !p->ready) return false;
+    return VehRecBindSlotPersona(slot, p, migrateAlpr);
+}
 // The stop's Request ID consults the cache BEFORE rolling: a
 // car the computer already knows keeps its computer truth.
 // The general form takes the vehicle (the doctrine's contact
@@ -603,7 +1591,11 @@ bool RecVehicleAdoptFor(Vehicle veh, bool& ins, bool& reg) {
     ProbeCompNatives();
     char plate[16];
     if (!veh || !VehPlateOf(veh, plate, 16)) return false;
-    const int32_t slot = VehRecFind(plate);
+    // G-D4: adopt THIS car's record (plate + its model) — a
+    // same-plate different-model record is another car's
+    // truth and is not adopted.
+    const int32_t slot =
+        VehRecFindFor(plate, uint32_t(ENTITY::GET_ENTITY_MODEL(veh)));
     if (slot < 0) return false;
     ins = g_vehRecs[slot].insValid;
     reg = g_vehRecs[slot].regValid;
@@ -625,7 +1617,19 @@ bool VehRecInsRegFor(Vehicle veh, bool& ins, bool& reg) {
     if (!veh || !VehPlateOf(veh, plate, 16)) return false;
     const uint32_t model =
         uint32_t(ENTITY::GET_ENTITY_MODEL(veh));
+    // G-D4: "existed" is about THIS car's record (plate +
+    // model) — a same-plate record for a different model
+    // does not make this car's record exist, and the record
+    // VehRecSlotFor is about to create for it still takes
+    // the creation binding below.
+    const bool existed = VehRecFindFor(plate, model) >= 0;
     const int32_t slot = VehRecSlotFor(plate, model);
+    // G-D1 creation binding: a record first created for a car
+    // with a seated driver belongs to that driver (his existing
+    // persona only — see VehRecBindSlotVehicleDriver). An
+    // existing record is NOT rebound here: the stop's binding
+    // is the rebind point, with the ALPR migration.
+    if (!existed) VehRecBindSlotVehicleDriver(slot, veh, false);
     ins = g_vehRecs[slot].insValid;
     reg = g_vehRecs[slot].regValid;
     return true;
@@ -642,17 +1646,18 @@ void RecVehiclePublishFor(Vehicle veh, bool ins, bool reg) {
 }
 
 void VehOwnerName(const VehRec& r, StrBuf& out) {
-    const int32_t gender = int32_t((r.ownerSeed >> 9) & 1u);
-    RecPersonName(r.ownerSeed, gender, out);
+    RecPersonName(r.ownerSeed, VehOwnerGender(r), out);
 }
 // Section 26's ownership truth for the stop car: the plate
 // cache record, resolved the cache's own way — a record the
 // computer or a Request ID already made is read as-is, and a
 // first consult fills it deterministically from the plate
-// hash (VehRecSlotFor), so the driver's ownership answer is
-// the same whenever in the stop it is asked and can never
-// disagree with the computer's vehicle card. False only when
-// the plate itself cannot be read.
+// hash (VehRecSlotFor) — then the G-D1 stop binding moves the
+// owner onto the subject driver (unless the car is stolen),
+// so the driver's ownership answer is the same whenever in
+// the stop it is asked and can never disagree with the
+// computer's vehicle card. False only when the plate itself
+// cannot be read.
 bool StopQuestionVehicleOwner(char* ownerName, int32_t ownerCap,
                               bool& stolen) {
     stolen = false;
@@ -669,6 +1674,13 @@ bool StopQuestionVehicleOwner(char* ownerName, int32_t ownerCap,
     const uint32_t model =
         uint32_t(ENTITY::GET_ENTITY_MODEL(SubjectVeh()));
     const int32_t slot = VehRecSlotFor(plate, model);
+    // G-D1 stop binding: the subject (the stop's or contact's
+    // driver) is this car's owner unless the car rolled stolen
+    // — the binding runs here, at the ownership question, so
+    // the answer is right even before a Request ID, and an
+    // ALPR-stamped state on the old owner record migrates onto
+    // the driver first (VehRecBindSlotPersona).
+    VehRecBindSlotPersona(slot, SubjectPersona(), true);
     stolen = g_vehRecs[slot].stolen;
     StrBuf name;
     VehOwnerName(g_vehRecs[slot], name);
@@ -722,6 +1734,13 @@ struct CompUi {
     int32_t pickerGroup;
     int32_t vehSlot;
     Vehicle vehHandle;
+    // X-17a: the plate the vehicle card was opened on — the
+    // card's subject identity, re-validated at every read
+    // (CompVehRecord). vehSlot alone is a bare cache index:
+    // VehRecSlotFor recycles slot 0 wholesale under cache
+    // pressure, and an index that is never checked against
+    // its subject silently becomes another car's record.
+    char vehPlate[16];
     char result[7][128]; // outcome lines; the case line splits
                          // into a name line + a statute-ref line,
                          // so a guilty charge can need 6 (+ room)
@@ -860,6 +1879,9 @@ bool CompSubjRecord(RecPerson& out) {
     if (u.subjSeed == 0) return false;
     const int32_t slot = RecFind(u.subjSeed);
     if (slot >= 0) {
+        // Decision 2: the card reads the licence as it stands
+        // NOW — a served term restores before the copy.
+        RecEvaluateSuspension(slot);
         out = g_recPersons[slot];
         return true;
     }
@@ -872,6 +1894,36 @@ bool CompSubjRecord(RecPerson& out) {
     out.wanted = live->wanted;
     out.license = live->license;
     out.timesStopped = live->timesStopped;
+    return true;
+}
+// The open vehicle card's record, re-validated at read —
+// the Gate D idiom CompSubjRecord applies to the person
+// card (subject key re-checked per read, never a bare cached
+// index trusted). X-17a (extended scan, 2026-11-14): the
+// shipped read checked only `used` on the cached slot, so a
+// slot-0 wholesale recycle under ALPR-sweep cache pressure
+// flipped the open card to another car's record under the
+// original car's handle. The defence is the record's own
+// identity key — the plate the card opened on (CompVehSlotOk)
+// — plus the plate↔handle cross-check the audit noted was
+// sitting unused beside it: while the card's vehicle still
+// exists, its live plate must still be the card's plate. The
+// owner seed is deliberately NOT part of the check: it
+// legitimately moves under an open card (the G-D1 binding at
+// selection itself writes it). False = the card's subject is
+// gone; the card renders its shipped unavailable state.
+bool CompVehRecord(VehRec& out) {
+    CompUi& u = g_comp;
+    if (u.vehSlot < 0 || u.vehPlate[0] == '\0') return false;
+    const VehRec& vr = g_vehRecs[u.vehSlot];
+    if (!CompVehSlotOk(vr, u.vehPlate)) return false;
+    if (u.vehHandle && ENTITY::DOES_ENTITY_EXIST(u.vehHandle)) {
+        char now[16];
+        if (VehPlateOf(u.vehHandle, now, 16) &&
+            !PlateEq(now, u.vehPlate))
+            return false;
+    }
+    out = vr;
     return true;
 }
 const char* CompCaseItemName(const RecCase& c) {
@@ -927,6 +1979,9 @@ void CompBuildRows() {
                 r.action = i;
                 if (s.seed != 0) {
                     const int32_t slot = RecFind(s.seed);
+                    // Decision 2: the list's licence column is
+                    // a licence read — evaluate the term first.
+                    if (slot >= 0) RecEvaluateSuspension(slot);
                     const int32_t gender =
                         slot >= 0 ? g_recPersons[slot].gender
                         : (s.ped ? (FindPersona(s.ped) &&
@@ -1161,12 +2216,12 @@ void CompBuildRows() {
             break;
         }
         case kClVehCard: {
-            if (u.vehSlot < 0 || !g_vehRecs[u.vehSlot].used) {
+            VehRec vr;
+            if (!CompVehRecord(vr)) {
                 ClRow& r = CompRowAdd();
                 r.label.Add("Vehicle record unavailable");
                 break;
             }
-            const VehRec& vr = g_vehRecs[u.vehSlot];
             {
                 ClRow& r = CompRowAdd();
                 r.label.Add("Model");
@@ -1384,6 +2439,15 @@ void CompProcessCourtRow(int32_t slot) {
         CompResultLine(line++, l.buf);
         if (refAt >= 0) CompResultLine(line++, item + refAt);
     }
+    if (r.priors > 0) {
+        // Court memory made visible on the result page — the
+        // surface that already shows the verdict's reasoning.
+        StrBufT<192> pl;
+        pl.Add("Priors on record: ");
+        pl.Num(r.priors);
+        pl.Add(" — weighed in this outcome");
+        CompResultLine(line++, pl.buf);
+    }
     if (before.kind == 0) {
         CompResultLine(line++, "Citation upheld — the fine stands");
         StrBufT<192> l;
@@ -1491,11 +2555,36 @@ void CompActivate() {
             u.vehHandle = v;
             char plate[16];
             if (VehPlateOf(v, plate, 16)) {
+                // X-17a: capture the card's subject identity
+                // beside the slot — CompVehRecord re-validates
+                // the slot against this plate at every read.
+                int32_t pi = 0;
+                while (plate[pi] && pi < 15) {
+                    u.vehPlate[pi] = plate[pi];
+                    ++pi;
+                }
+                u.vehPlate[pi] = '\0';
                 const uint32_t model =
                     uint32_t(ENTITY::GET_ENTITY_MODEL(v));
+                const bool existed =
+                    VehRecFindFor(plate, model) >= 0; // G-D4
                 u.vehSlot = VehRecSlotFor(plate, model);
+                // G-D1: a record first created by this lookup
+                // for a driven car belongs to its driver; the
+                // stop's own car additionally takes the stop
+                // binding (with the ALPR migration) even when
+                // the record already existed, so the card's
+                // owner row and driver row agree on the spot.
+                if (!existed)
+                    VehRecBindSlotVehicleDriver(u.vehSlot, v,
+                                                false);
+                if (StopActive() && v == g_stop.veh)
+                    VehRecBindSlotPersona(u.vehSlot,
+                                          StopDriverPersona(),
+                                          true);
             } else {
                 u.vehSlot = -1;
+                u.vehPlate[0] = '\0';
             }
             CompGoto(kClVehCard);
             break;
@@ -1548,6 +2637,7 @@ void CompOpen(int32_t shell) {
     u.subjPed = 0;
     u.vehSlot = -1;
     u.vehHandle = 0;
+    u.vehPlate[0] = '\0';
     if (g_cn.reqTxd) {
         GRAPHICS::REQUEST_STREAMED_TEXTURE_DICT("commonmenu", false);
         u.txdAsked = true;
