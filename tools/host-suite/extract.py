@@ -21,9 +21,41 @@ WANTED = [
     "DlsSirenStep", "DlsSirenApplyLatch", "DlsSirenStateLine",
     # ELS-way tone selection step (2026-11-09)
     "DlsToneStep",
+    # horn-hold pick for a tone (2026-11-14): the counter a
+    # FAST loop created during an L3 hold is born on —
+    # the same table as DlsToneStep's entry counters
+    "DlsToneCounterForTone",
+    # L3 hold's contrast tone (2026-11-15): the tone the
+    # hold sounds for a selection — Yelp, unless the
+    # selection is already a yelp, when it sounds
+    # Priority. The hold passes this tone through the
+    # counter table and the FAST-slot value table above.
+    "DlsToneHoldTone",
+    # L3 hold arm delay (2026-11-15): the hold arms only
+    # once the press has lasted kDlsToneHoldArmMs (500 ms,
+    # the game's vanilla tap window) — a shorter press is
+    # a pure vanilla tap and never arms; an already-armed
+    # press never re-arms
+    "DlsToneHoldArmStep",
+    # FAST-slot value for a tone (2026-11-15, the 5-tone
+    # re-point): the value the set's FAST slot must hold
+    # for the tone (loaded value / EXTRA1 / EXTRA2 /
+    # no-write) over the shell's resolved copies
+    "DlsToneFastValue",
+    # siren-off / stand-down reset gate (2026-11-15, the
+    # double-honk): the per-tick release fires only when
+    # the mod owns live tone state and the horn is not held
+    "DlsToneOffResetStep",
     # muted-tap decision (2026-11-10): a tap while the
     # manual mute is on unmutes and resets to Wail
     "DlsMuteTapStep",
+    # tone mute gate (2026-11-16): the effective-mute
+    # resolution (stage pin over the manual latent, both
+    # directions) and the gate that cancels any live tone
+    # state under it — the game's FAST case never reads
+    # the mute flag, so the flag alone cannot silence a
+    # burst; the tone state itself must cancel
+    "DlsToneMutedEff", "DlsToneMuteStep",
     # ELS-way burst re-entry wait (2026-11-09 re-entry fix)
     "DlsToneReenterArm", "DlsToneReenterCancel",
     "DlsToneReenterTick",
@@ -35,6 +67,21 @@ WANTED = [
     # stage walk + authored-colour query (defined in dls_mem.cpp,
     # declared in dls.h, exercised by the fixture/corpus blocks)
     "DlsStageStep", "DlsModeAuthorsColor",
+    # white-lamp colour rule (2026-11-16, the §6.5 full-record
+    # fix): the stock-whiteness test and the apply disposition
+    # factored out of DlsMemApplyMode, pinned over the whole
+    # embedded corpus by the white-lamp battery
+    "DlsMemIsWhiteLamp", "DlsColorRuleSkipsLamp",
+    # canonical-cluster pick (2026-11-16, BLOCKPICK): the
+    # pure candidate arbitration DlsMemBlockFor is built on —
+    # pitch-consistency clusters, heap before non-heap, most
+    # distinct ids, earliest first record
+    "DlsPickBlockIndex",
+    # render binding (2026-11-16, the index fix): the pure
+    # config-id + stored-index -> physical-id mapping
+    # DlsMemSync keys its applies by (fbi/fbi2 store index 1
+    # under carcols id 12 — bind probe 495606bf)
+    "DlsResolvePhysId",
 ]
 
 FUNC_DEF = re.compile(
@@ -42,7 +89,7 @@ FUNC_DEF = re.compile(
     r"\([^;{}]*\)\s*(?:const\s*)?\{", re.M)
 VAR_DEF = re.compile(
     r"^(?:static\s+)?(?:const|constexpr)\s+[A-Za-z_][\w:<>,\s\*&]*?"
-    r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*=", re.M)
+    r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])*\s*=", re.M)
 
 
 def find_functions(src):

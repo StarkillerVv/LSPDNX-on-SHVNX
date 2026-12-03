@@ -1,20 +1,21 @@
 # LSPDNX — Feature list
 
 Single ScriptHookV-NX plugin: one all-C++ NRO, no external
-plugins. Current build (2026-11-14): **1,216,512 B**,
-SHA256 `e8c56d0edd33e07a5423baed738b25bdb31bc7a7c49327ddca8d2baa6b5ca56d`,
-ModuleId `dd6d8b401a9c97857fb4f6543cf701389b8e7e96`, built against
+plugins. Current build (2026-12-02): **1,306,624 B**,
+SHA256 `0db1214bf1762a78ec0e21198af8595e322f6a69e042fd2745d5b8196565e44f`,
+ModuleId `1344c0504accf36ebbcfafd6eadf195b53cc4b06`, built against
 the ScriptHookV-NX v1.4.1 SDK (ABI 1, unchanged). This is
-**v0.9.5** (2026-11-14): the callout-behaviour fixes 1–14 — the
-whole callout scene layer reworked so scenes play out like PC
-(scenes engage on arrival, fights and robberies are already
-happening, loitering peds move, cruising spawns patrol, the
-pursuit and stop-subject lifecycles run to PC shape) — on top
-of the 2026-11-14 refresh line (parity stack, SirenEditor
-bridge, `pullover=` / `yield=` retirements, Take Out of Vehicle,
-Kneel / Sit / Get Up, backup-mechanics programme) and the
-Phase 4 lighting line. The repository source at this pin
-rebuilds to this exact NRO, byte-identical.
+**v0.9.6** (2026-12-02) — the public release: the post-v0.9
+internal audit programme closed at source level and its fix
+chains built (pursuits, then stops, then custody — 26 candidates
+in all), the whole-mod blip rework, the FIB siren-index fix (the
+FIB cars render from the sheriff/police siren block — DLS writes
+now key off the vehicle's resolved model-info index), the
+white-lamp colour rule, the tone-mute fix, the Tools page rework
+and the records store rebuilt to 360 people — on top of the
+v0.9.5 callout-behaviour fixes 1–14 and the Phase 4 lighting
+line. The repository source at this pin rebuilds to this
+exact NRO, byte-identical.
 
 > **Scope note.** This list is pinned to the build above:
 > a ✅ here means it ran on a Switch. The ✅ rows carried over
@@ -23,10 +24,15 @@ rebuilds to this exact NRO, byte-identical.
 > Everything that arrived after that pin — the Phase 4
 > SirenEditor-format lighting, the Megaphone, the final siren
 > sound model, the parity fixes, the SirenEditor bridge, the
-> retirements, the new custody orders, the backup programme and
-> the callout-behaviour fixes 1–14 — is built and source-reviewed,
-> with hardware acceptance pending, and is marked 🔧. Nothing
-> without a hardware pass carries a ✅.
+> retirements, the new custody orders, the backup programme, the
+> callout-behaviour fixes 1–14 and the whole v0.9.6 stack (audit
+> fix chains, blip rework, FIB index fix, white-lamp rule,
+> tone-mute fix, Tools rework, records rebuild) — is built and
+> source-reviewed, with hardware acceptance pending, and is
+> marked 🔧. Nothing without a hardware pass carries a ✅. Two
+> exceptions are hardware-settled fact, recorded as such in
+> their sections: the FIB siren bind (proven on hardware
+> 2026-11-16) and the 5-tone siren ladder (2026-11-15).
 
 Status key: ✅ working on hardware · 🔧 built, awaiting hardware verdict
 

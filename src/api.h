@@ -140,7 +140,7 @@ enum EventType {
     EV_PURSUIT = 21,        // a = origin (1 stop flee,
                             // 2 callout chase), b = outcome
                             // (0 started, 1 arrested, 2 lost,
-                            // 3 wrecked, 4 given up)
+                            // 3 wrecked, 4 given up, 5 dead)
     // Better EMS (BACKUP.md): one incident report per scene.
     EV_EMS = 22,            // a = patients treated (stabilized,
                             // incl. the player), b = transported

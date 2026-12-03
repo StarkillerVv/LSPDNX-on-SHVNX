@@ -239,7 +239,16 @@ void ParseSnapshot(const uint32_t (&w)[kSnapWords], CivSnapshot& s) {
 // a tag slip that would orphan every existing save fails the
 // boot test instead of silently starting fresh. "LXP1".."LXP9"
 // are the ASCII tags 0x4C585031..39; LXP10..LXP13 continue the
-// last byte in hex (0x41..44 = "LXPA".."LXPD").
+// last byte in hex (0x41..44 = "LXPA".."LXPD"). RECCAP
+// (2026-11-16): the persons/docket stores left the LXP
+// sequence — each is a chunk chain whose tags run
+// base..base+chunks-1 (persons 0x60..68 over kRecStoreChunks;
+// docket 0x70..7A over kRecCaseChunks — the docket chain
+// grew to 11 with CFIX-SCHED), clear of every LXP tag; the
+// pin covers both bases and both chain tops, so a
+// chunk-count change that reached another store's tags
+// fails here too. The retired LXP7/LXP8 tags stay
+// unassigned on purpose: nothing may ever read them again.
 constexpr uint32_t kStoreTagDuty = 0x4C585031u;     // LXP1
 constexpr uint32_t kStoreTagChar = 0x4C585045u;     // LXP14
 bool StoreTagsSelfTest() {
@@ -247,8 +256,12 @@ bool StoreTagsSelfTest() {
            kStoreTagCiv == 0x4C585032u &&
            kStoreTagDlsPick == 0x4C585033u &&
            kStoreTagCp == 0x4C585034u && kStoreTagOutfit == 0x4C585035u &&
-           kStoreTagTm == 0x4C585036u && kStoreTagPersons == 0x4C585037u &&
-           kStoreTagDocket == 0x4C585038u && kStoreTagTools == 0x4C585039u &&
+           kStoreTagTm == 0x4C585036u &&
+           kStoreTagPersonsBase == 0x4C585060u &&
+           kStoreTagPersonsBase + kRecStoreChunks - 1 == 0x4C585068u &&
+           kStoreTagDocketBase == 0x4C585070u &&
+           kStoreTagDocketBase + kRecCaseChunks - 1 == 0x4C58507Au &&
+           kStoreTagTools == 0x4C585039u &&
            kStoreTagCallouts == 0x4C585041u &&
            kStoreTagBackup == 0x4C585042u &&
            kStoreTagPursuit == 0x4C585043u &&
@@ -373,7 +386,7 @@ FaceStore* g_faceStore = nullptr;
 // 13..22 = Livelights 1..10 (the model's own
 // lspdnx-Livelights-<model>*.xml, force-bound to the model).
 // Journaled like the duty stores; DlsResolve consults it for every
-// model, so the attach path, the DLS page and the fleet test all
+// model, so the attach path and the DLS page
 // agree on which config is "the" config for a model. Instantiated
 // as a stack local in Run() alongside the other stores.
 DlsPickStore* g_dlsPickStore = nullptr;
@@ -520,7 +533,6 @@ void ApplyCharLook(Ped ped) {
     if (!g_charLook.touched) return;
     for (int32_t s = 1; s < kCharSlotCount; ++s) CharApplySlot(ped, s);
 }
-
 // ---------- last duty outfit (LXP13, StarkillerVv 2026-10-19) -----------------
 // The locker's "Last Duty Outfit" row: one press re-wears the
 // look the player actually wore on his previous shift — the
@@ -1048,10 +1060,92 @@ bool PlayerReady(Ped& ped) {
     return ped && ENTITY::DOES_ENTITY_EXIST(ped) &&
            !ENTITY::IS_ENTITY_DEAD(ped, true);
 }
-void Notify(const char* text) {
+// ---------- the stacking feed queue (FEED-Q, 2026-11-15) ----------
+// StarkillerVv's arrival report: at the callout arrive latch the
+// "On scene" line and the beat-0 / scene / backup lines land in
+// the same seconds and the ticker stacks several boxes over the
+// minimap at once. The queue lives INSIDE the stacking Notify
+// path — no call site changes its text or call pattern:
+//   * every Notify() line enqueues instead of posting;
+//   * the Run loop drains the queue (FeedQueueTick): at most
+//     ONE post every ~2 seconds, order preserved, nothing lost;
+//   * a lone line after a quiet 2 s posts immediately, so
+//     single notifications read exactly as before;
+//   * the cap is 6 pending: on overflow the OLDEST pending
+//     line is dropped and the drop is written to stations.txt
+//     — never silent;
+//   * the single-instance lines (NotifyStage / NotifyMute /
+//     NotifyTone / NotifyDoor below) BYPASS the queue and stay
+//     instant — they echo his own button presses and already
+//     replace themselves;
+//   * the feed-post CARDS (dispatch offer, ID card) are
+//     separate BEGIN/END blocks, not Notify lines — untouched.
+FeedQueue g_feedQ = {};
+void FeedPostRaw(const char* text) {
     HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
     HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, true);
+}
+void FeedCopyLine(char* dst, const char* src) {
+    int32_t i = 0;
+    for (; i < FeedQueue::kTextCap - 1 && src[i]; ++i)
+        dst[i] = src[i];
+    dst[i] = '\0';
+}
+int32_t FeedQueueOffer(FeedQueue& q, const char* text, int32_t now,
+                       char* droppedBuf) {
+    if (q.count == 0 &&
+        (!q.postedOnce || now - q.lastPostAt > 2000)) {
+        // A lone line after a quiet interval: no artificial
+        // delay — post it now (the caller does the post).
+        q.postedOnce = true;
+        q.lastPostAt = now;
+        return kFeedPostNow;
+    }
+    int32_t r = kFeedQueued;
+    if (q.count >= FeedQueue::kCap) {
+        FeedCopyLine(droppedBuf, q.text[q.head]);
+        q.head = (q.head + 1) % FeedQueue::kCap;
+        --q.count;
+        r = kFeedQueuedDropped;
+    }
+    FeedCopyLine(q.text[(q.head + q.count) % FeedQueue::kCap],
+                 text);
+    ++q.count;
+    return r;
+}
+bool FeedQueueTake(FeedQueue& q, int32_t now, char* out) {
+    if (q.count == 0) return false;
+    if (q.postedOnce && now - q.lastPostAt < 2000) return false;
+    FeedCopyLine(out, q.text[q.head]);
+    q.head = (q.head + 1) % FeedQueue::kCap;
+    --q.count;
+    q.postedOnce = true;
+    q.lastPostAt = now;
+    return true;
+}
+void Notify(const char* text) {
+    if (!text) return;
+    char dropped[FeedQueue::kTextCap];
+    const int32_t r =
+        FeedQueueOffer(g_feedQ, text, MISC::GET_GAME_TIMER(),
+                       dropped);
+    if (r == kFeedQueuedDropped) {
+        char line[320];
+        int len = 0;
+        line[0] = '\0';
+        LogCat(line, len, 320,
+               "feed queue overflow - dropped oldest: '");
+        LogCat(line, len, 320, dropped);
+        LogCat(line, len, 320, "'");
+        StopLogCp(line);
+    }
+    if (r == kFeedPostNow) FeedPostRaw(text);
+}
+void FeedQueueTick() {
+    char buf[FeedQueue::kTextCap];
+    if (FeedQueueTake(g_feedQ, MISC::GET_GAME_TIMER(), buf))
+        FeedPostRaw(buf);
 }
 // Door-status feed (DoorLock only): StarkillerVv wants a single door
 // line in the ticker — a new status erases the previous one instead
@@ -1375,12 +1469,6 @@ bool LockerOpen(int32_t station);
 bool DutyFlowContextHolds();
 bool DutyPointHolds();
 bool GaragePromptHolds();
-// DLS fleet test (defined after the garage section): the DLS page's
-// row 3 starts it with A; its tick runs from Run() after DlsTick().
-void FleetTestStart();
-bool FleetTestActive();
-void FleetTestRowValue(StrBuf& out);
-void FleetTestTick();
 bool SceneWantedPreview(uint32_t& modelOut, int32_t& stationOut);
 // Selector panel height latch (Phase 4 section): the preview
 // tick arms/completes/releases it around a staged model load.
@@ -1652,7 +1740,7 @@ bool ChkSelfTest(ChkTestOut& out);
 // whose width is the timer bar's drain. When the screen is gone
 // the tick is a couple of field reads.
 constexpr int32_t kWelcomeLifeMs = 30000; // his 30 seconds
-constexpr const char* kWelcomeVersion = "v0.9.5"; // his version
+constexpr const char* kWelcomeVersion = "v0.9.6"; // his version
 // designation (2026-10-29): the frozen v0.9 candidate is the
 // release of record; this update is 0.9.1, shown on the welcome
 // home page as the badge in WelcomeBuildPanel (his order).
@@ -1698,7 +1786,8 @@ constexpr WlRow kWelcomeRows[] = {
     {"Backup menu", "LB + D-pad Right", nullptr},
     {"CompuTeLink", "D-pad Up",
      "(computer in a police car, tablet on foot)"},
-    {"Siren stages", "D-pad Left", "(cycle 0-3)"},
+    {"Siren stages", "D-pad Left", "(tap: on + next, hold: off)"},
+    {"Siren tones", "D-pad Down", "(tap: next tone, hold: mute)"},
     {"Speak / interact", "D-pad Right",
      "(at a driver window or a ped)"},
     {"Vehicle options", "D-pad Right + A", "(by the car)"},
@@ -1817,7 +1906,12 @@ constexpr float kWelcomeBindX = 0.545f;
 // then 0.330 + 6 * 0.055 = 0.660, still clear of the duty
 // line at 0.694.
 constexpr float kWelcomeRowY0 = 0.330f;
-constexpr float kWelcomeRowStep = 0.055f;
+// 8 rows (2026-11-15: Siren tones row added) must end where 7
+// ended — the duty line sits at 0.694, so the step shrinks from
+// 0.055 to 0.047 and the last row stays at 0.659, keeping its
+// clearance. The icon pass reads the same constants, so the
+// glyphs track the rows.
+constexpr float kWelcomeRowStep = 0.047f;
 
 // Builds the draw list once (idempotent). Geometry is the menu
 // family's: chrome-blue band (32,98,170) with the light-blue
@@ -1863,26 +1957,36 @@ int32_t WelcomeBuildPanel() {
            250);
     // Version badge (his order 2026-10-29: "Add v0.9.1 on the
     // homepage of the mod, make it pretty"): the version leaves
-    // its old small dim line for a chrome-blue chip under the
-    // hero — the title band's own recipe (band blue 32,98,170
-    // with the light-blue 140,200,255 hairline under it), left
-    // edge aligned with the hero and the controls labels, the
-    // version itself centred in the chip in white at 0.42.
-    // Chip geometry: centre y 0.285, height 0.042 (spans
-    // 0.264-0.306, clear of the first controls row at 0.330);
-    // width 0.110 against the version's worst-case audited
-    // width (MenuTextEm("v0.9.1") = 2.724 em x kMenuK 0.034 x
-    // 0.42 = 0.039) — even padding on both sides. The centred
-    // text's y follows the tree's chip calibration (bar centre
-    // minus ~0.034 x scale: the corner-hint bar and the menu's
-    // bumper chips). Draw order is load-bearing: chip, hairline,
-    // then the text over both. Item count 30 -> 32 of 36.
-    WlRect(0, labelX + 0.055f, 0.285f, 0.110f, 0.042f, 32, 98, 170,
-           255);
-    WlRect(0, labelX + 0.055f, 0.306f, 0.110f, 0.003f, 140, 200,
+    // its old small dim line for a chrome-blue chip — the title
+    // band's own recipe (band blue 32,98,170 with the
+    // light-blue 140,200,255 hairline under it), the version
+    // itself centred in the chip in white at 0.42. 2026-11-15
+    // his order: "Place version number on the same line of
+    // welcome to lspdnx but place it at the end of the line" —
+    // the chip moves off its old line under the hero (centre y
+    // 0.285) onto the hero's own line, right-aligned to the
+    // panel's right inset (0.796 = x0 + w - 0.014, mirroring
+    // labelX on the left), vertically centred on the hero
+    // (hero top 0.214 + 0.034 x 0.72 = 0.2385). Chip size
+    // unchanged: height 0.042 (spans 0.2175-0.2595, clear of
+    // the title band's hairline at 0.1995 and the first
+    // controls row at 0.330); width 0.110 against the
+    // version's worst-case audited width (MenuTextEm("v0.9.1")
+    // = 2.724 em x kMenuK 0.034 x 0.42 = 0.039) — even padding
+    // on both sides. The hero ends at labelX + 9.613 em x
+    // 0.034 x 0.72 = 0.439, so the chip's left edge (0.686)
+    // clears it by 0.247. The centred text's y follows the
+    // tree's chip calibration (bar centre minus ~0.034 x
+    // scale: the corner-hint bar and the menu's bumper chips).
+    // Draw order is load-bearing: chip, hairline, then the
+    // text over both. Item count unchanged (30 -> 32 of 36).
+    const float heroCy = 0.214f + 0.034f * 0.72f; // 0.2385
+    const float chipCx = x0 + w - 0.014f - 0.055f; // 0.741
+    WlRect(0, chipCx, heroCy, 0.110f, 0.042f, 32, 98, 170, 255);
+    WlRect(0, chipCx, heroCy + 0.021f, 0.110f, 0.003f, 140, 200,
            255, 255);
-    WlText(2, kWelcomeVersion, labelX + 0.055f, 0.271f, 0.42f, 255,
-           255, 255);
+    WlText(2, kWelcomeVersion, chipCx, heroCy - 0.034f * 0.42f,
+           0.42f, 255, 255, 255);
     // Controls table.
     for (int32_t i = 0; i < kWelcomeRowCount; ++i) {
         const WlRow& row = kWelcomeRows[i];
@@ -2128,7 +2232,7 @@ bool WelcomeSelfTest(int32_t& elemsOut, int32_t& censusOut) {
     elemsOut = n;
     censusOut = kWelcomeCensusCount;
     bool ok = n > 0 && n <= kWelcomeMaxItems &&
-              kWelcomeRowCount == 7 && kWelcomeLifeMs == 30000 &&
+              kWelcomeRowCount == 8 && kWelcomeLifeMs == 30000 &&
               kWelcomeCensusCount <= 64 &&
               kWelcomeTailCapMs == 2000 &&
               g_welcome.phase == 0 && !g_welcomeGate &&
@@ -2215,6 +2319,169 @@ void ScriptGfxRenderIdTick() {
             HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID());
 }
 
+// ---- Tick heartbeat + watchdog (mod-death-after-arrest instrument,
+// 2026-11-15) ----
+// StarkillerVv's 2026-11-15 session ended with the whole mod dead
+// after an arrest + tow + return to the car (only blips left, game
+// still running). The code read convicted nothing: every tick path
+// in the arrest window is a bounded state machine, the menu's input
+// capture is per-frame only, and a stuck-open menu would be visible.
+// So instead of a guessed fix, the loop is instrumented: the main
+// loop stamps (frame, section, done) every iteration and a second
+// cooperative script (the watchdog, registered through the runtime's
+// own additional-thread API) watches them. section is the section
+// the main loop is currently INSIDE; done is the last section that
+// RETURNED. At a stall, section != done names the section the loop
+// died inside; section == done names a death at the yield (WAIT)
+// after that section completed. The two fibers run cooperatively on
+// the game's thread, so the watchdog's own WAIT(0) advancing proves
+// the ScriptManager is still scheduling; a frozen main frame with a
+// live watchdog proves the MAIN fiber died, not the manager. Disk
+// writes are from game-thread fibers only (the nn::fs TLS rule),
+// one small file per write.
+enum HeartSection : int32_t {
+    kHeartLoopTop = 0,   // loop top, just after WAIT(0)
+    kHeartRenderPin = 1, // ScriptGfxRenderIdTick
+    kHeartMenu = 2,      // welcome gate / menu block
+    kHeartStation = 3,   // MrpdIpl / StationAccess / StationBlips /
+                         // MrpdWanted + station save
+    kHeartDuty = 4,      // phone / prompt / taxi / lock / blip
+    kHeartTools = 5,     // CompuLite / Tools / DoorLock
+    kHeartDls = 6,       // DlsMemTick / DlsTick / Headlight
+    kHeartPullover = 7,  // PulloverTick / ChkTick
+    kHeartCustody = 8,   // CustodyTick
+    kHeartCallouts = 9,  // CalloutsTick
+    kHeartPursuit = 10,  // PursuitTick
+    kHeartBackup = 11,   // BackupTick
+    kHeartGarage = 12,   // Garage / DutyFlow / Locker / GarageScene /
+                         // Traffic
+    kHeartApply = 13,    // ApplyPending* / DutyStage / BtnIcons /
+                         // recovery / wanted / personas / self-test /
+                         // duty-store save
+    kHeartDraw = 14,     // CornerHintDraw + frame counter
+};
+static volatile uint32_t g_heartFrame = 0;
+static volatile int32_t g_heartSection = 0;
+static volatile int32_t g_heartDone = 0;
+static bool g_heartWatchdogStarted = false;
+static bool g_heartWatchdogOk = false;
+
+static const char* HeartSectionName(int32_t s) {
+    switch (s) {
+        case kHeartLoopTop: return "loop-top";
+        case kHeartRenderPin: return "render-pin";
+        case kHeartMenu: return "menu";
+        case kHeartStation: return "station";
+        case kHeartDuty: return "duty";
+        case kHeartTools: return "tools";
+        case kHeartDls: return "dls";
+        case kHeartPullover: return "pullover";
+        case kHeartCustody: return "custody";
+        case kHeartCallouts: return "callouts";
+        case kHeartPursuit: return "pursuit";
+        case kHeartBackup: return "backup";
+        case kHeartGarage: return "garage";
+        case kHeartApply: return "apply";
+        case kHeartDraw: return "draw";
+        default: return "unknown";
+    }
+}
+
+// The main loop's own heartbeat file: overwritten every second from
+// the tick, regardless of log dirtiness, so a frozen file means the
+// loop stopped — not that nothing was logged. One line:
+// frame=<n> section=<name> done=<name> timer=<ms>
+static void HeartbeatSave(uint32_t now) {
+    StrBuf line;
+    line.Add("frame=");
+    line.Num(int32_t(g_heartFrame));
+    line.Add(" section=");
+    line.Add(HeartSectionName(g_heartSection));
+    line.Add(" done=");
+    line.Add(HeartSectionName(g_heartDone));
+    line.Add(" timer=");
+    line.Num(int32_t(now));
+    (void)scriptSaveFile("heartbeat.txt", line.buf, size_t(line.len));
+}
+
+static void WatchdogWriteStall(uint32_t frame, int32_t section,
+                               int32_t done, uint32_t now) {
+    StrBuf line;
+    line.Add("MAIN TICK STALLED frame=");
+    line.Num(int32_t(frame));
+    line.Add(" section=");
+    line.Add(HeartSectionName(section));
+    line.Add(" done=");
+    line.Add(HeartSectionName(done));
+    line.Add(" timer=");
+    line.Num(int32_t(now));
+    (void)scriptSaveFile("stall.txt", line.buf, size_t(line.len));
+}
+
+// The watchdog fiber: wakes every frame, samples the heartbeat at
+// most once per game second. The game timer freezes across loads
+// and the MP transition, so no sample (and no stall verdict) is
+// taken while it is frozen — a stall is only named while the game
+// itself is running. Stall = the main frame unchanged across 5
+// sampled seconds. The stall line goes to stall.txt (written ONLY
+// on a stall, so it persists); the alive line goes to watchdog.txt
+// every 60 s (proving this fiber is alive even when the main loop
+// is healthy). If watchdog.txt keeps advancing while heartbeat.txt
+// is frozen, the main fiber died and the manager lives. If both
+// freeze, both fibers (or the manager) are down.
+static void TickWatchdog() {
+    uint32_t lastFrame = 0xFFFFFFFFu;  // sentinel: baseline not seen
+    uint32_t lastSampleAt = 0;
+    uint32_t lastChangeAt = 0;
+    uint32_t lastStallWriteAt = 0;
+    uint32_t lastAliveWriteAt = 0;
+    bool stalled = false;
+    for (;;) {
+        WAIT(0);
+        const uint32_t now = uint32_t(MISC::GET_GAME_TIMER());
+        if (int32_t(now - lastSampleAt) < 1000) continue;
+        lastSampleAt = now;
+        const uint32_t frame = g_heartFrame;
+        const int32_t section = g_heartSection;
+        const int32_t done = g_heartDone;
+        if (lastFrame == 0xFFFFFFFFu) {
+            // Baseline: the main loop may not have run yet.
+            lastFrame = frame;
+            lastChangeAt = now;
+            continue;
+        }
+        if (frame != lastFrame) {
+            lastFrame = frame;
+            lastChangeAt = now;
+            stalled = false;
+        }
+        if (!stalled && int32_t(now - lastChangeAt) >= 5000) {
+            stalled = true;
+            WatchdogWriteStall(frame, section, done, now);
+            lastStallWriteAt = now;
+        } else if (stalled &&
+                   int32_t(now - lastStallWriteAt) >= 30000) {
+            // Repeat while stalled so the file stays fresh.
+            WatchdogWriteStall(frame, section, done, now);
+            lastStallWriteAt = now;
+        }
+        if (int32_t(now - lastAliveWriteAt) >= 60000) {
+            StrBuf line;
+            line.Add("watchdog alive frame=");
+            line.Num(int32_t(frame));
+            line.Add(" section=");
+            line.Add(HeartSectionName(section));
+            line.Add(" done=");
+            line.Add(HeartSectionName(done));
+            line.Add(" timer=");
+            line.Num(int32_t(now));
+            (void)scriptSaveFile("watchdog.txt", line.buf,
+                                 size_t(line.len));
+            lastAliveWriteAt = now;
+        }
+    }
+}
+
 void Run() {
     DutyStore dutyStore;
     CivStore civStore;
@@ -2283,12 +2550,38 @@ void Run() {
     }
     SelfTest test;
     uint32_t lastSaveCheck = 0;
+    uint32_t lastHeartSave = 0;
+    // Tick watchdog (mod-death-after-arrest instrument): register the
+    // second cooperative script once. The capability gate is the
+    // runtime's own MULTIPLE_SCRIPTS bit (v1.4.1 sets it); without it
+    // the instrument is inert and the heartbeat file alone still
+    // proves the main loop's liveness at its last save. The ring line
+    // is the one-time proof the instrument is live in this session.
+    if (!g_heartWatchdogStarted) {
+        g_heartWatchdogStarted = true;
+        if ((getScriptHookCapabilities() &
+             SHV_NX_CAP_MULTIPLE_SCRIPTS) != 0) {
+            g_heartWatchdogOk =
+                scriptRegisterAdditionalThread(TickWatchdog);
+        }
+        StrBuf reg;
+        reg.Add("tick watchdog: ");
+        reg.Add(g_heartWatchdogOk ? "registered" : "unavailable");
+        DlsRtLogPush(reg.buf);
+    }
     for (;;) {
+        // Tick heartbeat: the frame counter advances on every
+        // iteration, including the pause-menu continue below, so a
+        // frozen frame means this fiber stopped iterating.
+        ++g_heartFrame;
+        g_heartSection = kHeartLoopTop;
         // First act of the frame: pin the script GFX render id
         // to the main screen (see the pin's block above) so no
         // draw issued anywhere below can be stamped with the
         // phone's render target while the phone is up.
+        g_heartSection = kHeartRenderPin;
         ScriptGfxRenderIdTick();
+        g_heartDone = kHeartRenderPin;
         if (HUD::IS_PAUSE_MENU_ACTIVE()) {
             WAIT(100);
             continue;
@@ -2316,6 +2609,7 @@ void Run() {
         // outright, and the helper gates (CtrlJust / StopPadJust
         // / StopHornJust + the two duration classifiers' terms)
         // consume the dismissing press everywhere else.
+        g_heartSection = kHeartMenu;
         const bool welcomeGate = WelcomeTick(test.stage >= 4);
         if (welcomeGate) {
             // screen up or dismissing: no menu tick, no openers
@@ -2399,6 +2693,8 @@ void Run() {
             g_menu.page = 17; // Assist
             MenuCaptureInput();
         }
+        g_heartDone = kHeartMenu;
+        g_heartSection = kHeartStation;
         MrpdIplTick();
         StationAccessTick();
         StationBlipsTick();
@@ -2416,6 +2712,18 @@ void Run() {
             g_stationLogLastSaveAt = logNow;
             SaveStationLog();
         }
+        // Tick heartbeat file (mod-death instrument): its own 1 s
+        // cadence, regardless of log dirtiness, so a frozen file
+        // means the loop stopped — not that nothing was logged.
+        if (int32_t(logNow - lastHeartSave) >= 1000) {
+            lastHeartSave = logNow;
+            HeartbeatSave(logNow);
+        }
+        // FEED-Q drain: at most one stacking feed line posts
+        // per ~2 s (the queue lives inside Notify, core.cpp).
+        FeedQueueTick();
+        g_heartDone = kHeartStation;
+        g_heartSection = kHeartDuty;
         DutyPhoneTick();
         // The recording prompt pair ("A Start Recording /
         // Y Turn On Action Replay") never posts while the mod
@@ -2442,36 +2750,53 @@ void Run() {
                          // managed on the same cadence (menu.cpp)
         DutyCarBlipTick(); // the duty car's map mark while the
                          // officer is on foot (blip variety N3)
+        g_heartDone = kHeartDuty;
+        g_heartSection = kHeartTools;
         CompuLiteTick(); // the shell: opener + open-state input/draw
                          // (after the phone suppression, so its
                          // D-pad Up read rides the disabled ids)
         ToolsTick();     // Radar + ALPR (after CompuLite: its
                          // shell state is one of the suspend terms)
         DoorLockTick();
+        g_heartDone = kHeartTools;
+        g_heartSection = kHeartDls;
         DlsMemTick();
         DlsTick();
         HeadlightTick();
-        FleetTestTick();
+        g_heartDone = kHeartDls;
+        g_heartSection = kHeartPullover;
         PulloverTick();
         ChkTick();      // DUI Checkpoint: deploy poll + 500 ms
                         // supervision + prompt draw (after the
                         // pullover: the stop's state is fresh)
+        g_heartDone = kHeartPullover;
+        g_heartSection = kHeartCustody;
         CustodyTick();
+        g_heartDone = kHeartCustody;
+        g_heartSection = kHeartCallouts;
         CalloutsTick(); // dispatch offers + the active scene
                         // (after Custody: its claims are one of
                         // the scene's resolution paths)
+        g_heartDone = kHeartCallouts;
+        g_heartSection = kHeartPursuit;
         PursuitTick();  // the chase: 500 ms supervision + the
                         // panel (before Backup: the seam state
                         // it sets is fresh for the join tick)
+        g_heartDone = kHeartPursuit;
+        g_heartSection = kHeartBackup;
         BackupTick();   // units, partner, felony stop, K9,
                         // services + the pursuit seam (250 ms
                         // supervision; after Callouts: its scene
                         // peds are the assist rules' targets)
+        g_heartDone = kHeartBackup;
+        g_heartSection = kHeartGarage;
         GarageTick();
         DutyFlowTick();
         LockerSceneTick();
         GarageSceneTick();
         TrafficTick();
+        g_heartDone = kHeartGarage;
+        g_heartSection = kHeartApply;
         ApplyPendingAgency();
         ApplyPendingDuty();
         DutyStageTick();
@@ -2512,11 +2837,14 @@ void Run() {
             lastSaveCheck = now;
             dutyStore.Save();
         }
+        g_heartDone = kHeartApply;
         // The corner hint (top-left control indications): every
         // prompt post this frame was recorded by CornerHintPost;
         // draw the winner once, after all ticks, then advance
         // the frame counter a stale record can never match.
+        g_heartSection = kHeartDraw;
         CornerHintDraw();
+        g_heartDone = kHeartDraw;
         ++g_frameNo;
         WAIT(0);
     }

@@ -1,4 +1,4 @@
-LSPDNX v0.9.5 — full install package
+LSPDNX v0.9.6 — full install package
 ====================================
 
 Copy the two folders (atmosphere/, switch/) to the ROOT of your SD
@@ -8,7 +8,7 @@ and nothing else is replaced.
 What lands where
 ----------------
 switch/gtav-scripthook/plugins/lspdnx.nro
-    LSPDNX v0.9.5 — SHA-256 e8c56d0edd33e07a5423baed738b25bdb31bc7a7c49327ddca8d2baa6b5ca56d
+    LSPDNX v0.9.6 — SHA-256 0db1214bf1762a78ec0e21198af8595e322f6a69e042fd2745d5b8196565e44f
     (SirenEditor is NOT in this package — it is a separate
     download on the release page.)
 switch/gtav-scripthook/assets/lspdnx/*.png  (14 files)

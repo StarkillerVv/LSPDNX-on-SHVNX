@@ -104,8 +104,13 @@ struct StopNatives {
     bool giveWeapon = false, shootAt = false, aimGun = false;
     bool combatPed = false, isShooting = false,
          damagedByWeapon = false, dmgClear = false;
-    // Walk-up prompt (section 17): the help-text pair.
-    bool helpBegin = false, helpEnd = false;
+    // Walk-up prompt (section 17). The help-text pair
+    // (BEGIN/END_TEXT_COMMAND_DISPLAY_HELP) is GONE
+    // (2026-11-15, helptext inventory D2): the game's own
+    // help bar is dead — zero call sites — and the flags
+    // those probes wrote were never read anywhere. The
+    // CornerHint "Speak with driver" prompt is a different
+    // prompt and still stands.
     // Stop The Ped (section 18): the ordered-out driver's hold.
     bool standStill = false;
     // Vehicle services (section 20): the responder spawn + tow
@@ -225,6 +230,17 @@ struct Pullover {
     // walk-up ends unrolled: the roll resolves in front of
     // the officer, never at the park.
     bool scenarioPending;
+    // SF-2 (stops audit F-11): the roll has RUN this stop —
+    // set by StopScenarioRoll itself, and only when the roll
+    // read a READY persona (TS-P4 C-2). Arrivals arm
+    // scenarioPending only while this stands false, so the
+    // encounter's dice are rolled once per encounter: the
+    // re-arm used to re-draw the invented residual 3% at
+    // every reposition (≈8.7% by the third roll, ≈14% by
+    // the fifth), taxing exactly the drivers already judged
+    // compliant. Zeroed at StopBegin and in StopEnd's zero
+    // block beside scenarioPending.
+    bool scenarioRolled;
     // Passenger persona joins (extended scan X-13,
     // 2026-11-14): the occupant set is latched ONCE, at the
     // stop's first arrival at Stopped (the persona count's
@@ -438,6 +454,10 @@ void StopLogAcquire(const char* name, uint32_t model);
 void StopLogLost(const char* name, uint32_t model);
 void StopLogEnd(const char* why, const char* name, uint32_t model);
 void StopLogCp(const char* line);
+// The callout lines' own ring (duty.cpp): CalloutLogCp is
+// StopLogCp's shape on a separate ring, so a manager session's
+// per-start lines survive the Pullover ring's churn.
+void CalloutLogCp(const char* line);
 void StopLogTicket(const char* name, uint32_t model, int32_t citations, int32_t offCount, int32_t total, const char* names);
 void StopLogBac(char* line, int& len, int cap, int32_t bac);
 void StopLogBreathalyzer(const char* name, uint32_t model, int32_t bac, int32_t code);
@@ -461,6 +481,11 @@ void StopDrugSwab();
 void StopFrisk();
 void StopHardStop();
 bool StopHornJust();
+// The horn HELD (same four-variant read as StopHornJust,
+// control 86: groups 0 + 2, normal + disabled): the tone
+// section's L3 hold/release edge reads it — one reader of
+// the physical L3, the game still owns the control.
+bool StopHornDown();
 enum StopTicketOutcome : int32_t {
     kStopTicketNone = 0,    // no selected offence filed
     kStopTicketPartial = 1, // some, not all, filed

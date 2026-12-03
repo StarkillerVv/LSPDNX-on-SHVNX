@@ -449,6 +449,18 @@ void SelfTest::Step() {
                     DlsResolve(0x9BAA707Cu, dlsSrc, dlsSel);
                 Check2(sheriffCfg != nullptr &&
                        (dlsSrc == 1 || dlsSrc == 2));
+                // Garage bike (2026-11-15): policeb resolves to
+                // a DLS config — the roster lists it and the
+                // config is there to light it, so the selector
+                // can preview and Take it. Source 1 = SD
+                // dls-policeb.xml, 2 = embedded default; the
+                // setting is 6 ("policebike").
+                int32_t pbSrc = 0, pbSel = 0;
+                const DlsCfg* policebCfg =
+                    DlsResolve(0xFDEFAEC3u, pbSrc, pbSel);
+                Check2(policebCfg != nullptr &&
+                       (pbSrc == 1 || pbSrc == 2) &&
+                       DlsSettingIdForModel("policeb") == 6);
                 // Lag fix, 2026-10-25: the station-log save
                 // throttle predicate (pure). Dirty + a full
                 // interval elapsed = due; not dirty or early =
@@ -462,6 +474,40 @@ void SelfTest::Step() {
                                          4294966796u) &&
                        !StationLogSaveDue(true, 400u,
                                           4294966796u));
+                // FEED-Q (2026-11-15): the stacking feed
+                // queue's pure ring (core.cpp). The first
+                // line posts now; a burst queues in FIFO
+                // order; the drain holds a full 2 s between
+                // posts; a full queue drops the OLDEST line
+                // and hands its text back for the log note.
+                {
+                    FeedQueue fq = {};
+                    char drop[FeedQueue::kTextCap];
+                    char out[FeedQueue::kTextCap];
+                    bool fqOk =
+                        FeedQueueOffer(fq, "one", 0, drop) ==
+                            kFeedPostNow &&
+                        FeedQueueOffer(fq, "two", 100, drop) ==
+                            kFeedQueued &&
+                        FeedQueueOffer(fq, "three", 200, drop) ==
+                            kFeedQueued &&
+                        !FeedQueueTake(fq, 1999, out) &&
+                        FeedQueueTake(fq, 2000, out) &&
+                        XmlStrEq(out, "two");
+                    FeedQueueOffer(fq, "four", 2100, drop);
+                    FeedQueueOffer(fq, "five", 2200, drop);
+                    FeedQueueOffer(fq, "six", 2300, drop);
+                    FeedQueueOffer(fq, "seven", 2400, drop);
+                    FeedQueueOffer(fq, "eight", 2500, drop);
+                    fqOk = fqOk && fq.count == 6 &&
+                           FeedQueueOffer(fq, "nine", 2600,
+                                          drop) ==
+                               kFeedQueuedDropped &&
+                           XmlStrEq(drop, "three") &&
+                           FeedQueueTake(fq, 4600, out) &&
+                           XmlStrEq(out, "four");
+                    Check2(fqOk);
+                }
                 // Lag fix, 2026-10-25: the rt line's
                 // transition signature (pure). The steady Off
                 // tuple (his hardware line: stage 1, engaged,
@@ -629,12 +675,17 @@ void SelfTest::Step() {
                 // "Unmarked Cruiser") rides at index 3 by the
                 // generator's 2026-10-20 amendment — described
                 // in the data but in no agency's loadout list.
+                // policeb (0xFDEFAEC3, "Police Biker") rides at
+                // index 6, pinned 2026-11-15: the garage bike
+                // must never silently drop from the roster.
                 bool rosterOk = kSceneRoster.count == 18 &&
                                 kSceneRoster.items != nullptr &&
                                 kSceneRoster.items[0].model ==
                                     0x79FBB0C5u &&
                                 kSceneRoster.items[3].model ==
-                                    0x8A63C7B9u;
+                                    0x8A63C7B9u &&
+                                kSceneRoster.items[6].model ==
+                                    0xFDEFAEC3u;
                 for (int32_t i = 0; i < kSceneRoster.count; ++i) {
                     if (!kSceneRoster.items[i].model ||
                         !kSceneRoster.items[i].name)
@@ -1601,6 +1652,32 @@ void SelfTest::Step() {
                 const char* fxDict = nullptr;
                 const char* fxClip = nullptr;
                 int32_t fxFlags = 0;
+                // K-1 Cite-pick repair + end-reason log
+                // (resolution audit, 2026-11-15), pinned on
+                // the shipped tables: the dead needles find
+                // nothing, the repaired needles land on the
+                // entries the handler's comment names, the
+                // poaching charge find lands on "(M)Poaching",
+                // and every one of the 42 end reasons has a
+                // wire name (the two reserved choreo names
+                // included; the 42nd is PF-4's chase-dead,
+                // appended 2026-11-16).
+                const int32_t citePeace =
+                    CalloutFindCitation("Disturbing", "Peace");
+                const int32_t citeEquip = CalloutFindCitation(
+                    "Improper Lighting", "No Light at Night");
+                const int32_t citeReckless =
+                    CalloutFindCitation("Reckless", "Careless");
+                const int32_t chargePoach =
+                    CalloutFindCharge("Poaching");
+                const int32_t citeGraffiti = CalloutFindCitation(
+                    "Graffiti", "594.8");
+                bool reasonNamesOk = kCoEndReasonCount == 43;
+                for (int32_t r = 0; r < kCoEndReasonCount; ++r)
+                    if (!CalloutEndReasonName(r)[0] ||
+                        CoAnimStrEq(CalloutEndReasonName(r),
+                                    "unknown"))
+                        reasonNamesOk = false;
                 Check2(PersonaSeedCarries(5) &&
                        !PersonaSeedCarries(6) &&
                        !PersonaSeedCarries(0) &&
@@ -1624,16 +1701,81 @@ void SelfTest::Step() {
                                                   true) &&
                        !CalloutOpenCarryHitClause(false, true,
                                                   false) &&
+                       // K-1 + §7 pins (see the locals above):
+                       // the shipped dead needles find nothing
+                       // in either table; the repaired picks
+                       // land on their named entries.
+                       CalloutFindCitation("Disturbance",
+                                           "Disorderly") < 0 &&
+                       CalloutFindCitation("Hunting",
+                                           "Poach") < 0 &&
+                       CalloutFindCitation("Defective",
+                                           "Equipment") < 0 &&
+                       citePeace >= 0 &&
+                       CalloutNameHas(
+                           kClCitations[citePeace].name,
+                           "Disturbing the Peace") &&
+                       citeEquip >= 0 &&
+                       CalloutNameHas(
+                           kClCitations[citeEquip].name,
+                           "Improper Lighting") &&
+                       citeReckless >= 0 &&
+                       CalloutNameHas(
+                           kClCitations[citeReckless].name,
+                           "Driving") &&
+                       chargePoach >= 0 &&
+                       CalloutNameHas(
+                           kClCharges[chargePoach].name,
+                           "Poaching") &&
+                       citeGraffiti >= 0 &&
+                       CalloutNameHas(
+                           kClCitations[citeGraffiti].name,
+                           "Graffiti") &&
+                       reasonNamesOk &&
+                       CoAnimStrEq(
+                           CalloutEndReasonName(kCoEndLeave),
+                           "leave") &&
+                       CoAnimStrEq(
+                           CalloutEndReasonName(kCoEndCiteFiled),
+                           "cite-filed") &&
+                       CoAnimStrEq(
+                           CalloutEndReasonName(
+                               kCoEndChoreoTimeoutEnd),
+                           "choreo-timeout-end") &&
+                       CoAnimStrEq(
+                           CalloutEndReasonName(
+                               kCoEndChoreoAbortEnd),
+                           "choreo-abort-end") &&
+                       CoAnimStrEq(
+                           CalloutEndReasonName(kCoEndBuildFail),
+                           "build-fail") &&
+                       CoAnimStrEq(CalloutEndReasonName(-1),
+                                   "unknown") &&
+                       // F-3: the Traffic Stop Backup
+                       // situation table's boundaries
+                       // (warrant 40 / flee 20 / comply 40).
+                       CalloutTsbSituationFor(0) ==
+                           kCoTsbWarrant &&
+                       CalloutTsbSituationFor(39) ==
+                           kCoTsbWarrant &&
+                       CalloutTsbSituationFor(40) ==
+                           kCoTsbFlee &&
+                       CalloutTsbSituationFor(59) ==
+                           kCoTsbFlee &&
+                       CalloutTsbSituationFor(60) ==
+                           kCoTsbComply &&
+                       CalloutTsbSituationFor(99) ==
+                           kCoTsbComply &&
                        // A/B box + shared lifetime
                        // (2026-11-14): the rect function
                        // reproduces both of his photo cases
                        // from the composed lines alone —
                        // the one-line-RP card (Suspicious
                        // Parked Car: left 0.066, width
-                       // 0.149, bottom 0.750) and the
+                       // 0.149, top 0.737 lifted) and the
                        // two-line-RP card (K9 Backup
-                       // Required: width 0.1455, bottom
-                       // 0.766) — and the duration seams
+                       // Required: width 0.1455, top 0.737
+                       // lifted) — and the duration seams
                        // carry the game's own formulas
                        // (MESSAGETEXT 13000 + 25/char,
                        // TICKER 10000 + 25/char), with the
@@ -1641,6 +1783,13 @@ void SelfTest::Step() {
                        // shared lifetime on a real body
                        // length (the K9 offer's 164 chars:
                        // natural 17100 ms -> 17500 ms).
+                       // Lift (2026-11-15): both cases'
+                       // tops are 0.737 after the minimap
+                       // lift (bottom 0.768, clear of the
+                       // highest measured minimap top
+                       // 0.771) — the clearance is pinned
+                       // directly below, not just implied
+                       // by the top range.
                        CalloutOfferBoxRect(
                            "LOS SANTOS POLICE DEPT.",
                            "Call: Suspicious Parked Car",
@@ -1670,13 +1819,20 @@ void SelfTest::Step() {
                            "Call: Suspicious Parked Car",
                            "Skid Row - Code 2",
                            "RP: member of the public")
-                               .top > 0.7485f &&
+                               .top > 0.7355f &&
                        CalloutOfferBoxRect(
                            "LOS SANTOS POLICE DEPT.",
                            "Call: Suspicious Parked Car",
                            "Skid Row - Code 2",
                            "RP: member of the public")
-                               .top < 0.7515f &&
+                               .top < 0.7385f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: Suspicious Parked Car",
+                           "Skid Row - Code 2",
+                           "RP: member of the public")
+                               .top + kOfferBoxHeight <
+                           0.771f &&
                        CalloutOfferBoxRect(
                            "LOS SANTOS POLICE DEPT.",
                            "Call: K9 Backup Required",
@@ -1697,14 +1853,22 @@ void SelfTest::Step() {
                            "Skid Row - Code 3",
                            "RP: unit requests K9 for a "
                            "vehicle search")
-                               .top > 0.7645f &&
+                               .top > 0.7355f &&
                        CalloutOfferBoxRect(
                            "LOS SANTOS POLICE DEPT.",
                            "Call: K9 Backup Required",
                            "Skid Row - Code 3",
                            "RP: unit requests K9 for a "
                            "vehicle search")
-                               .top < 0.7675f &&
+                               .top < 0.7385f &&
+                       CalloutOfferBoxRect(
+                           "LOS SANTOS POLICE DEPT.",
+                           "Call: K9 Backup Required",
+                           "Skid Row - Code 3",
+                           "RP: unit requests K9 for a "
+                           "vehicle search")
+                               .top + kOfferBoxHeight <
+                           0.771f &&
                        CalloutFeedMessageTextMs(150) == 16750 &&
                        CalloutFeedTickerMs(159) == 13975 &&
                        CalloutOfferTimeMultiplier(164) *
@@ -2641,7 +2805,7 @@ void WriteSelfTestFile() {
     r.Add(t.clTablesOk ? "OK" : "FAIL");
     r.Add("\nPHASE6 records roundtrip ");
     r.Add(t.clRecordsOk ? "OK" : "FAIL");
-    r.Add(" persons=40 cases=48");
+    r.Add(" persons=360 cases=432");
     r.Add("\nPHASE6 computelink map19=15 ");
     r.Add(t.clMapOk ? "OK" : "FAIL");
     r.Add("\nPHASE7 tools settings roundtrip ");

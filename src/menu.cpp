@@ -112,12 +112,6 @@ int32_t DisplayAgency() {
 // Locker's Agency row adjusts through LockerMenuAdjustRow,
 // same SET_AGENCY invoke.)
 void MenuActivateDuty() {
-    if (FleetTestActive()) {
-        // A duty change swaps the player model + loadout; doing it
-        // under the fleet test's walk would invalidate the run.
-        Notify("Fleet test running - finish or abort it first");
-        return;
-    }
     Ped ped = 0;
     if (!PlayerReady(ped)) return;
     int32_t st = 0;
@@ -568,20 +562,14 @@ void MenuTick() {
             DlsMenuAdjustRow(row, -1);
         if (NavStep(kCtrlRight, g_menu.nextRight))
             DlsMenuAdjustRow(row, 1);
-        if (CtrlJust(kCtrlAccept) && row == kDlsFleetTestRow)
-            FleetTestStart();
     } else if (g_menu.page == 13) {
         // Tools: toggles + radar settings adjust here; the DLS
         // section routes through ToolsMenuAdjustRow into the
-        // same DLS cores the old page 1 drove, and Fleet Test
-        // still fires on A at its row.
+        // same DLS cores the old page 1 drove.
         if (NavStep(kCtrlLeft, g_menu.nextLeft))
             ToolsMenuAdjustRow(row, -1);
         if (NavStep(kCtrlRight, g_menu.nextRight))
             ToolsMenuAdjustRow(row, 1);
-        if (CtrlJust(kCtrlAccept) &&
-            row == kToolsDlsBase + kDlsFleetTestRow)
-            FleetTestStart();
     } else if (g_menu.page == 10) {
         // Traffic Manager: sliders cycle with Left/Right; the
         // action rows fire on A (Place enters the placement
@@ -1396,6 +1384,15 @@ bool CornerHintDrawIcons() {
     }
     return true;
 }
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): the hint leg — see the core.h declaration.
+// The bar draws this frame exactly when CornerHintDraw's
+// own gate passes (a hint posted in this frame, non-empty
+// text); the icons path draws the same bar, so it shares
+// the verdict.
+bool CornerHintLive() {
+    return g_hintFrame == g_frameNo && g_hintText[0] != '\0';
+}
 void CornerHintDraw() {
     if (g_hintFrame != g_frameNo || !g_hintText[0]) return;
     if (CornerHintDrawIcons()) return;
@@ -1445,10 +1442,12 @@ bool MenuRowIsSlider(int32_t page, int32_t row) {
                 // nothing cycles
             return !g_core.onDuty &&
                    (row == 0 || row == 1 || (row >= 2 && row <= 8));
-        case 13: // Tools: radar + ALPR toggles, radar Mode /
-                 // Threshold / Units / Radius, DLS Stage (the
-                 // Config slider died with the tiers, Phase 4)
-            return row <= 6;
+        case 13: // Tools: ALPR / Speed Radar / Speedgun
+                 // toggles, Radius, Radar Threshold / Units —
+                 // every tool row adjusts; the DLS section's
+                 // rows below them do not (Phase 4: the Config
+                 // slider died with the tiers)
+            return row <= 5;
         case 15: // Dispatch: Available (toggle) + Frequency
                  // (cycle) adjust; the rest are readouts / A
             return row <= 1;

@@ -4657,6 +4657,16 @@ int32_t EmsNearestHospital(float x, float y) {
     }
     return best;
 }
+// F-2 (resolution audit): the nearest hospital point, exported
+// for the Ambulance Escort callout's drive task — one hospital
+// table, read by both the EMS machine and the callout.
+void EmsNearestHospitalPoint(float x, float y, float& hx,
+                             float& hy, float& hz) {
+    const int32_t i = EmsNearestHospital(x, y);
+    hx = kEmsHospitals[i].x;
+    hy = kEmsHospitals[i].y;
+    hz = kEmsHospitals[i].z;
+}
 // The first-responder decision (INI [Units], the prep's
 // simplified triggers). Pure: the PHASE10 dry run drives it.
 bool EmsComposeFire(bool fireNear, bool mva, int32_t patients,
@@ -7481,7 +7491,8 @@ bool EmsAbortSelfTest() {
 // ===========================================================================
 
 // --- Lifetime stats (prep section 6; store LXP12) ----------------
-// pursuits / won (arrested) / lost (incl. given up) / PITs
+// pursuits / won (arrested) / lost (escaped; a termination
+// counts neither since PF-1) / PITs
 // (clean judgements). Per-persona pursuit counters would need a
 // PersonaRec layout change; the per-person record of a pursuit
 // is the evading charge filed on the arrested ending (below).
@@ -7682,6 +7693,15 @@ const PursuitBlockComp& PursuitBlockCompFor(int32_t level) {
 // Endings (EV_PURSUIT b values; 0 = started).
 constexpr int32_t kPuEndArrested = 1, kPuEndLost = 2,
                   kPuEndWrecked = 3, kPuEndGivenUp = 4;
+// PF-4: death is an ending of its own — PC's end report
+// tallies apprehended / killed / outstanding as separate
+// columns. Death used to resolve as kPuEndWrecked; that
+// value is now producerless and RESERVED (the same
+// specified-but-unproduced status the callout enum carries
+// for its reserved entries). Additive: no array is sized by
+// the ending value and every switch over it has a default
+// (P-P4 §4.4).
+constexpr int32_t kPuEndDead = 5;
 // Origins (EV_PURSUIT a values).
 constexpr int32_t kPuOriginStop = 1, kPuOriginCallout = 2;
 
@@ -7695,17 +7715,17 @@ const char* PursuitEvadingChargeName(int32_t origin) {
                                     : "Evading Arrest";
 }
 // Which durable stats counter a suspect's ending feeds
-// (X-7b): his arrest is a win, his escape — or the
-// pursuit given up on him — is a loss, his wreck feeds
-// neither (the LXP12 format has no wrecked counter; the
-// format is byte-stable). Pure — the per-suspect filing
-// and the boot battery read the same table. Returns
-// 0 = neither, 1 = won, 2 = lost.
+// (X-7b): his arrest is a win, his escape is a loss, his
+// wreck feeds neither (the LXP12 format has no wrecked
+// counter; the format is byte-stable). A termination
+// feeds neither either (PF-1: GivenUp files nothing —
+// PC's disengage books no outcome). Pure — the per-suspect
+// filing and the boot battery read the same table.
+// Returns 0 = neither, 1 = won, 2 = lost.
 int32_t PursuitStatsOutcomeFor(int32_t ending) {
     switch (ending) {
         case kPuEndArrested: return 1;
-        case kPuEndLost:
-        case kPuEndGivenUp: return 2;
+        case kPuEndLost: return 2;
         default: return 0;
     }
 }
@@ -7753,6 +7773,11 @@ struct PursuitSuspect {
     int32_t lastVisualAt = 0;
     int32_t stillSince = 0;   // 0 = moving
     int32_t boxedSince = 0;   // 0 = not boxed
+    // PF-2: the ped-gone confirmation stamp — the game
+    // time the ped was first observed not existing
+    // (0 = he exists). A vanish resolves only when a
+    // later beat still finds him gone.
+    int32_t goneSince = 0;
     bool surrendered = false;
     bool bailed = false;      // foot mode
     bool stripHit = false;    // crossed our spike strip
@@ -7796,6 +7821,16 @@ struct PursuitState {
     int32_t primary = -1;
     int32_t startedAt = 0;
     int32_t lastBeat = 0;
+    // PF-1 (PUR-14): the GivenUp trigger hygiene — the
+    // off-duty and officer-dead samples at Pass 0 must hold
+    // on two consecutive beats before PursuitFinish may
+    // fire (the depStillBeats idiom). A genuine teardown
+    // persists indefinitely and costs one beat; a one-beat
+    // state flicker closes nothing. Zeroed with the state
+    // at every close and start, so neither counter can leak
+    // into the next pursuit.
+    int32_t givenUpDutyBeats = 0;
+    int32_t givenUpDeadBeats = 0;
     int32_t phase = 1;
     // Pursuit level (section 2b): the response escalation axis,
     // 1..5, climbs on the 90 s clock + instantly on events,
@@ -7915,6 +7950,47 @@ bool BlipHandleIsLiveOther(Blip h) {
     return false;
 }
 
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): the live-blip census — see the
+// backup_pursuit.h declaration. Mirrors BlipHandleIsLiveOther's
+// handle list exactly (the tree's own live-blip definition),
+// one " handle:sprite" entry per live blip. Read-only: an
+// existence check + a sprite read per handle, nothing drawn
+// or removed.
+void BlipLiveCensus(StrBuf& list, int32_t& count) {
+    auto add = [&list, &count](Blip h) {
+        if (!h || !HUD::DOES_BLIP_EXIST(h)) return;
+        ++count;
+        list.Add(" ");
+        list.Num(int32_t(h));
+        list.Add(":");
+        list.Num(HUD::GET_BLIP_SPRITE(h));
+    };
+    for (int32_t i = 0; i < kStationCount; ++i)
+        add(g_stationBlips[i]);
+    for (int32_t i = 0; i < 2; ++i)
+        add(g_chkHome.blip[i]);
+    add(g_chk.blip);
+    for (int32_t i = 0; i < kCustodyCap; ++i)
+        add(g_custody[i].blip);
+    add(g_ptx.blip);
+    for (int32_t i = 0; i < kToolsCaptureCap; ++i)
+        add(g_tools.captures[i].blip);
+    add(g_tools.flagBlip);
+    add(g_tools.alertBlip);
+    add(g_co.scene.blip);
+    add(g_co.scene.fleeBlip);
+    for (int32_t i = 0; i < kBkSlotCount; ++i)
+        add(g_bk.units[i].blip);
+    add(g_bk.partnerBlip);
+    for (int32_t i = 0; i < kPuSuspectCap; ++i)
+        add(g_pu.suspects[i].blip);
+    add(g_pu.stripBlip);
+    add(g_pu.depBlip);
+    add(g_svc.blip);
+    add(g_dutyCarBlip);
+}
+
 // Contact exclusion (the doctrine): the pursuit's suspects
 // and their cars are never contact candidates — the pursuit
 // owns them (PUR-02: every live suspect, not just one).
@@ -7934,6 +8010,14 @@ bool PursuitVehOwned(Vehicle veh) {
 }
 
 bool PursuitActive() { return g_pu.active; }
+// Merged display (2026-11-15): see backup_pursuit.h — the
+// panel's standing test and row accessors for the merged
+// block the callout side draws when both surfaces are live.
+bool PursuitPanelStanding() {
+    return g_pu.active && g_pu.panelTitle[0] != 0;
+}
+const char* PursuitPanelTitleText() { return g_pu.panelTitle; }
+const char* PursuitPanelLineText() { return g_pu.panelLine; }
 int32_t PursuitOutcome() { return g_puOutcome; }
 int32_t PursuitNow() { return MISC::GET_GAME_TIMER(); }
 int32_t PursuitRand(int32_t lo, int32_t hi) {
@@ -8069,16 +8153,19 @@ void PursuitBuildTitle(PursuitSuspect& s) {
 // A suspect blip's face by his rank (blip variety, 2026-11-14
 // — docs/BLIP-VARIETY-PROPOSAL.md Part C): the PRIMARY wears
 // the wanted star (58), flashing — flash is reserved for "act
-// on this now"; secondaries wear the criminal-player face
-// (54), steady. Red family for both, as the shipped mark was.
+// on this now"; secondaries wear the proven dot (1), steady.
+// (2026-11-15: secondaries wore the criminal-player face, 54
+// — the big red square StarkillerVv disliked.) Red family
+// for both, as the shipped mark was.
 // Called at the latch (the fresh start names slot 0 primary
 // before latching; a join is never primary) and again for the
 // new primary at a D3 handover — event seams only, never per
 // frame.
 void PursuitSuspectBlipFace(PursuitSuspect& s, bool primary) {
     if (!s.blip) return;
-    BlipSetSprite(s.blip, primary ? 58 : 54); // CRIM_WANTED /
-                                              // CRIM_PLAYER
+    BlipSetSprite(s.blip, primary ? 58 : 1); // CRIM_WANTED /
+                                              // proven dot (was
+                                              // CRIM_PLAYER 54)
     if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(s.blip, 1);
     ProbeCustodyNatives();
     if (g_cun.blipFlashes) HUD::SET_BLIP_FLASHES(s.blip, primary);
@@ -8220,6 +8307,18 @@ bool PursuitStart(Ped ped, Vehicle veh, int32_t origin,
         PursuitStatsAdopt();
         PursuitLatchSuspect(slot, ped, veh, personaSlot,
                             PursuitNow(), origin, true);
+        // PF-6 (the BF1 join gap): the fresh branch latches
+        // the car's passengers as suspects on the same latch
+        // (below); the join branch never did — a joined
+        // suspect's passengers were never latched, never
+        // counted, and had no pursuit endings at all, while
+        // the same car's occupants at a fresh start are full
+        // suspects. PC's membership is per-Ped. One call; it
+        // degrades at the cap exactly as a fresh latch does
+        // (it breaks when no slot is free, so a join into a
+        // nearly full pursuit latches the driver and skips
+        // the passengers).
+        PursuitLatchPassengers(veh, PursuitNow(), origin);
         // A join is not a new pursuit: no started count, no
         // EV_PURSUIT start event, no clock/phase reset — the
         // incident's shared state stands. The panel title
@@ -8404,6 +8503,34 @@ void PursuitWriteWantedFor(PursuitSuspect& s) {
         // charge writer above.
         StopLogCp("pursuit: wanted write skipped (no persona)");
     }
+}
+// SF-1 (stops audit F-4): the UNLATCHED variants of the two
+// writers above, for a fleeing driver no pursuit slot holds
+// — a stop-born flee whose latch was refused (a callout
+// pursuit live, the pair already latched, no free slot).
+// On PC the case cannot exist: the flee conversion always
+// builds the chase and the booking is inseparable from the
+// flee (T-11). Here the refusal exists because origins and
+// slots can conflict, so the booking must not depend on the
+// latch succeeding. The writers touch only ped / personaSlot
+// / seed / origin, so a stack suspect record carries the
+// flee: the X-4 persona force inside each writer fills the
+// slot + seed from the generated record (Gate C preserved),
+// and the charge follows the stop origin — "Fleeing Traffic
+// Stop" — exactly as a stop latch's own filing would name it.
+void PursuitFileEvadingUnlatched(Ped ped, int32_t personaSlot) {
+    PursuitSuspect tmp;
+    tmp.ped = ped;
+    tmp.personaSlot = personaSlot;
+    tmp.origin = kPuOriginStop;
+    PursuitFileEvadingFor(tmp);
+}
+void PursuitWriteWantedUnlatched(Ped ped, int32_t personaSlot) {
+    PursuitSuspect tmp;
+    tmp.ped = ped;
+    tmp.personaSlot = personaSlot;
+    tmp.origin = kPuOriginStop;
+    PursuitWriteWantedFor(tmp);
 }
 // BF1 (B-3): the proximity gate for the surrender claim —
 // the custody verb range (custody.cpp kCustodyRange), read
@@ -8622,10 +8749,77 @@ void PursuitDeployCleanup() {
 // A non-final resolution posts a continuation line instead
 // of a pursuit-over line, and a primary resolution hands
 // the primary over (D3) and re-points the seam + panel.
+// PF-0 (pursuit-endings audit §8): WHY an ending fired.
+// The reason is the mechanism, never the ending — three
+// triggers share ending 4 (GivenUp), two mechanisms share
+// ending 2 (Lost), six share ending 1 (Arrested) — so the
+// reason is chosen at the resolution site, from the state
+// the site already holds, and rides the resolve/close
+// funnels as a parameter. 12 values: 9 per-suspect, 3
+// global (a PursuitFinish close files the global reason
+// on every suspect it resolves).
+constexpr int32_t kPuReasonNone = 0,
+                  kPuReasonCustodyGate = 1,
+                  kPuReasonDetainedUpgrade = 2,
+                  kPuReasonClaimBoxed = 3,
+                  kPuReasonClaimBailRoll = 4,
+                  kPuReasonClaimSurrender = 5,
+                  kPuReasonClaimExhaustion = 6,
+                  kPuReasonSuspectDead = 7,
+                  kPuReasonPedGone = 8,
+                  kPuReasonNoVisual = 9,
+                  kPuReasonGivenUpOffDuty = 10,
+                  kPuReasonGivenUpOfficerDead = 11,
+                  kPuReasonGivenUpCalloutEnd = 12;
+const char* PursuitEndReasonName(int32_t reason) {
+    switch (reason) {
+        case kPuReasonCustodyGate: return "custody-gate";
+        case kPuReasonDetainedUpgrade: return "detained-upgrade";
+        case kPuReasonClaimBoxed: return "claim-boxed";
+        case kPuReasonClaimBailRoll: return "claim-bail-roll";
+        case kPuReasonClaimSurrender: return "claim-surrender";
+        case kPuReasonClaimExhaustion: return "claim-exhaustion";
+        case kPuReasonSuspectDead: return "suspect-dead";
+        case kPuReasonPedGone: return "ped-gone";
+        case kPuReasonNoVisual: return "no-visual";
+        case kPuReasonGivenUpOffDuty: return "givenup-off-duty";
+        case kPuReasonGivenUpOfficerDead:
+            return "givenup-officer-dead";
+        case kPuReasonGivenUpCalloutEnd:
+            return "givenup-callout-end";
+        default: return "unknown";
+    }
+}
+// The two PF-0 lines (audit §8.1): one per suspect
+// resolution, one per pursuit close — greppable on
+// reason=, through the pursuit file's own logger. The
+// feed stays the player's surface; the log is the record.
+void PursuitLogResolve(int32_t reason, int32_t ending) {
+    StrBuf line;
+    line.Add("pursuit resolve reason=");
+    line.Add(PursuitEndReasonName(reason));
+    line.Add(" ending ");
+    line.Num(ending);
+    StopLogCp(line.buf);
+}
+void PursuitLogEnd(int32_t origin, int32_t reason,
+                   int32_t ending) {
+    StrBuf line;
+    line.Add("pursuit end origin=");
+    line.Add(origin == kPuOriginCallout ? "callout" : "stop");
+    line.Add(" reason=");
+    line.Add(PursuitEndReasonName(reason));
+    line.Add(" ending ");
+    line.Num(ending);
+    StopLogCp(line.buf);
+}
 // The per-suspect half of an ending: car fire close-out,
 // the filing, the session counts, the durable won/lost
-// count, the EMS note. No shared state moves here.
-void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
+// count, the EMS note. No shared state moves here. The
+// PF-0 reason rides in because one filing decision keys
+// on it (PF-2: the ped-gone wanted skip).
+void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending,
+                              int32_t reason) {
     // Car fire ends with the suspect's pursuit (section 15's
     // addition): the underneath drive-by is cleared
     // explicitly, not left to die with the state reset — a
@@ -8646,12 +8840,38 @@ void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
             g_pursuitLog.arrested += 1;
             break;
         case kPuEndLost:
-        case kPuEndGivenUp:
-            PursuitWriteWantedFor(s);
+            // PF-2, booking tier: gone is not fled. A
+            // confirmed vanish (reason=ped-gone) resolves
+            // Lost for the mailbox, the feed and the session
+            // count — the pursuit did lose him — but files
+            // NO wanted write: the wanted flag belongs to a
+            // witnessed escape (reason=no-visual), not to an
+            // engine disappearance (the callout side's
+            // gone/fled separation; PC frees a non-existent
+            // suspect silently).
+            if (reason != kPuReasonPedGone)
+                PursuitWriteWantedFor(s);
             g_pursuitLog.lost += 1;
+            break;
+        case kPuEndGivenUp:
+            // PF-1 (PUR-14): a termination is a disengage
+            // (PC E-11/E-12) — it files NOTHING per suspect:
+            // no wanted write, no charge, no session count,
+            // and (PursuitStatsOutcomeFor) no durable won or
+            // lost. The suspect is freed unresolved; the
+            // close itself, the feed line, the EV_PURSUIT
+            // event and the mailbox value stand unchanged.
             break;
         case kPuEndWrecked:
             g_pursuitLog.wrecked += 1;
+            break;
+        case kPuEndDead:
+            // PF-4: a death counts in its own session
+            // column (PC's killed); no charge, no wanted;
+            // the durable outcome is 0 (neither — LXP12 has
+            // no dead counter, so the format stays
+            // byte-stable).
+            g_pursuitLog.dead += 1;
             break;
         default:
             break;
@@ -8669,10 +8889,14 @@ void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
             PursuitStatsSave();
         }
     }
-    // Better EMS: a wrecked-out suspect is a casualty scene —
-    // arm the EMS suggestion at the wreck. An arrest is
-    // Custody's; a lost / given-up suspect is gone.
-    if (ending == kPuEndWrecked && s.ped &&
+    // Better EMS: a dead suspect is a casualty scene — arm
+    // the EMS suggestion at the body. PF-4 re-keyed this arm
+    // from Wrecked to Dead: death was Wrecked's only producer,
+    // so the arm's caseload is unchanged by the move — a
+    // wreck with a live driver bails, the casualty at the
+    // scene is the dead man. An arrest is Custody's; a lost /
+    // given-up suspect is gone.
+    if (ending == kPuEndDead && s.ped &&
         ENTITY::DOES_ENTITY_EXIST(s.ped)) {
         Vector3 sp = ENTITY::GET_ENTITY_COORDS(s.ped, true);
         Ped wreck[1] = {s.ped};
@@ -8685,7 +8909,7 @@ void PursuitFileSuspectEnding(PursuitSuspect& s, int32_t ending) {
 // mailbox, the event and the pursuit-over feed line carry
 // (D4). The durable won/lost no longer rides it (X-7b):
 // every suspect already counted his own at his resolve.
-void PursuitClosePursuit(int32_t ending) {
+void PursuitClosePursuit(int32_t ending, int32_t reason) {
     PursuitState& u = g_pu;
     const int32_t origin = u.origin;
     // Batch 2 (BF5, B-23): the seam units leave with the
@@ -8716,33 +8940,48 @@ void PursuitClosePursuit(int32_t ending) {
             Notify("Suspect lost - wanted flag filed");
             break;
         case kPuEndGivenUp:
-            Notify("Pursuit terminated - suspect wanted");
+            // PF-1: the line drops the wanted claim it no
+            // longer performs — a termination files nothing.
+            Notify("Pursuit terminated");
             break;
         case kPuEndWrecked:
             Notify("Pursuit over - suspect vehicle wrecked");
+            break;
+        case kPuEndDead:
+            Notify("Pursuit over - suspect dead");
             break;
         default:
             break;
     }
     if (g_pursuitStore) PursuitStatsSave();
     g_stationLogDirty = true;
+    // PF-0: the close line, carrying the final suspect's
+    // reason (the D4 rule — the same plumbing that carries
+    // his ending) or the global reason of a PursuitFinish
+    // close.
+    PursuitLogEnd(origin, reason, ending);
     PushEvent(LxApi::EV_PURSUIT, origin, ending);
     g_puOutcome = ending;
     g_pu = PursuitState{};
 }
 // Resolve one suspect with an ending; closes the pursuit
-// when he was the last one live.
-void PursuitResolveSuspect(int32_t idx, int32_t ending) {
+// when he was the last one live. reason is the PF-0
+// mechanism that produced this resolution, chosen by the
+// caller at the site.
+void PursuitResolveSuspect(int32_t idx, int32_t ending,
+                           int32_t reason) {
     PursuitState& u = g_pu;
     if (idx < 0 || idx >= kPuSuspectCap) return;
     PursuitSuspect& s = u.suspects[idx];
     if (!s.live) return;
-    PursuitFileSuspectEnding(s, ending);
+    PursuitFileSuspectEnding(s, ending, reason);
+    // PF-0: every resolution logs — no exceptions.
+    PursuitLogResolve(reason, ending);
     if (s.blip) StopRemoveBlip(s.blip);
     s.blip = 0;
     s.live = false;
     if (PursuitLiveCount() == 0) {
-        PursuitClosePursuit(ending);
+        PursuitClosePursuit(ending, reason);
         return;
     }
     // The pursuit continues on the remaining suspects: the
@@ -8757,6 +8996,9 @@ void PursuitResolveSuspect(int32_t idx, int32_t ending) {
             break;
         case kPuEndWrecked:
             Notify("Suspect vehicle wrecked - pursuit continues");
+            break;
+        case kPuEndDead:
+            Notify("Suspect dead - pursuit continues");
             break;
         default:
             break;
@@ -8781,24 +9023,32 @@ void PursuitResolveSuspect(int32_t idx, int32_t ending) {
 // pursuit closes with it. Callers: the officer-side endings
 // (off duty / officer dead) and the PUR-14-gated callout
 // end — kPuEndGivenUp's only sources, as before.
-void PursuitFinish(int32_t ending) {
+void PursuitFinish(int32_t ending, int32_t reason) {
     if (!g_pu.active) return;
     for (int32_t i = 0; i < kPuSuspectCap; ++i) {
         PursuitSuspect& s = g_pu.suspects[i];
         if (!s.live) continue;
-        PursuitFileSuspectEnding(s, ending);
+        PursuitFileSuspectEnding(s, ending, reason);
+        // PF-0: a global close files one resolve line per
+        // suspect, each carrying the global reason — so a
+        // GivenUp names its producer on every suspect.
+        PursuitLogResolve(reason, ending);
         if (s.blip) StopRemoveBlip(s.blip);
         s.blip = 0;
         s.live = false;
     }
-    PursuitClosePursuit(ending);
+    PursuitClosePursuit(ending, reason);
 }
 // The Callouts hook: a chase-linked scene ending externally
 // (officer down, off duty, dispatch cancel) closes the pursuit
-// as given up — the lost bookkeeping minus the timer.
+// as given up. No trigger guard here (PF-1 §2.2): its
+// independent surface, the Dispatch End verb, is a deliberate
+// press — PC's terminate shape — and with PF-1's booking the
+// teardown surfaces that collapse into it are disengages,
+// not wanted-filings.
 void PursuitEndFromCallout() {
     if (g_pu.active && g_pu.origin == kPuOriginCallout)
-        PursuitFinish(kPuEndGivenUp);
+        PursuitFinish(kPuEndGivenUp, kPuReasonGivenUpCalloutEnd);
 }
 // --- Bail exit sequence (F5 remedy, 2026-10-30) ----------------
 // The bail's leave + flee pair had the flee-foot funnel's
@@ -8964,7 +9214,8 @@ bool PursuitBailRollSurrender(int32_t idx, int32_t trigger,
     Notify("Suspect surrendering in the car");
     StopLogCp("pursuit: bail surrendered in car (roll won)");
     if (PursuitClaimSuspect(s))
-        PursuitResolveSuspect(idx, kPuEndArrested);
+        PursuitResolveSuspect(idx, kPuEndArrested,
+                              kPuReasonClaimBailRoll);
     return true;
 }
 
@@ -9012,6 +9263,25 @@ void PursuitBailSuspect(int32_t idx) {
         // flushed the first — is now the supervisor's to
         // issue on exit confirmation (PursuitBailExitTick).
         PursuitBailExitArm(idx, s.ped, s.veh);
+    }
+    // PF-5: the suspect's blip was created on the VEHICLE at
+    // the latch, and nothing moved it at the bail — the red
+    // mark stayed on the abandoned car for the entire foot
+    // phase while the man ran (the panel's ON FOOT tag knew;
+    // the map lied). PC's chase blip follows the ped.
+    // Re-point it here: remove, re-add on the ped, re-face
+    // by rank. The whole re-point is guarded on s.blip
+    // (P-P4 §5.1): passengers carry no blip (s.blip == 0)
+    // and must not gain one at their bail.
+    if (s.blip) {
+        StopRemoveBlip(s.blip);
+        s.blip = 0;
+        if (g_sn.blipAdd) {
+            s.blip = HUD::ADD_BLIP_FOR_ENTITY(s.ped);
+            if (s.blip) BlipGraveyardForget(s.blip);
+            if (s.blip)
+                PursuitSuspectBlipFace(s, idx == u.primary);
+        }
     }
     // The seam stays live on the primary (Backup hunts
     // handles, and its on-scene units still converge on the
@@ -10039,30 +10309,65 @@ void PursuitTick500(Ped officer, int32_t now) {
     PursuitDeployTick500(now);
     if (!u.active) return;
     PursuitLevelTick500(now);
-    // Officer-side endings: off duty / down = given up (the
-    // lost bookkeeping minus the timer) — every live suspect
-    // resolves, the pursuit closes once (D4).
+    // Officer-side endings: off duty / down = given up —
+    // every live suspect resolves, the pursuit closes once
+    // (D4). PF-1 (PUR-14): both samples are single reads on
+    // this beat, so each must hold on TWO consecutive beats
+    // before the finish fires — a one-beat duty/death flicker
+    // used to end a healthy close pursuit for every suspect
+    // at once. No suspect-state guard, deliberately: PC's
+    // terminate frees even a surrendered suspect (E-11); the
+    // defect was the spurious firing and the escape booking,
+    // never that GivenUp can fire.
     if (!g_core.onDuty) {
-        PursuitFinish(kPuEndGivenUp);
-        return;
+        if (++u.givenUpDutyBeats >= 2) {
+            PursuitFinish(kPuEndGivenUp,
+                          kPuReasonGivenUpOffDuty);
+            return;
+        }
+    } else {
+        u.givenUpDutyBeats = 0;
     }
     if (ENTITY::IS_ENTITY_DEAD(officer, false)) {
-        PursuitFinish(kPuEndGivenUp);
-        return;
+        if (++u.givenUpDeadBeats >= 2) {
+            PursuitFinish(kPuEndGivenUp,
+                          kPuReasonGivenUpOfficerDead);
+            return;
+        }
+    } else {
+        u.givenUpDeadBeats = 0;
     }
     // Pass 1 — suspect-side ending gates, per suspect.
     for (int32_t i = 0; i < kPuSuspectCap; ++i) {
         PursuitSuspect& s = u.suspects[i];
         if (!s.live) continue;
         if (!s.ped || !ENTITY::DOES_ENTITY_EXIST(s.ped)) {
-            PursuitResolveSuspect(i, kPuEndLost); // gone: got away
-            if (!u.active) return;
+            // PF-2, grace tier: the resolve used to fire on
+            // FIRST observation of handle invalidity — no
+            // grace of any kind. Stamp the first observation
+            // and resolve only when a later beat (one full
+            // beat on, >= 500 ms) still finds him gone: a
+            // transient handle invalidity (one beat of
+            // streaming churn) can no longer end a pursuit
+            // or file a record. The custody/death/bailed
+            // gates below are skipped for the stamp beat by
+            // construction, and Pass 1 runs first on the
+            // confirming beat too, so no false Arrested or
+            // Dead can slip in ahead of the delayed resolve.
+            if (!s.goneSince) s.goneSince = now;
+            else if (now - s.goneSince >= 500) {
+                PursuitResolveSuspect(i, kPuEndLost,
+                                      kPuReasonPedGone);
+                if (!u.active) return;
+            }
             continue;
         }
+        s.goneSince = 0; // he exists — the stamp clears
         const int32_t custodyIdx = PursuitCustodyOf(s.ped);
         if (custodyIdx >= 0 &&
             g_custody[custodyIdx].base == kCustArrested) {
-            PursuitResolveSuspect(i, kPuEndArrested);
+            PursuitResolveSuspect(i, kPuEndArrested,
+                                  kPuReasonCustodyGate);
             if (!u.active) return;
             continue;
         }
@@ -10079,13 +10384,17 @@ void PursuitTick500(Ped officer, int32_t now) {
             // the next beat re-evaluates.
             if (CustodyUpgradeArrest(s.ped, officer) ==
                 kCustArrestUpgraded) {
-                PursuitResolveSuspect(i, kPuEndArrested);
+                PursuitResolveSuspect(i, kPuEndArrested,
+                                      kPuReasonDetainedUpgrade);
                 if (!u.active) return;
                 continue;
             }
         }
         if (ENTITY::IS_ENTITY_DEAD(s.ped, false)) {
-            PursuitResolveSuspect(i, kPuEndWrecked);
+            // PF-4: death resolves as its own ending, not
+            // as a wreck.
+            PursuitResolveSuspect(i, kPuEndDead,
+                                  kPuReasonSuspectDead);
             if (!u.active) return;
             continue;
         }
@@ -10096,7 +10405,9 @@ void PursuitTick500(Ped officer, int32_t now) {
         if (s.bailed) {
             if (s.surrendered) {
                 if (PursuitClaimSuspect(s)) {
-                    PursuitResolveSuspect(i, kPuEndArrested);
+                    PursuitResolveSuspect(
+                        i, kPuEndArrested,
+                        kPuReasonClaimExhaustion);
                     if (!u.active) return;
                 }
                 continue;
@@ -10134,7 +10445,9 @@ void PursuitTick500(Ped officer, int32_t now) {
                 StopLogCp("pursuit: suspect exhausted - "
                           "surrendering");
                 if (PursuitClaimSuspect(s)) {
-                    PursuitResolveSuspect(i, kPuEndArrested);
+                    PursuitResolveSuspect(
+                        i, kPuEndArrested,
+                        kPuReasonClaimExhaustion);
                     if (!u.active) return;
                 }
                 continue;
@@ -10180,6 +10493,23 @@ void PursuitTick500(Ped officer, int32_t now) {
             // wrong seed can form here.
             if (ps.used && ps.ped == s.ped) s.seed = ps.seed;
         }
+        // PF-3: a surrendered suspect is not fleeing — he
+        // is in the surrender task, not the evade task
+        // (PC's escape ladder filters on the evade task).
+        // Pass 2 used to visual-account him anyway, so a
+        // boxed, engine-off, hands-up man whose claim never
+        // landed resolved Lost + wanted after 30 s at range:
+        // the visible state and the booking contradicted
+        // each other. Refresh his visual stamp and skip the
+        // Lost test — refresh, not bare skip, so if the
+        // surrender later cancels (the Pass-3 break-and-
+        // drive) his escape clock restarts from the
+        // cancellation, never from a stale pre-surrender
+        // stamp.
+        if (s.surrendered) {
+            s.lastVisualAt = now;
+            continue;
+        }
         // Visual contact: the officer within 150 m — or the
         // air unit on station over the suspect (prep section
         // 2: the heli's eyes pause the loss timer).
@@ -10198,7 +10528,8 @@ void PursuitTick500(Ped officer, int32_t now) {
         }
         if (visual) s.lastVisualAt = now;
         if (now - s.lastVisualAt > 30000) {
-            PursuitResolveSuspect(i, kPuEndLost);
+            PursuitResolveSuspect(i, kPuEndLost,
+                                  kPuReasonNoVisual);
             if (!u.active) return;
             continue;
         }
@@ -10207,9 +10538,13 @@ void PursuitTick500(Ped officer, int32_t now) {
     // Pass 3 — the vehicle legs, per suspect. A bailed
     // suspect is foot mode: his endings were the passes
     // above, exactly as the singleton's early return had it.
+    // A goneSince-stamped suspect (PF-2) is mid-confirmation:
+    // his legs wait too, so the vehicle-gone leg below cannot
+    // bail a man who no longer exists and post "Suspect
+    // bailing on foot!" for him (P-P4 §2.4 build note).
     for (int32_t i = 0; i < kPuSuspectCap; ++i) {
         PursuitSuspect& s = u.suspects[i];
-        if (!s.live || s.bailed) continue;
+        if (!s.live || s.bailed || s.goneSince) continue;
         if (!s.veh || !ENTITY::DOES_ENTITY_EXIST(s.veh)) {
             PursuitBailSuspect(i); // the car went away: he runs
             continue;
@@ -10261,7 +10596,18 @@ void PursuitTick500(Ped officer, int32_t now) {
         if (g_pun.engineHealthGet &&
             VEHICLE::GET_VEHICLE_ENGINE_HEALTH(s.veh) <= 0.0f)
             wrecked = true;
-        if (wrecked) {
+        // PF-3 sibling (the P-P4 §8 kill): the wreck leg is
+        // guarded on s.surrendered. Unguarded, a wreck-
+        // triggered in-car surrender whose claim was out of
+        // range — the normal case — was RE-ROLLED at 50%
+        // every beat (the car stays undriveable, so the
+        // condition persists), and a lost re-roll bailed
+        // him, clearing the surrender: the surrender was
+        // revoked by dice within a beat or two, and won
+        // re-rolls spammed the feed/log lines. The surrender
+        // hold below owns a surrendered suspect; a wrecked
+        // surrendered car falls through to it.
+        if (wrecked && !s.surrendered) {
             // BF1 (B-18): the surrender roll before the bail.
             if (!PursuitBailRollSurrender(i, kPuBailWrecked,
                                           officer))
@@ -10277,7 +10623,12 @@ void PursuitTick500(Ped officer, int32_t now) {
         const int32_t stillMs = s.stillSince ? now - s.stillSince
                                              : 0;
         // Post-strip crawl -> bail soon after (prep section 2).
-        if (s.stripHit && speed < 4.0f) {
+        // PF-3 sibling: guarded on s.surrendered for the same
+        // reason as the wreck leg — the crawl clock keeps
+        // accumulating after the surrender it produced, and
+        // an unguarded leg re-rolled (25%) and could revoke
+        // that surrender by dice.
+        if (s.stripHit && speed < 4.0f && !s.surrendered) {
             if (!s.slowSince) s.slowSince = now;
             else if (now - s.slowSince > 5000) {
                 // BF1 (B-18): the surrender roll before the
@@ -10335,7 +10686,8 @@ void PursuitTick500(Ped officer, int32_t now) {
             if (g_sn.fwdSpeed)
                 VEHICLE::SET_VEHICLE_FORWARD_SPEED(s.veh, 0.0f);
             if (PursuitClaimSuspect(s)) {
-                PursuitResolveSuspect(i, kPuEndArrested);
+                PursuitResolveSuspect(i, kPuEndArrested,
+                                      kPuReasonClaimSurrender);
                 if (!u.active) return;
             } else if (speed > 3.0f) {
                 s.surrendered = false;
@@ -10357,7 +10709,8 @@ void PursuitTick500(Ped officer, int32_t now) {
                 TASK::TASK_HANDS_UP(s.ped, -1, officer, -1, 0);
             Notify("Suspect is boxed in - surrendering");
             if (PursuitClaimSuspect(s)) {
-                PursuitResolveSuspect(i, kPuEndArrested);
+                PursuitResolveSuspect(i, kPuEndArrested,
+                                      kPuReasonClaimBoxed);
                 if (!u.active) return;
             }
             continue;
@@ -10389,7 +10742,7 @@ void PursuitDrawPanel() {
     // The pursuit's dispatch box (2026-10-21 unification, his
     // "same mod for pursuit"): the pursuit's live box is a
     // dispatch box — the shared DrawDispatchBox construction
-    // (the callout box's family: same rect, anchor, row
+    // (the callout box's family: same anchor, row
     // metrics), standing for the whole pursuit from latch to
     // every ending. Its CONTENT is the pursuit panel's,
     // unchanged: the title row (PURSUIT - model + plate) and
@@ -10407,21 +10760,37 @@ void PursuitDrawPanel() {
     // but ToolsSuspended carries PursuitActive, so the
     // readout never shares a frame with it). Stacking: a
     // callout-born pursuit leaves its callout ACTIVE
-    // (stage 20) for the pursuit's whole life, so when the
-    // callout's box is also drawable this box stacks
-    // directly above it (its 0.081 height + a 0.006 gap);
-    // when the callout ends mid-pursuit, this box drops to
-    // the solo anchor; alone, it takes the anchor itself.
-    // Draw count unchanged by the unification: 18
-    // calls/frame (the post-diet count; the two boxes stacked
-    // total 26 + 18 = 44, as the two panels did).
-    float bottom = kDispatchBoxBottom;
-    if (g_co.state == kCoActive && g_co.scene.used)
-        bottom -= 0.081f + 0.006f; // callout box + gap
+    // (stage 20) for the pursuit's whole life, so this box
+    // used to stack directly above the callout's box (its
+    // 0.081 height + a 0.006 gap) and drop to the solo
+    // anchor when the callout ended mid-pursuit. The
+    // merged display (2026-11-15, his order: "instead of
+    // having callout and pursuit, when they show at the
+    // same time just mix them together as one") retires
+    // the stack: while both surfaces are live this panel
+    // draws NOTHING — its two rows ride inside the live
+    // callout box as one merged block (CalloutsTick's
+    // draw, CalloutPursuitMerged) — and this function only
+    // ever draws the solo (stop-born) panel, always at the
+    // anchor itself. The old stacking offset is gone with
+    // the stack: past the stand-down below, a live callout
+    // box beside this panel is impossible by construction.
+    // Draw count: 18 calls/frame after the unification;
+    // 16 since the text-only change below (the rect's 2
+    // calls are gone). The merged block costs 40 — the
+    // same total the stacked pair cost (24 + 16).
+    if (CalloutPursuitMerged()) return;
+    const float bottom = kDispatchBoxBottom;
     const char* texts[2] = {g_pu.panelTitle, g_pu.panelLine};
     static const int32_t rgb[2][3] = {{255, 255, 255},
                                       {235, 240, 245}};
-    DrawDispatchBox(bottom, 0.300f, 2, texts, rgb);
+    // Rect off (2026-11-15, his order in the Drawing audit
+    // chat: "pursuit panel should be fixed as callouts
+    // is"): the pursuit panel now draws TEXT ONLY, exactly
+    // as the callout live box does since 185ce45f — same
+    // texts, same position, same lifetime; only the
+    // background rect is gone (18 -> 16 calls/frame).
+    DrawDispatchBox(bottom, 0.300f, 2, texts, rgb, false);
 }
 void PursuitTick() {
     PursuitStatsAdopt();
@@ -10542,12 +10911,37 @@ bool PursuitPhaseSelfTest() {
         ok = false;
     if (PursuitStatsUnpack(w, 3, back)) ok = false;
     // X-7b: each ending's durable outcome — arrested counts
-    // a win, lost / given-up a loss, wrecked neither.
+    // a win, lost a loss, wrecked neither. PF-1 moved
+    // given-up to neither (a termination files nothing).
     if (PursuitStatsOutcomeFor(kPuEndArrested) != 1) ok = false;
     if (PursuitStatsOutcomeFor(kPuEndLost) != 2) ok = false;
-    if (PursuitStatsOutcomeFor(kPuEndGivenUp) != 2) ok = false;
+    if (PursuitStatsOutcomeFor(kPuEndGivenUp) != 0) ok = false;
     if (PursuitStatsOutcomeFor(kPuEndWrecked) != 0) ok = false;
+    // PF-4: death's durable outcome is neither (0).
+    if (PursuitStatsOutcomeFor(kPuEndDead) != 0) ok = false;
     if (PursuitStatsOutcomeFor(0) != 0) ok = false;
+    // PF-0: the reason table — all 12 mechanisms named, the
+    // three GivenUp producers distinct, none falling through
+    // to "unknown".
+    {
+        const char* names[13];
+        for (int32_t r = 0; r <= 12; ++r)
+            names[r] = PursuitEndReasonName(r);
+        if (!names[1] || names[1][0] == 'u') ok = false;
+        for (int32_t r = 1; r <= 12; ++r) {
+            if (!names[r] || !names[r][0]) ok = false;
+            for (int32_t q = r + 1; q <= 12; ++q) {
+                const char* a = names[r];
+                const char* b = names[q];
+                bool same = true;
+                for (int32_t k = 0;; ++k) {
+                    if (a[k] != b[k]) { same = false; break; }
+                    if (!a[k]) break;
+                }
+                if (same) ok = false;
+            }
+        }
+    }
     // DECISION 5: PC's tactic selection truth table
     // (EnhancedPursuitAI.cs:80-95) — either side on foot is
     // Fullout; both seated: ahead + under 40 m is Slightly,

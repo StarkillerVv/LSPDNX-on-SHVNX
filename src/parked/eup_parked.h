@@ -1082,10 +1082,10 @@ void CharSceneClear() {
 // Hand the ped back to the locker scene: the locker's own
 // preview refresh re-dresses it — pointing shownModel at
 // the ped's ACTUAL (freemode) model and arming previewDirty
-// makes LockerPreviewSync stage LockerWantModel (or, when
-// the locker want IS this freemode model, re-dress in
-// place through its same-model branch: default variation +
-// ApplyCharLook — the same calls LockerSceneTick makes).
+// makes LockerPreviewSync stage LockerPreviewModel (the
+// uniform's model, or the default cop for Default — never
+// a loadout ped, so the hand-back always re-stages a cop
+// model through the landing block).
 void CharSceneHandBack() {
     Ped ped = 0;
     if (PlayerReady(ped))

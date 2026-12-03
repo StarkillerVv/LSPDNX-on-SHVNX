@@ -69,9 +69,12 @@ void ToolsProbeNatives() {
 //                         speedgun's aim frame (VST-14).
 
 // ---------- settings (journaled store, tag LXP9) ----------------
-// Words: 0 radar on, 1 ALPR on, 2 radar mode (0 Auto, 1 Front,
-// 2 Left, 3 Rear), 3 threshold (display units, steps of 5,
-// 5..200), 4 units (0 MPH, 1 KPH), 5 shared radius in metres
+// Words: 0 radar on, 1 ALPR on, 2 retired (the Radar Mode
+// word — the mode option was removed 2026-11-16 and the
+// radar is always Auto; the slot stays in the layout, is
+// written 0 and is never consulted), 3 threshold (display
+// units, steps of 5, 5..200), 4 units (0 MPH, 1 KPH),
+// 5 shared radius in metres
 // (steps of 5, 10..100, default 70 — the radar sweep's range
 // AND the ALPR read envelope read this one value; added
 // 2026-10-19 in a spare word, so a pre-amendment record's 0
@@ -79,7 +82,9 @@ void ToolsProbeNatives() {
 // 6 the DLS master switch's OFF marker, 7 speedgun on (added
 // in the last spare word: a pre-amendment record's 0 decodes
 // as Speedgun Off and nothing else moves).
-// Defaults match the PC INIs: radar + ALPR on, Auto, 70, MPH.
+// Defaults (2026-11-16, his order): radar + ALPR OFF,
+// threshold 70, MPH — the PC INIs defaulted both toggles on;
+// the compiled-in defaults no longer match them.
 int32_t ToolsSanitizeThresh(int32_t v) {
     if (v < 5) v = 5;
     if (v > 200) v = 200;
@@ -487,7 +492,6 @@ const char* ToolsColourName(int32_t id) {
 }
 
 // ---------- Tools page menu hooks ------------------------------
-const char* kToolsModeNames[4] = {"Auto", "Front", "Left", "Rear"};
 int32_t ToolsMenuRowCount() { return kToolsDlsBase + DlsMenuRowCount(); }
 void ToolsMenuRow(int32_t row, const char*& label, StrBuf& value) {
     ToolsStore* st = g_toolsStore;
@@ -497,38 +501,34 @@ void ToolsMenuRow(int32_t row, const char*& label, StrBuf& value) {
     }
     switch (row) {
     case 0:
+        label = "ALPR";
+        value.Add(st && st->alprOn ? "On" : "Off");
+        break;
+    case 1:
         label = "Speed Radar";
         value.Add(st && st->radarOn ? "On" : "Off");
         break;
-    case 1:
-        label = "Radar Mode";
-        value.Add(st ? kToolsModeNames[st->radarMode] : "Auto");
-        break;
     case 2:
-        label = "Radar Threshold";
-        if (st) {
-            value.Num(st->radarThresh);
-            value.Add(st->radarUnits ? " KPH" : " MPH");
-        } else value.Add("70 MPH");
+        label = "Speedgun";
+        value.Add(st && st->speedgunOn ? "On" : "Off");
         break;
     case 3:
-        label = "Radar Units";
-        value.Add(st && st->radarUnits ? "KPH" : "MPH");
-        break;
-    case 4:
         label = "Radius";
         if (st) {
             value.Num(st->radarRadius);
             value.Add(" m");
         } else value.Add("70 m");
         break;
-    case 5:
-        label = "Speedgun";
-        value.Add(st && st->speedgunOn ? "On" : "Off");
+    case 4:
+        label = "Radar Threshold";
+        if (st) {
+            value.Num(st->radarThresh);
+            value.Add(st->radarUnits ? " KPH" : " MPH");
+        } else value.Add("70 MPH");
         break;
     default:
-        label = "ALPR";
-        value.Add(st && st->alprOn ? "On" : "Off");
+        label = "Radar Units";
+        value.Add(st && st->radarUnits ? "KPH" : "MPH");
         break;
     }
 }
@@ -542,40 +542,26 @@ void ToolsMenuAdjustRow(int32_t row, int32_t dir) {
     // H-07: snapshot the persisted fields — the store is saved
     // below only when the press actually changed one (a clamped
     // Radius press at a bound used to write the store anyway).
-    const int32_t wasOn = st->radarOn, wasMode = st->radarMode,
+    const int32_t wasOn = st->radarOn,
                   wasThresh = st->radarThresh,
                   wasUnits = st->radarUnits,
                   wasRadius = st->radarRadius, wasAlpr = st->alprOn,
                   wasGun = st->speedgunOn;
     switch (row) {
-    case 0:
+    case 0: st->alprOn = st->alprOn ? 0 : 1; break;
+    case 1:
         st->radarOn = st->radarOn ? 0 : 1;
         // One sweep live at a time (prep 4): the radar and the
         // gun share the sweep state and the readout slot, so
         // switching one on switches the other off.
         if (st->radarOn) st->speedgunOn = 0;
         break;
-    case 1:
-        st->radarMode = (st->radarMode + (dir > 0 ? 1 : 3)) & 3;
+    case 2:
+        st->speedgunOn = st->speedgunOn ? 0 : 1;
+        // The other half of the one-sweep rule (row 1's note).
+        if (st->speedgunOn) st->radarOn = 0;
         break;
-    case 2: {
-        int32_t v = st->radarThresh + (dir > 0 ? 5 : -5);
-        if (v > 200) v = 5;
-        if (v < 5) v = 200;
-        st->radarThresh = v;
-        break;
-    }
-    case 3:
-        // Flipping units converts the threshold (rounded to the
-        // 5-step grid) so the trap the officer set is the trap
-        // that stays set.
-        st->radarUnits = st->radarUnits ? 0 : 1;
-        st->radarThresh = ToolsSanitizeThresh(int32_t(
-            float(st->radarThresh) *
-                (st->radarUnits ? 1.60934f : 0.621371f) +
-            0.5f));
-        break;
-    case 4: {
+    case 3: {
         // Shared radius (radar range + ALPR envelope): 5 m
         // steps, CLAMPED 10..100 — no wrap; a range control
         // jumping 100 -> 10 on one press would be hostile. A
@@ -590,14 +576,25 @@ void ToolsMenuAdjustRow(int32_t row, int32_t dir) {
         }
         break;
     }
-    case 5:
-        st->speedgunOn = st->speedgunOn ? 0 : 1;
-        // The other half of the one-sweep rule (row 0's note).
-        if (st->speedgunOn) st->radarOn = 0;
+    case 4: {
+        int32_t v = st->radarThresh + (dir > 0 ? 5 : -5);
+        if (v > 200) v = 5;
+        if (v < 5) v = 200;
+        st->radarThresh = v;
         break;
-    default: st->alprOn = st->alprOn ? 0 : 1; break;
     }
-    if (st->radarOn != wasOn || st->radarMode != wasMode ||
+    default:
+        // Flipping units converts the threshold (rounded to the
+        // 5-step grid) so the trap the officer set is the trap
+        // that stays set.
+        st->radarUnits = st->radarUnits ? 0 : 1;
+        st->radarThresh = ToolsSanitizeThresh(int32_t(
+            float(st->radarThresh) *
+                (st->radarUnits ? 1.60934f : 0.621371f) +
+            0.5f));
+        break;
+    }
+    if (st->radarOn != wasOn ||
         st->radarThresh != wasThresh || st->radarUnits != wasUnits ||
         st->radarRadius != wasRadius || st->alprOn != wasAlpr ||
         st->speedgunOn != wasGun)
@@ -675,11 +672,11 @@ bool ToolsSuspended() {
     // exactly as on patrol. CalloutBusy() itself survives —
     // the DUI checkpoint's named refusal still reads it.
     // Remaining terms: the stop, the menu, the computer
-    // shell, TM placing, the scene builder, prop placement,
-    // the fleet test and the pursuit.
+    // shell, TM placing, the scene builder, prop placement
+    // and the pursuit.
     return StopActive() || g_menu.open || CompShellOpen() ||
            g_tm.placing || g_scene.active || g_place.active ||
-           FleetTestActive() || PursuitActive();
+           PursuitActive();
 }
 // The shared activity gate: on duty, in a DLS-fleet police
 // vehicle (CompuLite's exact test), not suspended.
@@ -963,17 +960,14 @@ void ToolsFireCapture(Vehicle veh, int32_t speed, int32_t now) {
     const Vector3 capPos = ENTITY::GET_ENTITY_COORDS(veh, false);
     CalloutNoteOverspeed(capPos.x, capPos.y);
 }
-// Active zones for the mode: Auto is the trap split from the
-// INI port — cruiser stopped: front + rear; moving: front +
-// left (oncoming). Explicit modes hold their single zone.
+// Active zones: the radar is always Auto (the mode option
+// was removed 2026-11-16) — the trap split from the INI
+// port: cruiser stopped: front + rear; moving: front +
+// left (oncoming).
 void ToolsActiveZones(Vehicle cruiser, bool& front, bool& left,
                       bool& rear) {
     front = left = rear = false;
-    const int32_t mode = g_toolsStore->radarMode;
-    if (mode == 1) front = true;
-    else if (mode == 2) left = true;
-    else if (mode == 3) rear = true;
-    else if (ENTITY::GET_ENTITY_SPEED(cruiser) < 0.5f) {
+    if (ENTITY::GET_ENTITY_SPEED(cruiser) < 0.5f) {
         front = true;
         rear = true;
     } else {
@@ -1472,6 +1466,23 @@ void ToolsPoll(int32_t now) {
 }
 
 // ---------- tick --------------------------------------------------
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): the tools leg — see the tools.h declaration.
+// Mirrors ToolsTick's draw gates exactly (the suspend gate
+// and the CR-03 test switch included), so the census names
+// what actually drew this frame.
+int32_t ToolsDrawMask() {
+    if (kToolsDrawsOffForCr03Test) return 0;
+    if (!g_toolsStore) return 0;
+    if ((!g_tools.ctxLive && !g_tools.gunLive) || ToolsSuspended())
+        return 0;
+    int32_t m = 0;
+    if (g_toolsStore->radarOn ||
+        (g_toolsStore->speedgunOn && g_tools.gunLive))
+        m |= 1;
+    if (g_toolsStore->alprOn && g_tools.ctxLive) m |= 2;
+    return m;
+}
 void ToolsTick() {
     ToolsProbeNatives();
     const int32_t now = MISC::GET_GAME_TIMER();

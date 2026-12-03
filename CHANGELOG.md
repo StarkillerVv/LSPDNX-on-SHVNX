@@ -5,6 +5,57 @@ All notable changes to LSPDNX, per release.
 <!-- Convention (StarkillerVv, 2026-10-29): welcome-screen version
 badge changes are never listed as changelog entries. -->
 
+## v0.9.6 — 2026-12-02
+
+Build `0db1214b` (1,306,624 B, ModuleId `1344c050`), badge build
+on tip `6f96fdb5`. **The public release** — the repository went
+public with this version. Status: source-reviewed; cumulative
+hardware acceptance still HOLD (see the README's Known bugs
+section for the honest list).
+
+Everything stacked since v0.9.5:
+
+- **The post-v0.9 audit programme, closed and built.** Three
+  audits — pursuits, stops, custody — then the fixes built one by
+  one (PF, SF, CF chains; 26 candidates in all). His decisions
+  stand as built: booking counts even with zero filed charges;
+  frisk takes the PC shape (2–5 items, mostly legal); licence
+  expiry counts down on play time; court verdicts are authored at
+  filing and publish on a wall clock. The pursuit audit's PUR-14
+  conviction, the stops audit's arrest-is-not-an-ending ruling and
+  the custody audit's wanted-clears-at-booking are all in.
+- **Records store rebuilt — 360 people** (cases scale to 432).
+  Old saves do not migrate: the first boot starts the store
+  clean, by design.
+- **FIB siren-index fix (hardware-confirmed).** fbi/fbi2 store
+  siren index 1, not their carcols id 12 — the game renders both
+  from the sheriff/police block. DLS writes now key off the
+  vehicle's resolved model-info index for every car; config
+  selection stays by carcols id.
+- **White-lamp colour rule.** A white-stock lamp with an authored
+  colour in a declared stage takes the full composed record;
+  lamps with no authored colour get no writes. Headlight
+  protection stands.
+- **Tone-mute fix.** Yelp, Yelp 2, Priority and Wail 2 go silent
+  at once on hold-Down mute and when cycling onto a muted stage;
+  unmute returns plain Wail.
+- **Whole-mod blip rework** — helicopter 15, police car 42,
+  duty car 56, A6 route 58, A1/A8 and the red dot on sprite 1.
+- **Tools page rework** — radar and ALPR default Off on a fresh
+  boot, Fleet Test removed, Radar Mode row removed (always Auto),
+  the page reorganised.
+- **Locker previews** — the outfit preview ped (S_M_Y_COP_01)
+  with the preview-sync fix; the dispatch card's A/B box lifted
+  clear of the minimap (bottom 0.768, same width as the card);
+  the pullover gate (no pullover while driving to an accepted
+  dispatch call); manager logging.
+- Reports: `docs/reports/CF-CHAIN-REPORT.md`,
+  `docs/reports/INDEX-FIX-REPORT.md`,
+  `docs/reports/DLS-WHITE-FIX-REPORT.md`,
+  `docs/reports/TONE-MUTE-FIX-REPORT.md`,
+  `docs/reports/BLIP-VARIETY-REPORT.md` and the audit/fix
+  reports filed alongside them.
+
 ## v0.9.5 — 2026-11-14
 
 Build `e8c56d0e` (1,216,512 B, ModuleId `dd6d8b40`), badge build on

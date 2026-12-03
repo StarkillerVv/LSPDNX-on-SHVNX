@@ -11,6 +11,7 @@
 #include "callout_tables.h"
 #include "data_tables.h"
 #include "compulite_tables.h"
+#include "dls.h" // DlsCensusState (the draw census's DLS leg)
 
 // =====================================================================
 // Callouts (CALLOUTS.md; docs/CALLOUTS-PREP.md is the governing
@@ -192,27 +193,40 @@ constexpr int32_t kCoRoleDriver = 6;  // A4 seated driver
 // archetype sweep; slot 2 (accomplice) is a kCoRoleRobber.
 constexpr ChoreoBeat kChoreoBeatsHostage[] = {
     // Beat 0 — the held-hostage tableau (sync interlock).
+    // T4-H3 (resolution audit Tier-4): the tableau used to
+    // advance at sync phase 0.05 — seconds into the first
+    // loop pass — so the posture the officer approached
+    // was beat 1's, not the advertised held-hostage image.
+    // The primary now advances at 0.98 (beat 3's own
+    // release threshold: one full loop pass), the twin at
+    // 10 s, and the beat timeout is 12,000 in both runs so
+    // the Skip cannot cut the tableau before the advance
+    // can fire (every row repeats the beat timeout — the
+    // sheet invariant). Residual, the spec's own: if a
+    // loop pass runs longer than 12 s on hardware, the
+    // timeout still skips early — data tuning on these
+    // same numbers, not new machinery.
     {0, false, 0, kBeatSyncScene, "missprologueig_1",
-     "idle_loop_brad", 261, 0, 0, 0.0f, kAdvNone, -1, 6000,
+     "idle_loop_brad", 261, 0, 0, 0.0f, kAdvNone, -1, 12000,
      kAbortSkip, kAbortDegrade},
     {0, false, 1, kBeatSyncScene, "missprologueig_1",
      "idle_loop_femalehostage", 261, 0, 0, 0.0f, kAdvNone, -1,
-     6000, kAbortSkip, kAbortDegrade},
+     12000, kAbortSkip, kAbortDegrade},
     {0, false, 2, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
-     0, 0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortFree},
+     0, 0.0f, kAdvNone, -1, 12000, kAbortSkip, kAbortFree},
     {0, false, -1, kBeatObjective, 0,
-     "Hostage situation - approach with care", 0, 0, 0, 0.05f,
-     kAdvPhase, 0, 6000, kAbortSkip, kAbortDegrade},
+     "Hostage situation - approach with care", 0, 0, 0, 0.98f,
+     kAdvPhase, 0, 12000, kAbortSkip, kAbortDegrade},
     // Beat 0 twin — held at gunpoint, grade-1 issuance.
     {0, true, 0, kBeatTaskGeneric, 0, 0, kGenAimAtSlot, 1, 0,
-     0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortDegrade},
+     0.0f, kAdvNone, -1, 12000, kAbortSkip, kAbortDegrade},
     {0, true, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1, 0,
-     0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortDegrade},
+     0.0f, kAdvNone, -1, 12000, kAbortSkip, kAbortDegrade},
     {0, true, 2, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
-     0, 0.0f, kAdvNone, -1, 6000, kAbortSkip, kAbortFree},
+     0, 0.0f, kAdvNone, -1, 12000, kAbortSkip, kAbortFree},
     {0, true, -1, kBeatObjective, 0,
-     "Hostage situation - approach with care", 3000, 0, 0, 0.0f,
-     kAdvTime, -1, 6000, kAbortSkip, kAbortDegrade},
+     "Hostage situation - approach with care", 10000, 0, 0,
+     0.0f, kAdvTime, -1, 12000, kAbortSkip, kAbortDegrade},
     // Beat 1 — the approach: taker aims at the officer, the
     // hostage held; advance when the officer closes to 12 m.
     {1, false, 0, kBeatTaskGeneric, 0, 0, kGenAimAtPlayer, 0, 0,
@@ -220,37 +234,64 @@ constexpr ChoreoBeat kChoreoBeatsHostage[] = {
     {1, false, 1, kBeatAnim, "missprologueig_1",
      "idle_loop_femalehostage", 1, 0, 0, 0.0f, kAdvNone, -1,
      60000, kAbortDegrade, kAbortDegrade},
+    // T4-H2: the accomplice covers the officer alongside
+    // the taker (he had no row past beat 0 and stood frozen
+    // at his spawn offset for the whole sheet).
+    {1, false, 2, kBeatTaskGeneric, 0, 0, kGenAimAtPlayer, 0,
+     0, 0.0f, kAdvNone, -1, 60000, kAbortDegrade,
+     kAbortDegrade},
     {1, false, -1, kBeatWait, 0, 0, 0, 0, 0, 12.0f, kAdvDistLt,
      0, 60000, kAbortDegrade, kAbortDegrade},
     // Beat 2 — the demand.
     {2, false, 0, kBeatTaskGeneric, 0, 0, kGenFacePlayer, 0, 0,
+     0.0f, kAdvNone, -1, 30000, kAbortSkip, kAbortDegrade},
+    // T4-H2: her held posture is re-issued for this beat
+    // instead of inherited from beat 1's anim, and the
+    // accomplice holds her while the taker negotiates.
+    {2, false, 1, kBeatAnim, "missprologueig_1",
+     "idle_loop_femalehostage", 1, 0, 0, 0.0f, kAdvNone, -1,
+     30000, kAbortSkip, kAbortDegrade},
+    {2, false, 2, kBeatTaskGeneric, 0, 0, kGenAimAtSlot, 1, 0,
      0.0f, kAdvNone, -1, 30000, kAbortSkip, kAbortDegrade},
     {2, false, -1, kBeatObjective, 0,
      "The taker is demanding a way out", 0, 0, 0, 6.0f,
      kAdvDistLt, 0, 30000, kAbortSkip, kAbortDegrade},
     // Beat 3 — the release (sync interlock).
     {3, false, 0, kBeatSyncScene, "missprologueig_1", "main_brad",
-     5, 0, 0, 0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortFlee},
+     5, 0, 0, 0.0f, kAdvNone, -1, 8000, kAbortSkip,
+     kAbortDegrade},
     {3, false, 1, kBeatSyncScene, "missprologueig_1",
      "main_femalehostage", 5, 0, 0, 0.0f, kAdvNone, -1, 8000,
-     kAbortSkip, kAbortFlee},
+     kAbortSkip, kAbortDegrade},
+    // T4-H2: when the taker releases her, the accomplice
+    // runs (both runs of the beat).
+    {3, false, 2, kBeatTaskGeneric, 0, 0, kGenFlee, 0, 0,
+     0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortDegrade},
     {3, false, -1, kBeatWait, 0, 0, 0, 0, 0, 0.98f, kAdvPhase, 0,
-     8000, kAbortSkip, kAbortFlee},
+     8000, kAbortSkip, kAbortDegrade},
     // Beat 3 twin — taker steps back hands-up, hostage runs
     // to the officer.
     {3, true, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 3000, 0,
-     0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortFlee},
+     0.0f, kAdvNone, -1, 8000, kAbortSkip, kAbortDegrade},
     {3, true, 1, kBeatTaskGoTo, 0, 0, 0, kSlotPlayer, 0, 0.0f,
      kAdvNone, -1, 8000, kAbortSkip, kAbortFree},
+    {3, true, 2, kBeatTaskGeneric, 0, 0, kGenFlee, 0, 0, 0.0f,
+     kAdvNone, -1, 8000, kAbortSkip, kAbortDegrade},
     {3, true, -1, kBeatWait, 0, 0, 3000, 0, 0, 0.0f, kAdvTime,
-     -1, 8000, kAbortSkip, kAbortFlee},
+     -1, 8000, kAbortSkip, kAbortDegrade},
     // Beat 4 — resolution: hostage released to the ordinary
     // binding rules, taker hands-up; the Callout page's Arrest
     // verb (offered on the final beat) claims him.
     {4, false, 1, kBeatReleaseSlot, 0, 0, 0, 0, 0, 0.0f,
      kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
-    {4, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+    {4, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1, 0,
      0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
+    // T4-H2: if he didn't run, the surrender spreads to
+    // the accomplice (a no-op if he fled and was retired —
+    // issuance skips struck slots).
+    {4, false, 2, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1,
+     0, 0.0f, kAdvNone, -1, 60000, kAbortDegrade,
+     kAbortDegrade},
     {4, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
      kAdvEvent, 0, 60000, kAbortDegrade, kAbortDegrade},
 };
@@ -264,6 +305,10 @@ constexpr ChoreoBeat kChoreoBeatsHostage[] = {
 // (re_gangfight.sc:1368 ff.). Per D7 the sheet ships
 // grade-1-only: the twins are promoted to primary and the
 // sheet loses only the interlock (prep sections 2/6 D7).
+// T4-D1 (resolution audit Tier-4): beats 0 and 2 time out
+// to DEGRADE, not Skip — the sheet no longer self-runs into
+// the hands-up tableau for an officer who never closes;
+// beat 3 is reached only by closing (15 m, then 5 m).
 constexpr ChoreoBeat kChoreoBeatsDrug[] = {
     // Beat 0 — the meet: two men standing close, talking.
     {0, false, 0, kBeatTaskGeneric, 0, 0, kGenStandStill, 60000,
@@ -272,7 +317,7 @@ constexpr ChoreoBeat kChoreoBeatsDrug[] = {
      0, 0.0f, kAdvNone, -1, 60000, kAbortSkip, kAbortDegrade},
     {0, false, -1, kBeatObjective, 0,
      "Drug transaction in progress", 0, 0, 0, 15.0f, kAdvDistLt,
-     0, 60000, kAbortSkip, kAbortDegrade},
+     0, 60000, kAbortDegrade, kAbortDegrade},
     // Beat 1 — the exchange (the promoted twin pair).
     {1, false, 0, kBeatAnim, "mp_common", "givetake2_a", 0, 0,
      0, 0.0f, kAdvNone, -1, 10000, kAbortSkip, kAbortDegrade},
@@ -287,12 +332,12 @@ constexpr ChoreoBeat kChoreoBeatsDrug[] = {
      0, 0.0f, kAdvNone, -1, 45000, kAbortSkip, kAbortDegrade},
     {2, false, -1, kBeatObjective, 0,
      "The deal is done - move in or let it ride", 0, 0, 0, 5.0f,
-     kAdvDistLt, 0, 45000, kAbortSkip, kAbortDegrade},
+     kAdvDistLt, 0, 45000, kAbortDegrade, kAbortDegrade},
     // Beat 3 — resolution: both hands-up on the officer's
     // word; the Callout page's Arrest verb claims the dealer.
-    {3, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+    {3, false, 0, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1, 0,
      0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
-    {3, false, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, 60000, 0,
+    {3, false, 1, kBeatTaskGeneric, 0, 0, kGenHandsUp, -1, 0,
      0.0f, kAdvNone, -1, 60000, kAbortDegrade, kAbortDegrade},
     {3, false, -1, kBeatWait, 0, 0, kEvCustodyClaim, 0, 0, 0.0f,
      kAdvEvent, 0, 60000, kAbortDegrade, kAbortDegrade},
@@ -447,7 +492,81 @@ void CalloutLog(const char* what, const CalloutDesc& d,
     line.Add(d.name);
     line.Add("' outcome ");
     line.Num(outcome);
-    StopLogCp(line.buf);
+    // Manager-spawn logging (2026-11-15): callout lines live
+    // on their own ring now (CalloutLogCp) — the shared
+    // Pullover ring evicted them under chase chatter.
+    CalloutLogCp(line.buf);
+    g_stationLogDirty = true;
+}
+
+// The reason enum's wire names (resolution audit §7.2 — the
+// format is the contract: one line per ending, greppable on
+// reason=). Out-of-range reasons name themselves "unknown"
+// rather than crash the ending that carries them.
+const char* CalloutEndReasonName(int32_t reason) {
+    switch (reason) {
+        case kCoEndLeave: return "leave";
+        case kCoEndWarn: return "warn";
+        case kCoEndWarnRider: return "warn-rider";
+        case kCoEndWake: return "wake";
+        case kCoEndCiteFiled: return "cite-filed";
+        case kCoEndTicketFiled: return "ticket-filed";
+        case kCoEndArrestVerb: return "arrest-verb";
+        case kCoEndReleaseSuspect: return "release-suspect";
+        case kCoEndLogClear: return "log-clear";
+        case kCoEndEndDuty: return "end-duty";
+        case kCoEndReportFalse: return "report-false";
+        case kCoEndDwellObserve: return "dwell-observe";
+        case kCoEndDwellDuty: return "dwell-duty";
+        case kCoEndSpeedtrapRule: return "speedtrap-rule";
+        case kCoEndA8Dwell: return "a8-dwell";
+        case kCoEndDriveoffVehGone: return "driveoff-veh-gone";
+        case kCoEndDriveoffComplete: return "driveoff-complete";
+        case kCoEndTowComplete: return "tow-complete";
+        case kCoEndSweepDead: return "sweep-dead";
+        case kCoEndSweepCustody: return "sweep-custody";
+        case kCoEndSweepFled: return "sweep-fled";
+        case kCoEndChaseArrested: return "chase-arrested";
+        case kCoEndChaseDead: return "chase-dead";
+        case kCoEndPrisonerNotBooked: return "prisoner-not-booked";
+        case kCoEndChaseWrecked: return "chase-wrecked";
+        case kCoEndChaseLost: return "chase-lost";
+        case kCoEndChaseGivenUp: return "chase-givenup";
+        case kCoEndStage22Gone: return "stage22-gone";
+        case kCoEndStage22Dead: return "stage22-dead";
+        case kCoEndStage22Custody: return "stage22-custody";
+        case kCoEndStage22Fled: return "stage22-fled";
+        case kCoEndStage21Gone: return "stage21-gone";
+        case kCoEndStage21Fled: return "stage21-fled";
+        case kCoEndChoreoVanished: return "choreo-vanished";
+        case kCoEndChoreoFled: return "choreo-fled";
+        case kCoEndChoreoTimeoutEnd: return "choreo-timeout-end";
+        case kCoEndChoreoAbortEnd: return "choreo-abort-end";
+        case kCoEndOfficerDead: return "officer-dead";
+        case kCoEndDeadline: return "deadline";
+        case kCoEndAbandon: return "abandon";
+        case kCoEndDispatchEnd: return "dispatch-end";
+        case kCoEndOffDuty: return "off-duty";
+        case kCoEndBuildFail: return "build-fail";
+        default: return "unknown";
+    }
+}
+
+// The one ending line (resolution audit §7.1): written from
+// inside CalloutEndScene for EVERY ending, outcome 8
+// included — it supersedes the outcome-derived "code4" /
+// "ended" lines and the two ad-hoc pre-logs (buildfail,
+// ended-silent) that used to cover the silent outcome.
+void CalloutLogEnd(const CalloutDesc& d, int32_t reason,
+                   int32_t outcome) {
+    StrBuf line;
+    line.Add("callout end '");
+    line.Add(d.name);
+    line.Add("' reason=");
+    line.Add(CalloutEndReasonName(reason));
+    line.Add(" outcome ");
+    line.Num(outcome);
+    CalloutLogCp(line.buf);
     g_stationLogDirty = true;
 }
 
@@ -727,6 +846,28 @@ void CalloutWrapStats(const char* s, int32_t& lines,
 // it is counted as a line slot but never as a width
 // candidate — both captures' widths are explained by the
 // visible lines alone.
+// Lift (his pick, 2026-11-15): the box bottom must clear
+// the minimap top. The minimap top reads 0.771–0.789 in
+// his photos (nominal 0.789 in this tree's draw family),
+// and the flush box bottoms at 0.781 (one-line card) /
+// 0.797 (two-line card) — past it in both cases. The
+// card itself is a game-rendered feed notification and
+// cannot be raised by the mod: the SDK exposes no feed
+// position native, and THEFEED_SET_SNAP_FEED_ITEM_POSITIONS
+// is only an animation flag (GameStream.cpp:2077/2695/2965
+// — the scaleform movie positions the items, the C++
+// side only manages the post list). So the lift is the
+// box sliding up over the card's bottom strip: the box
+// bottom is clamped to 0.768 (0.003 above the highest
+// measured minimap top, 0.771), and the box top lands
+// 0.737 in both photo cases — 0.013–0.014 inside the
+// card's bottom edge. That strip is the response line's
+// slot, which carries no visible text in either capture,
+// so the box covers no visible card content; the box is
+// the card's own width and stays visually attached to
+// the card (no gap — attached by overlap, not by
+// abutment), and the whole assembly reads as one unit
+// lifted clear of the minimap.
 CalloutOfferBox CalloutOfferBoxRect(const char* subtitle,
                                     const char* callLine,
                                     const char* zoneLine,
@@ -750,6 +891,13 @@ CalloutOfferBox CalloutOfferBoxRect(const char* subtitle,
     if (box.w < 0.130f) box.w = 0.130f;
     if (box.w > 0.160f) box.w = 0.160f;
     box.top = 0.750f + 0.016f * float(bodyLines - 4);
+    // Minimap lift (see the note above): clamp the bottom
+    // to 0.768 so it clears the highest measured minimap
+    // top (0.771). The clamp fires for every real
+    // composition (shortest bottom is 0.781), so the box
+    // top is 0.737 for the one- and two-line cases alike.
+    if (box.top + kOfferBoxHeight > 0.768f)
+        box.top = 0.768f - kOfferBoxHeight;
     return box;
 }
 
@@ -874,7 +1022,7 @@ bool CalloutOfferGate() {
            !CustodyTransportBusy() && CalloutCustodyFree() &&
            g_book.stage == 0 && !g_menu.open &&
            !CompShellOpen() && !g_tm.placing && !g_scene.active &&
-           !g_place.active && !FleetTestActive();
+           !g_place.active;
 }
 
 // Tier A: the radar's overspeed report — a live speed trap
@@ -1154,6 +1302,10 @@ void CalloutDeclineOffer(int32_t now, bool expired) {
 bool CalloutDriveBuild();
 void CalloutCancelBuild();
 void CalloutFinishAccept();
+// Arrival-phase stamp (Hostage crash instrument, 2026-11-15):
+// defined with the choreography below; forward-declared for
+// the accept stamp in CalloutFinishAccept.
+void CalloutPhaseStamp(const char* text);
 // The scene-ped readers, defined with the interaction
 // context below; forward-declared for the X-1 DUI forcing
 // in CalloutFinishAccept.
@@ -1165,8 +1317,12 @@ Ped CalloutSubjectPed();
 // the officer, 4 abandoned, 5 timeout, 6 officer down,
 // 7 false alarm, 8 silent (off duty / superseded — no card,
 // no stats). Resolved-class outcomes (0/1/2/7) write the
-// responded stat + the Code 4 card.
-void CalloutEndScene(int32_t outcome, bool code4Card) {
+// responded stat + the Code 4 card. Every call site passes
+// its end reason (CoEndReason, resolution audit §7): the
+// ending writes exactly one reason line for every outcome,
+// outcome 8 included.
+void CalloutEndScene(int32_t outcome, bool code4Card,
+                     int32_t reason) {
     CalloutScene& s = g_co.scene;
     if (!s.used) {
         g_co.state = kCoIdle;
@@ -1335,17 +1491,15 @@ void CalloutEndScene(int32_t outcome, bool code4Card) {
                                   : outcome == 2 ? 4
                                                  : 7;
         PushEvent(LxApi::EV_CALLOUT, s.descIdx, evOutcome);
-        CalloutLog("code4", d, outcome);
         if (code4Card) CalloutPostCard(d, g_co.offerZone, outcome == 7 ? 2 : 1);
     } else if (outcome != 8) {
         PushEvent(LxApi::EV_CALLOUT, s.descIdx,
                   outcome == 3 ? 5 : outcome == 4 ? 6 : 5);
-        CalloutLog(outcome == 3   ? "ended"
-                   : outcome == 4 ? "abandoned"
-                   : outcome == 6 ? "officerdown"
-                                  : "timeout",
-                   d, outcome);
     }
+    // The one ending line (resolution audit §7): every
+    // ending, every outcome — the reason the call site
+    // decided, never derived from the outcome.
+    CalloutLogEnd(d, reason, outcome);
     s = CalloutScene{};
     g_co.state = kCoIdle;
     g_co.pageOpen = false;
@@ -1508,6 +1662,16 @@ bool CalloutArrestPed(Ped ped) {
 }
 
 void CalloutFleePed(Ped p, Ped officer) {
+    // S-1 hygiene (resolution audit Tier-4): fleeing a
+    // corpse or a gone handle is never intended anywhere
+    // in the tree — refuse it here so no caller can issue
+    // the task to a dead ped. (Not a substitute for the
+    // ChoreoAbortRun guard: by itself this would only
+    // change "task issued to a corpse" into "nothing
+    // issued", and the beat would still continue.)
+    if (!p || !ENTITY::DOES_ENTITY_EXIST(p) ||
+        ENTITY::IS_ENTITY_DEAD(p, false))
+        return;
     // The tree's probed flee (the pullover's own): smart flee.
     if (g_sn.smartFlee)
         TASK::TASK_SMART_FLEE_PED(p, officer, 100.0f, -1, false,
@@ -1629,10 +1793,27 @@ void CalloutTowTick(int32_t now) {
             TASK::TASK_VEHICLE_DRIVE_WANDER(s.svcPed, s.svcVeh,
                                             14.0f, 786603);
         // A tow that was the scene's last business closes it.
+        // F-9 adds A5 v0 (Traffic Control After Crash): the
+        // tow IS that scene's ending — the wreck clearing is
+        // what the duty was for.
+        // F-15 adds A5 v4's UNOCCUPIED case (Vehicle
+        // Blocking Traffic, #48): the occupancy qualifier is
+        // a condition AT THE GATE (audit C-5) — arch/variant
+        // keying alone would also catch #47, the same
+        // variant WITH a driver, whose drive-off ending
+        // already works and must not be shadowed by a tow
+        // ending. The build's role registry is the occupancy
+        // fact: #48 plans no Driver at all.
         if ((s.arch == kCoArchA4 && s.variant == 5) ||
             (s.arch == kCoArchA6 && s.variant == 3) ||
-            (s.arch == kCoArchA3 && s.variant == 2))
-            CalloutEndScene(0, true);
+            (s.arch == kCoArchA3 && s.variant == 2) ||
+            (s.arch == kCoArchA5 && s.variant == 0) ||
+            (s.arch == kCoArchA5 && s.variant == 4 &&
+             !CalloutRolePed(kCoRoleDriver)) ||
+            (s.arch == kCoArchA4 && s.variant == 1) ||
+            (s.arch == kCoArchA4 && s.variant == 6) ||
+            (s.arch == kCoArchA4 && s.variant == 7))
+            CalloutEndScene(0, true, kCoEndTowComplete);
     } else if (s.svcStage == 3) {
         Ped officer = 0;
         if (PlayerReady(officer)) {
@@ -1676,6 +1857,35 @@ void CalloutFlagStolen(Vehicle v) {
 // One step's creation, byte-for-byte the old spawn helpers'
 // bodies (create, release the model, heading/engine, registry
 // at creation). Returns the handle (0 on a failed create).
+// The scene-vehicle street snap (Binco car-in-store,
+// 2026-11-15): a sheet scene's vehicle parks at a blind -3.5 m
+// offset from a storefront anchor, which lands INSIDE the store
+// for the Textile City Binco spot (427,-806,29, heading 97.5
+// deg) — the store's own frontage swallows the offset, and the
+// car the officer reported inside the Binco is the only
+// spawner that can put a car there (ambient cars spawn on road
+// nodes). Snap the spot to the nearest vehicle node when one is
+// within 12 m (the street in front); otherwise keep the planned
+// spot. The 12 m bound keeps the snap from dragging the car to
+// a different street, and a lookup that fails (the area not
+// streamed yet at build time) falls back silently — the arrive
+// latch re-snaps when the area is loaded.
+bool CalloutSnapVehSpot(Vector3 at, float heading, Vector3& outPos,
+                        float& outHeading) {
+    outPos = at;
+    outHeading = heading;
+    Vector3 node;
+    float h = heading;
+    if (!PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(at, &node, &h,
+                                                     1, 3.0f, 0.0f))
+        return false;
+    const float dx = node.x - at.x, dy = node.y - at.y;
+    if (dx * dx + dy * dy > 144.0f) return false;
+    outPos = node;
+    outHeading = h;
+    return true;
+}
+
 int32_t CalloutBuildCreateStep(CalloutScene& s,
                                const CalloutBuildStep& st) {
     const Vector3 at = MakeVec(st.x, st.y, st.z);
@@ -1686,17 +1896,40 @@ int32_t CalloutBuildCreateStep(CalloutScene& s,
                                       false);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(st.model);
             if (!ped) return 0;
+            // Tier 4 empty scenes (2026-11-15): scene peds are
+            // built far from the player and the population
+            // system deletes non-mission peds before arrival
+            // (CPed::CanBeDeleted: mission-created peds cannot
+            // be removed, randomly-created peds can). Mark the
+            // ped a mission entity at creation — the tree's own
+            // idiom (custody / pullover / backup). The release
+            // funnel's SET_PED_AS_NO_LONGER_NEEDED unregisters
+            // it without resetting the pop type, exactly as
+            // those systems already do.
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true);
             CalloutRegPed(s, ped, st.role);
             return int32_t(ped);
         }
         case kCoStepVeh:
         case kCoStepTowVeh: {
+            // Street snap (Binco car-in-store, 2026-11-15): park
+            // on the nearest vehicle node, not at a blind offset
+            // from a storefront anchor.
+            Vector3 spot = at;
+            float spotH = st.heading;
+            CalloutSnapVehSpot(at, st.heading, spot, spotH);
             Vehicle v = VEHICLE::CREATE_VEHICLE(
-                st.model, at, st.heading, false, false, false);
+                st.model, spot, spotH, false, false, false);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(st.model);
             if (!v) return 0;
-            ENTITY::SET_ENTITY_HEADING(v, st.heading);
+            // Tier 4 empty scenes (2026-11-15): the scene
+            // vehicle is a mission entity too — the vehicle
+            // population deletes non-mission cars the same way
+            // it deletes non-mission peds
+            // (CVehicle::CanBeDeletedSpecial, mission pop type).
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, true, true);
+            ENTITY::SET_ENTITY_HEADING(v, spotH);
             VEHICLE::SET_VEHICLE_ENGINE_ON(v, st.engineOn, true,
                                            false);
             if (st.kind == kCoStepVeh) CalloutRegVeh(s, v);
@@ -1714,6 +1947,10 @@ int32_t CalloutBuildCreateStep(CalloutScene& s,
                 false);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(st.model);
             if (!ped) return 0;
+            // Tier 4 empty scenes (2026-11-15): the seated
+            // principal is a mission entity, like every other
+            // scene ped (see kCoStepPed).
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true);
             CalloutRegPed(s, ped, st.role);
             PED::SET_PED_INTO_VEHICLE(ped, v, -1);
@@ -1729,6 +1966,10 @@ int32_t CalloutBuildCreateStep(CalloutScene& s,
                                       false);
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(st.model);
             if (!ped) return 0;
+            // Tier 4 empty scenes (2026-11-15): the tow driver
+            // is a scene ped and rides to the scene — mission
+            // entity, like every other scene ped.
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ped, true, true);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true);
             const Vehicle v =
                 Vehicle(s.buildHandles[st.seatTarget]);
@@ -2172,6 +2413,25 @@ bool CalloutDriveBuild() {
             STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(st.model);
             s.buildRequested = false;
             s.buildHandles[s.buildIdx] = 0;
+            // The recurring handle-0 step (Hostage ped 0 this
+            // session, ped 1 the last): name the failure — a
+            // model that never loads in 2 s — so the next
+            // stations.txt convicts timeout vs a CREATE_* 0
+            // instead of another inference round.
+            if (s.descIdx >= 0 &&
+                s.descIdx < kCalloutDescCount) {
+                StrBuf line;
+                line.Add("callout build timeout '");
+                line.Add(kCalloutDescs[s.descIdx].name);
+                line.Add("' step=");
+                line.Num(s.buildIdx);
+                line.Add(" kind=");
+                line.Num(int32_t(st.kind));
+                line.Add(" model=");
+                line.Num(int32_t(st.model));
+                CalloutLogCp(line.buf);
+                g_stationLogDirty = true;
+            }
             if (st.kind == kCoStepTowVeh) s.buildTowAbort = true;
             for (int32_t i = 0; i < 3; ++i)
                 CalloutBuildApplyFx(s, st.fx[i]);
@@ -2195,6 +2455,27 @@ bool CalloutDriveBuild() {
         // then continue to the next step in this same call.
         s.buildRequested = false;
         s.buildHandles[s.buildIdx] = CalloutBuildCreateStep(s, st);
+        // The recurring handle-0 step, second half: the model
+        // loaded but CREATE_* returned 0 (pool or model) — name
+        // it, so the next stations.txt convicts create-0 vs
+        // the load timeout above.
+        if (!s.buildHandles[s.buildIdx] &&
+            (st.kind == kCoStepPed || st.kind == kCoStepSeat ||
+             st.kind == kCoStepVeh || st.kind == kCoStepTowVeh ||
+             st.kind == kCoStepTowPed) &&
+            s.descIdx >= 0 && s.descIdx < kCalloutDescCount) {
+            StrBuf line;
+            line.Add("callout create fail '");
+            line.Add(kCalloutDescs[s.descIdx].name);
+            line.Add("' step=");
+            line.Num(s.buildIdx);
+            line.Add(" kind=");
+            line.Num(int32_t(st.kind));
+            line.Add(" model=");
+            line.Num(int32_t(st.model));
+            CalloutLogCp(line.buf);
+            g_stationLogDirty = true;
+        }
         if (st.kind == kCoStepTowVeh &&
             !s.buildHandles[s.buildIdx])
             s.buildTowAbort = true;
@@ -2207,6 +2488,43 @@ bool CalloutDriveBuild() {
     s.buildPhase = kCoBuildNone;
     s.buildRequested = false;
     if (phase == kCoBuildScene && s.buildAcceptPending) {
+        // Spawn proof (2026-11-15, Neighbor Harassment): one
+        // line naming what the build actually created —
+        // handle + spawn coords per ped step — so the next
+        // empty scene convicts creation (0/N built) vs
+        // removal (N/N built, 0/N alive at arrival) instead
+        // of another inference round. Logged before the
+        // G-11 gate so a total failure logs it too.
+        {
+            int32_t pedSteps = 0, pedBuilt = 0;
+            StrBuf line;
+            line.Add("callout built '");
+            line.Add(kCalloutDescs[s.descIdx].name);
+            line.Add("'");
+            for (int32_t i = 0; i < s.buildCount; ++i) {
+                const int32_t k = s.buildSteps[i].kind;
+                if (k != kCoStepPed && k != kCoStepSeat) continue;
+                ++pedSteps;
+                const int32_t h = s.buildHandles[i];
+                if (h) ++pedBuilt;
+                line.Add(" #");
+                line.Num(i);
+                line.Add("=");
+                line.Num(h);
+                line.Add("@");
+                line.Num(int32_t(s.buildSteps[i].x));
+                line.Add(",");
+                line.Num(int32_t(s.buildSteps[i].y));
+                line.Add(",");
+                line.Num(int32_t(s.buildSteps[i].z));
+            }
+            line.Add(" peds=");
+            line.Num(pedBuilt);
+            line.Add("/");
+            line.Num(pedSteps);
+            CalloutLogCp(line.buf);
+            g_stationLogDirty = true;
+        }
         s.buildAcceptPending = false;
         // G-11 (D1/D6): total-failure gate. Partial
         // construction stays accepted best-effort, but a plan
@@ -2227,10 +2545,11 @@ bool CalloutDriveBuild() {
         for (int32_t i = 0; i < s.buildCount; ++i)
             if (s.buildHandles[i]) anyCreated = true;
         if (s.buildCount > 0 && !anyCreated) {
-            const CalloutDesc& d = kCalloutDescs[s.descIdx];
-            CalloutLog("buildfail", d, 8);
+            // The end line inside CalloutEndScene now names
+            // this ending (reason=build-fail) — the ad-hoc
+            // "buildfail" pre-log is superseded (§7.4 rule 1).
             Notify("Dispatch: unable to raise that call.");
-            CalloutEndScene(8, false);
+            CalloutEndScene(8, false, kCoEndBuildFail);
             return true;
         }
         CalloutFinishAccept();
@@ -2280,6 +2599,23 @@ static int32_t CalloutA2PickSituation() {
 // close-up resolution — this roll does not replace it.
 static int32_t CalloutA6WarrantPickSituation() {
     return CalloutA6WarrantSituationFor(CalloutRand(0, 99));
+}
+
+// Traffic Stop Backup family (resolution fix F-3): the
+// situation table — warrant 40 / flee 20 / comply 40. PC's
+// class rolls a 15-face die over five situations; LSPDNX's
+// family fix names the three that end scenes (warrant →
+// arrest, flee → chase, comply → drive-off), weighted so
+// the warrant — the family's data fact — leads, flight is
+// the spice, and the benign stop closes as often as the
+// warrant opens.
+int32_t CalloutTsbSituationFor(int32_t roll) {
+    if (roll < 40) return kCoTsbWarrant;
+    if (roll < 60) return kCoTsbFlee;
+    return kCoTsbComply;
+}
+static int32_t CalloutTsbPickSituation() {
+    return CalloutTsbSituationFor(CalloutRand(0, 99));
 }
 
 // The A2 pair's situation (behaviour fix 3, 2026-11-14):
@@ -2384,7 +2720,13 @@ void CalloutPlanScene(int32_t cls) {
                 // out of the bus with his hands up under the
                 // guard's watch (the custody recipe's own
                 // presentation). The player speaks with the
-                // guard, then escorts (the observe dwell).
+                // guard, takes the prisoner through the
+                // custody funnel, and delivers him to a
+                // station — the scene ends on the booking
+                // (F-1, resolution audit: the Observe →
+                // stage 9 → 20 s dwell path is deleted; the
+                // prisoner spawns with NO custody entry, so
+                // the claim is the officer's own act).
                 const int32_t v = CalloutPlanVeh(0x885F3671u, NA,
                                                  H, false); // pbus
                 CalloutPlanSeat(kCalloutPedRole[3], v,
@@ -2396,7 +2738,6 @@ void CalloutPlanScene(int32_t cls) {
                     civ, CalloutOffset(A, H, 0, 4.6f), H + 180.0f,
                     kCoRoleSubject);
                 CalloutPlanFx(pr, kCoFxHandsUp, pr, 0, 0, 0.0f);
-                s.f[3] = 20000.0f; // escort dwell goal
             } else if (s.variant == 1 &&
                 (s.descIdx == 3 || s.descIdx == 14 ||
                  s.descIdx == 15)) {
@@ -2469,7 +2810,10 @@ void CalloutPlanScene(int32_t cls) {
                 // (the car was empty before this fix).
                 CalloutPlanSeat(CalloutCivPedModel(cls), v,
                                 kCoRoleDriver);
-                s.f[3] = 20000.0f; // observe dwell goal
+                // F-4: no dwell goal — the Observe path is
+                // deleted for this descriptor; Speak With
+                // Officer is the assessment and the driver
+                // drives off (the drive-off ends the scene).
             } else if (s.descIdx == 2) {
                 // Noise Disturbance - Band (Tier A): a band is
                 // a GROUP — three more members around the
@@ -3035,10 +3379,12 @@ void CalloutPlanScene(int32_t cls) {
             } else if (s.variant == 5) {
                 // Ambulance Escort (Tier 3): the ambulance
                 // itself, crewed — paramedic driver seated,
-                // second paramedic standing by. The player
-                // completes the escort from the action rows;
-                // the Tier 3 package's patrol unit is the
-                // second escort car.
+                // second paramedic standing by. Begin Escort
+                // tasks the ambulance to the nearest
+                // hospital and the scene ends on its arrival
+                // (F-2, resolution audit); the Tier 3
+                // package's patrol unit is the second escort
+                // car.
                 const int32_t v = CalloutPlanVeh(0x45d56adau, A,
                                                  H, true);
                 CalloutPlanSeat(0xB353629Eu, v, kCoRoleDriver);
@@ -3062,7 +3408,12 @@ void CalloutPlanScene(int32_t cls) {
                 CalloutPlanFx(drv, kCoFxWorkAnim, drv, 0, 1,
                               0.0f);
             }
-            if (s.variant <= 2) s.f[3] = 45000.0f; // dwell goal
+            // F-9: v0 gets no dwell goal — its presence
+            // dwell is deleted; the tow ends the scene.
+            // v1/v2 keep the 45 s for now (F-10/F-11
+            // re-point it as the crew's work timer).
+            if (s.variant == 1 || s.variant == 2)
+                s.f[3] = 45000.0f; // dwell goal
             break;
         }
         case kCoArchA6: {
@@ -3216,14 +3567,24 @@ void CalloutPlanScene(int32_t cls) {
                 // stop backup family (v18-21): the same stop
                 // tableau (stopped car + its driver, the
                 // stopping officer, his patrol car behind).
-                // v19's driver is wanted (persona fx on the
-                // seat step; the warrant guarantee in the tick
-                // writes it, owner-validated like v16's).
+                // The persona fx rides the seat step for the
+                // family members whose guarantee can write
+                // the driver wanted (v19 shipped; v21 added
+                // by F-3 per audit C-3; the guarantee fires
+                // only on the rolled warrant situation since
+                // F-3/F-5, owner-validated like v16's).
+                // Converted members get no dwell goal — their
+                // Observe path is deleted (F-3: v21; F-5: v19;
+                // F-6: v18; F-7: v20 — the v18/v20 persona fx
+                // arrive with their fixes, per C-3). After
+                // F-7 only v8 (the supervisor stop) still
+                // sets the goal in this branch.
                 const int32_t v = CalloutPlanVeh(
                     CalloutCivVehModel(), A, H, true);
                 const int32_t drv =
                     CalloutPlanSeat(civ, v, kCoRoleDriver);
-                if (s.variant == 19)
+                if (s.variant == 19 || s.variant == 21 ||
+                    s.variant == 18 || s.variant == 20)
                     CalloutPlanFx(drv, kCoFxPersonaF0, drv, 0, 0,
                                   0.0f);
                 CalloutPlanPed(kCalloutPedRole[3],
@@ -3235,7 +3596,11 @@ void CalloutPlanScene(int32_t cls) {
                 CalloutPlanVeh(0x79fbb0c5u,
                                CalloutOffset(A, H, -8.0f, 0.5f), H,
                                false);
-                s.f[3] = 20000.0f; // observe dwell goal
+                // No dwell goal in this branch anymore:
+                // the family's Observe paths are deleted
+                // (F-3/F-5/F-6/F-7) and v8's is deleted by
+                // F-8 — every scene built here ends on an
+                // act or a drive-off, never a stand.
             } else if (s.variant == 1 && s.descIdx == 61) {
                 // Vandalizing (Tier A): the subject stands at
                 // the car he is vandalising — damaged, engine
@@ -3450,7 +3815,15 @@ void CalloutPlaceDutyProps() {
 void CalloutArchBlip(int32_t arch, int32_t& sprite,
                      int32_t& colour) {
     switch (arch) {
-        case kCoArchA1: sprite = 32;  colour = 3;  break; // OBJECTIVE
+        case kCoArchA1: sprite = 1;   colour = 3;  break; // dot — was
+                    // 32 OBJECTIVE until 2026-11-15: a T3 sprite
+                    // whose artwork is not in the port's HUD
+                    // dictionary, so the blip lived and routed
+                    // with no icon showing (his Neighbor
+                    // Harassment report: trajectory yes, marker
+                    // no — the sprite-49 class, fixed the same
+                    // way). The dot is the proven pre-variety
+                    // face every callout wore before.
         case kCoArchA2: sprite = 58;  colour = 1;  break; // CRIM_WANTED
         case kCoArchA3: sprite = 274; colour = 4;  break; // DEAD
         case kCoArchA4: sprite = 145; colour = 1;  break; // OBJECTIVE_RED
@@ -3464,7 +3837,11 @@ void CalloutArchBlip(int32_t arch, int32_t& sprite,
                     // His pick for the face: 58, the wanted star
                     // A2 already wears.
         case kCoArchA7: sprite = 52;  colour = 1;  break; // CRIM_HOLDUPS
-        case kCoArchA8: sprite = 32;  colour = 4;  break; // OBJECTIVE
+        case kCoArchA8: sprite = 1;   colour = 4;  break; // dot — was
+                    // 32 OBJECTIVE, the same artwork-absent
+                    // defect as A1 (see above); the plain
+                    // check-it-out keeps its white colour on
+                    // the proven dot.
         default:        sprite = 1;   colour = 3;  break;
     }
 }
@@ -3772,7 +4149,7 @@ void CalloutLogObjectSpot(bool bench, bool found) {
                    : "callout spot atm '");
     line.Add(kCalloutDescs[s.descIdx].name);
     line.Add(found ? "' found" : "' none");
-    StopLogCp(line.buf);
+    CalloutLogCp(line.buf);
     g_stationLogDirty = true;
 }
 
@@ -4026,6 +4403,15 @@ void CalloutAccept(int32_t now) {
     g_co.sceneSpotName[0] = 0; // FindSpot fills it on a place
     if (!CalloutFindSpot(d, spot, heading, node, edge)) {
         Notify("Dispatch: unable to route that call");
+        // Manager-spawn logging (2026-11-15): a spot
+        // failure used to be Notify-only — the attempt
+        // left no trace, so a manager start that "didn't
+        // spawn" could not be told from a refused one.
+        StrBuf line;
+        line.Add("callout spot fail '");
+        line.Add(d.name);
+        line.Add("'");
+        CalloutLogCp(line.buf);
         g_co.state = kCoIdle;
         g_co.offerDesc = -1;
         g_co.nextOfferAt = uint32_t(now + 60000);
@@ -4077,7 +4463,7 @@ void CalloutAccept(int32_t now) {
         line.Num(int32_t(DoorSqrt(edx * edx + edy * edy) +
                          0.5f));
         line.Add(" m");
-        StopLogCp(line.buf);
+        CalloutLogCp(line.buf);
         g_stationLogDirty = true;
     }
     if (CalloutObjectScene(s.arch, s.variant, idx)) {
@@ -4212,6 +4598,53 @@ void CalloutFinishAccept() {
     g_calloutLog.accepted += 1;
     PushEvent(LxApi::EV_CALLOUT, idx, 1);
     CalloutLog("accepted", d, 1);
+    // Approach stamp (Hostage render-thread crash,
+    // 2026-11-15): the crash log convicts a NULL deref in
+    // the game's render-thread draw list at 42 m — BEFORE
+    // the 25 m arrival latch, so the latch/beat stamps
+    // never fired for it. This accept stamp is the
+    // approach leg's first milestone: the live drawables
+    // the render thread will draw on the drive in (blip +
+    // sprite + route, scene peds + vehicles) and the
+    // distance at accept. The band stamps in
+    // CalloutSceneTick500 carry the leg the rest of the
+    // way to the latch.
+    {
+        int32_t sprite = 1, colour = 3;
+        CalloutArchBlip(s.arch, sprite, colour);
+        Ped off = 0;
+        float accDist = -1.0f;
+        if (PlayerReady(off)) {
+            Vector3 op = ENTITY::GET_ENTITY_COORDS(off, true);
+            const float dx = op.x - s.ax, dy = op.y - s.ay;
+            accDist = DoorSqrt(dx * dx + dy * dy);
+        }
+        StrBuf t;
+        t.Add("accept blip=");
+        t.Num(int32_t(s.blip));
+        t.Add(" spr=");
+        t.Num(sprite);
+        t.Add(" alive=");
+        t.Num((s.blip != 0 &&
+               HUD::DOES_BLIP_EXIST(s.blip)) ? 1 : 0);
+        t.Add(" route=");
+        t.Num(g_cun.blipRoute ? 1 : 0);
+        t.Add(" peds=");
+        t.Num(int32_t(s.peds[0]));
+        t.Add(",");
+        t.Num(int32_t(s.peds[1]));
+        t.Add(",");
+        t.Num(int32_t(s.peds[2]));
+        t.Add(",");
+        t.Num(int32_t(s.peds[3]));
+        t.Add(" vehs=");
+        t.Num(int32_t(s.vehs[0]));
+        t.Add(",");
+        t.Num(int32_t(s.vehs[1]));
+        t.Add(" dist=");
+        t.Num(int32_t(accDist));
+        CalloutPhaseStamp(t.buf);
+    }
     // Backup's auto-dispatch seam (prep section 5): mapped
     // archetypes either roll units (toggle ON) or post the
     // suggestion the Dispatch page offers (toggle OFF).
@@ -4263,6 +4696,16 @@ void CalloutFinishAccept() {
 // so a county call can be forced in the city — the roster's
 // test harness is the point of the page.
 void CalloutForceStart(int32_t idx, int32_t now) {
+    // Manager-spawn logging (2026-11-15): pin the start so
+    // the per-start trail (accepted / built / arrive / end)
+    // has its head even when the offer stage is skipped.
+    {
+        StrBuf line;
+        line.Add("callout mgr start '");
+        line.Add(kCalloutDescs[idx].name);
+        line.Add("'");
+        CalloutLogCp(line.buf);
+    }
     char zoneDisp[48];
     int32_t cls = 0;
     CalloutPlayerZone(zoneDisp, int32_t(sizeof(zoneDisp)), cls);
@@ -4315,6 +4758,21 @@ bool CalloutHolds() {
 bool CalloutPageAvailable() {
     return g_co.state == kCoActive && g_co.scene.used &&
            CalloutOfficerAtScene(40.0f);
+}
+
+// Pullover block (2026-11-15, his order): while a dispatch
+// callout is live and unarrived — accepted, officer en route
+// to the scene — no traffic stop may start. The block lifts
+// at the arrive latch (arrived, set at <25 m and never
+// cleared while the scene lives); a stop already live when
+// a callout is accepted is untouched — this is
+// initiation-only, and the gate sits at the initiation
+// sites, never in the stop's supervision. An unaccepted
+// offer (kCoOffer) does not block: initiated means
+// accepted (state kCoActive + scene used).
+bool CalloutEnRoute() {
+    return g_co.state == kCoActive && g_co.scene.used &&
+           !g_co.scene.arrived;
 }
 
 Ped CalloutRolePed(int32_t role) {
@@ -4584,6 +5042,21 @@ int32_t CalloutFindCitation(const char* n1, const char* n2) {
     return -1;
 }
 
+// The charges-table twin of CalloutFindCitation (the
+// PursuitFindCharge idiom, backup_pursuit.cpp): first charge
+// whose name contains the needle, -1 when none does. Exists
+// for the offences the penal code carries as charges only —
+// poaching is the callout case (K-1 repair, 2026-11-15):
+// kClCitations holds no hunting offence at all, and adding
+// one would break the Lucianboi data parity the tables are
+// generated under.
+int32_t CalloutFindCharge(const char* sub) {
+    for (int32_t i = 0; i < kClChargeCount; ++i) {
+        if (CalloutNameHas(kClCharges[i].name, sub)) return i;
+    }
+    return -1;
+}
+
 // A breath test (extended scan X-1 / callouts B-8,
 // 2026-11-14): the reading is the subject's PERSONA alcohol
 // level — rolled once at his generation, forced over the
@@ -4649,6 +5122,7 @@ constexpr int32_t kCoActSpeakHolder = 20;
 constexpr int32_t kCoActReleaseSuspect = 21;
 constexpr int32_t kCoActWake = 22;
 constexpr int32_t kCoActWarnOff = 23;
+constexpr int32_t kCoActArrestBuyer = 24;
 
 // Builds the current action list for the scene (ids + labels);
 // the menu trio (count/row/activate) all read this one builder
@@ -4666,6 +5140,10 @@ bool ChoreoSlotReleased(const CalloutScene& s, int32_t slot) {
     return (s.choreoReleased & (1u << slot)) != 0;
 }
 
+// Defined with the choreo machine below; the band door
+// (T4-D3) reads them here.
+Ped ChoreoSlotPed(const CalloutScene& s, int32_t slot);
+bool ChoreoCustodyClaimed(Ped p);
 int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                             int32_t maxN) {
     const CalloutScene& s = g_co.scene;
@@ -4692,10 +5170,45 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
         if (!door && s.sheetIdx >= 0 &&
             s.sheetIdx < kChoreoSheetCount) {
             const ChoreoSheet& sh = kChoreoSheets[s.sheetIdx];
-            door = s.beatIdx + 1 >= sh.beatCount;
+            // T4-H5 (resolution audit Tier-4): the door
+            // opens on the sheet's last TWO beats, not just
+            // the final one — Hostage beat 3 (the release:
+            // the taker has given up his leverage) and Drug
+            // beat 2 ("move in"). The ReleaseSlot route was
+            // rejected in the spec for a mechanical reason:
+            // releasing slot 0 makes issuance skip the
+            // principal's own later rows and would strip
+            // his final-beat hands-up. The widening has no
+            // such side effect: the taker keeps every row,
+            // and a claim during the release beat simply
+            // registers the ARRESTED entry early — the
+            // final beat's custody-claim advance is then
+            // already satisfied and fires on its first
+            // tick. Endings changed: none — only WHEN a
+            // claim can land.
+            door = s.beatIdx + 2 >= sh.beatCount;
         }
         if (door && CalloutSubjectPed()) {
             add(kCoActArrest, "Arrest");
+            // Drug Transaction (T4-D3, resolution audit
+            // Tier-4): the buyer is a second criminal the
+            // door never reached — the shared Arrest claims
+            // the Subject (always the dealer), and at the
+            // designed ending the buyer walked to ambient
+            // life untouchable. His own row, on the same
+            // door: the Second in slot 1, present, not
+            // struck/released, not already claimed. The
+            // claim registers in custody and the sheet
+            // continues — the final beat still waits on
+            // the DEALER's claim alone.
+            if (s.arch == kCoArchA6 &&
+                s.roles[1] == kCoRoleSecond) {
+                Ped buyer = ChoreoSlotPed(s, 1);
+                if (buyer && !ChoreoSlotStruck(s, 1) &&
+                    !ChoreoSlotReleased(s, 1) &&
+                    !ChoreoCustodyClaimed(buyer))
+                    add(kCoActArrestBuyer, "Arrest Buyer");
+            }
             add(kCoActLeave, "Let Go");
         }
         return n;
@@ -4703,19 +5216,27 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
     switch (s.arch) {
         case kCoArchA1:
             if (s.variant == 7) {
-                // Prison Transport (Tier 3): speak with the
-                // guard, then escort (the observe dwell) or
-                // hand the scene back.
+                // Prison Transport (F-1): speak with the
+                // guard, take the prisoner through the
+                // custody funnel, deliver him to a station —
+                // or hand the scene back. The claim row waits
+                // for the hand-over (stage 1) and retires
+                // once he is claimed (stage 2).
                 add(kCoActQuestion, "Speak With Guard");
-                if (s.stage != 9)
-                    add(kCoActObserve, "Escort Transport");
+                if (s.stage == 1)
+                    add(kCoActArrest, "Take Prisoner");
                 add(kCoActLeave, "Leave");
             } else if (s.variant == 5) {
                 add(kCoActWake, "Wake Up");
                 add(kCoActLeave, "Leave");
             } else if (s.variant == 6) {
-                add(kCoActQuestion, "Speak With Officer");
-                if (s.stage != 9) add(kCoActObserve, "Observe Stop");
+                // Sergeant Requested (F-4): Speak With
+                // Officer IS the assessment — it concludes
+                // the stop and releases the driver, so the
+                // row retires once given (stage 1). Observe
+                // is deleted for this descriptor.
+                if (s.stage == 0)
+                    add(kCoActQuestion, "Speak With Officer");
                 add(kCoActLeave, "Leave");
             } else if (s.stage == 0) {
                 add(kCoActQuestion, "Question");
@@ -4815,6 +5336,17 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                 if (s.variant == 0 || s.variant == 1 ||
                     s.variant == 3 || s.variant == 6)
                     add(kCoActBreath, "Breathalyzer");
+                if (s.variant == 3)
+                    // Vehicle Stopped On Shoulder (F-19,
+                    // resolution audit): the Move On
+                    // disposition — the car is drivable and
+                    // occupied (#47's exact shape), so the
+                    // order, not the tow, is this scene's
+                    // world-event ending. kCoActWarnOff
+                    // verbatim; the drive-off completion
+                    // ends the scene.
+                    add(kCoActWarnOff,
+                        "Order Driver to Move On");
                 if (s.f[1] >= 8.0f || (s.variant == 0 && s.f[0] > 0))
                     add(kCoActArrest, "Arrest (DUI)");
                 if (s.variant == 4) {
@@ -4855,10 +5387,18 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                         add(kCoActTow, "Call Tow");
                     }
                 }
-                add(kCoActEndDuty,
-                    s.variant == 3   ? "End Speed Trap"
-                    : s.variant == 5 ? "Complete Escort"
-                                     : "End Traffic Duty");
+                if (s.variant == 5) {
+                    // Ambulance Escort (F-2): the row BEGINS
+                    // the escort drive; the scene ends when
+                    // the ambulance reaches the hospital, so
+                    // the row retires once it is rolling.
+                    if (s.stage == 0)
+                        add(kCoActEndDuty, "Begin Escort");
+                } else {
+                    add(kCoActEndDuty,
+                        s.variant == 3 ? "End Speed Trap"
+                                       : "End Traffic Duty");
+                }
             }
             break;
         case kCoArchA6:
@@ -4884,14 +5424,32 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                     add(kCoActArrest, "Arrest Suspect");
                     add(kCoActReleaseSuspect, "Release Suspect");
                 }
-            } else if (s.variant == 8 ||
-                       (s.variant >= 18 && s.variant <= 21)) {
-                // Tier A: speak with the stopping officer
-                // (the A1 v6 officer verb). Tier 3: the
-                // traffic-stop backup family rides the same
-                // rows — you are the second unit on his stop.
+            } else if (s.variant == 21 || s.variant == 19 ||
+                       s.variant == 18 || s.variant == 20) {
+                // Traffic Stop Backup family (F-3: v21;
+                // F-5: v19; F-6: v18; F-7: v20): the
+                // situation rolled
+                // at the latch owns the rows — Observe is
+                // deleted for these descriptors (no dwell,
+                // no backup-arrival gate). The Arrest row
+                // waits for the guarantee's wanted write
+                // (stage 1).
                 add(kCoActQuestion, "Speak With Officer");
-                if (s.stage != 9) add(kCoActObserve, "Observe Stop");
+                if (s.f[1] == float(kCoTsbWarrant) &&
+                    s.stage >= 1)
+                    add(kCoActArrest, "Arrest Driver");
+                add(kCoActLeave, "Leave");
+            } else if (s.variant == 8) {
+                // Supervisor Traffic Stop (F-8): as F-4 —
+                // Speak With Officer IS the assessment; it
+                // concludes the stop and releases the
+                // driver, so the row retires once given
+                // (stage 1). Observe is deleted for this
+                // descriptor. (The traffic-stop backup
+                // family that shared this branch rides its
+                // own branch above since F-3.)
+                if (s.stage == 0)
+                    add(kCoActQuestion, "Speak With Officer");
                 add(kCoActLeave, "Leave");
             } else if (s.variant == 22) {
                 // K9 Backup Required (Tier 3): question him,
@@ -4918,6 +5476,11 @@ int32_t CalloutBuildActions(int32_t* ids, const char** labels,
                 // he has been questioned (stage 1).
                 if (s.variant == 6 && s.stage >= 1)
                     add(kCoActCite, "Cite - Poaching");
+                // Vandalizing (F-20): the witnessed offence
+                // gets its own Cite row, on the poaching
+                // row's exact idiom.
+                if (s.variant == 1 && s.stage >= 1)
+                    add(kCoActCite, "Cite - Graffiti");
                 if (s.f[1] > 0) add(kCoActArrest, "Arrest (Warrant)");
                 add(kCoActLeave, "Let Go");
             }
@@ -5030,16 +5593,68 @@ void CalloutDoAction(int32_t id) {
                            "called it in straight away.\"");
                 s.stage = 1;
             } else if (s.arch == kCoArchA1 && s.variant == 6) {
-                Notify("Officer: \"Routine stop, Sergeant - "
-                       "papers are in order.\"");
+                // Sergeant Requested (F-4, resolution audit):
+                // the speak IS the assessment — it used to be
+                // a flavour line that did not even set the
+                // stage, leaving the dwell as the only
+                // ending. Now the officer concludes his stop
+                // on the speak: the driver is released into
+                // the drive-off (the kCoActWarnOff shape that
+                // ends #38 and #47), and the drive-off
+                // completion ends the scene.
+                if (s.stage == 0) {
+                    Notify("Officer: \"Routine stop, Sergeant "
+                           "- papers are in order. I'll send "
+                           "him on his way.\"");
+                    Ped drv = CalloutRolePed(kCoRoleDriver);
+                    if (drv && s.vehs[0] && g_sn.driveWander) {
+                        TASK::TASK_VEHICLE_DRIVE_WANDER(
+                            drv, s.vehs[0], 10.0f, 786603);
+                        s.f[2] = 1.0f;
+                    }
+                    s.stage = 1;
+                }
+            } else if (s.arch == kCoArchA1 && s.variant == 7) {
+                // Prison Transport (F-1): the guard hands
+                // the prisoner over — after this, Take
+                // Prisoner is the page's work.
+                Notify("Guard: \"Bus threw a fault - he's "
+                       "yours, officer. Straight to a "
+                       "station.\"");
+                if (s.stage == 0) s.stage = 1;
             } else if (s.arch == kCoArchA6 &&
                        s.variant >= 18 && s.variant <= 21) {
                 Notify("Officer: \"Thanks for rolling - watch "
                        "him for me while I run this.\"");
-                if (s.stage == 0) s.stage = 1;
+                // F-3/F-5/F-6/F-7 (the converted family):
+                // the stage belongs to the situation +
+                // guarantee now — speaking must not close
+                // the guarantee's stage-0 gate before the
+                // wanted write lands.
+                if (s.stage == 0 && s.variant != 21 &&
+                    s.variant != 19 && s.variant != 18 &&
+                    s.variant != 20)
+                    s.stage = 1;
             } else if (s.arch == kCoArchA6 && s.variant == 8) {
-                Notify("Officer: \"Stopped him for speed, "
-                       "Supervisor - running his details now.\"");
+                // Supervisor Traffic Stop (F-8, resolution
+                // audit): as F-4 — the speak IS the
+                // assessment. The officer concludes his stop
+                // on the speak: the driver is released into
+                // the drive-off (the kCoActWarnOff shape),
+                // and the drive-off completion ends the
+                // scene.
+                if (s.stage == 0) {
+                    Notify("Officer: \"Stopped him for speed, "
+                           "Supervisor - he's clean. I'll "
+                           "send him on his way.\"");
+                    Ped drv = CalloutRolePed(kCoRoleDriver);
+                    if (drv && s.vehs[0] && g_sn.driveWander) {
+                        TASK::TASK_VEHICLE_DRIVE_WANDER(
+                            drv, s.vehs[0], 10.0f, 786603);
+                        s.f[2] = 1.0f;
+                    }
+                    s.stage = 1;
+                }
             } else if (s.arch == kCoArchA1 && s.descIdx == 12) {
                 // Domestic Dispute (Tier A): both parties are
                 // heard, and both are checked on.
@@ -5059,9 +5674,36 @@ void CalloutDoAction(int32_t id) {
             break;
         }
         case kCoActWake:
-            Notify("You wake him - he gathers his things and "
-                   "moves along.");
-            CalloutEndScene(0, true);
+            // Park Bench Sleeper (F-14, resolution audit):
+            // the verb used to print its claim and end the
+            // scene — the wake happened, if at all, as a
+            // side-effect of the registry release clearing
+            // the sleep anim. Now the verb performs it: the
+            // sleep anim task is cleared (he rises), events
+            // unblocked, and the move-along is tasked — the
+            // A1 lone-subject build's own wander step,
+            // pointed down the pavement so "moves along" is
+            // the literal outcome. The scene ends on the
+            // short departure beat in the tick (stage 1):
+            // the release inside CalloutEndScene clears
+            // scene-ped tasks by design, so an ending issued
+            // in this same breath would wipe the very task
+            // the verb just gave him.
+            if (subject && s.stage == 0) {
+                TASK::CLEAR_PED_TASKS(subject);
+                PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(
+                    subject, false);
+                if (g_con.wanderArea)
+                    TASK::TASK_WANDER_IN_AREA(
+                        subject,
+                        CalloutOffset(CalloutAnchor(), s.heading,
+                                      25.0f, 0.0f),
+                        8.0f, 3.0f, 6.0f);
+                s.stage = 1;
+                s.stageAt = uint32_t(CalloutNow());
+                Notify("You wake him - he gathers his things "
+                       "and moves along.");
+            }
             break;
         case kCoActWarn:
             if (s.arch == kCoArchA4 && s.variant == 4) {
@@ -5073,15 +5715,29 @@ void CalloutDoAction(int32_t id) {
                                                     10.0f, 786603);
                 Notify("Driver warned about the lights.");
             } else if (s.arch == kCoArchA4 && s.variant == 8) {
+                // Warn Rider (F-13, resolution audit): the
+                // verb claimed the push-off in its notify and
+                // ended the scene on the spot — no task was
+                // ever issued, so the rider never moved. Now
+                // it performs its named action, a verbatim
+                // copy of the v4 sibling's shape (#38): the
+                // drive task issued, f[2] armed, and the
+                // drive-off completion ends the scene. (The
+                // warn-rider end reason retires with the
+                // press-ending it named.)
+                s.f[2] = 1.0f;
+                Ped drv = CalloutRolePed(kCoRoleDriver);
+                if (drv && s.vehs[0] && g_sn.driveWander)
+                    TASK::TASK_VEHICLE_DRIVE_WANDER(drv, s.vehs[0],
+                                                    10.0f, 786603);
                 Notify("Rider warned - he pushes the bike off "
                        "the road.");
-                CalloutEndScene(0, true);
             } else {
                 if (s.arch == kCoArchA1 && s.descIdx == 0)
                     Notify("Resident OK - checked and clear.");
                 else
                     Notify("Warned - the subject moves along.");
-                CalloutEndScene(0, true);
+                CalloutEndScene(0, true, kCoEndWarn);
             }
             break;
         case kCoActWarnOff: {
@@ -5210,20 +5866,65 @@ void CalloutDoAction(int32_t id) {
             break;
         }
         case kCoActCite: {
+            // K-1 repair (resolution audit, 2026-11-15): the
+            // shipped needles matched NO name in kClCitations
+            // — "Disturbance"/"Disorderly" (the table holds
+            // "Disturbing the Peace"), "Defective"/"Equipment"
+            // (no such names), "Hunting"/"Poach" (hunting
+            // offences exist only in the charges table) — so
+            // every A1 / A6 / A4 v4 press fell through to the
+            // refusal and the verb was dead code. Every needle
+            // below is verified against the shipped tables:
+            //   fallback  -> "Disturbing the Peace (PEN § 404)"
+            //   A4 v4     -> "Improper Lighting (VEH § 24000)"
+            //   A4 (v8)   -> "Careless Driving (VEH § 23103)"
+            //     (unchanged — the one branch that already
+            //     matched)
+            //   A6 v6     -> the charge "(M)Poaching", filed
+            //     via RecFileCharge: the penal code carries
+            //     poaching as a charge, not a citation, and
+            //     the row's record must be the offence it
+            //     names. The notify says which was filed.
             const uint32_t seed = CalloutPedSeed(subject);
             int32_t idx = -1;
-            if (s.arch == kCoArchA6)
-                idx = CalloutFindCitation("Hunting", "Poach");
+            int32_t chargeIdx = -1;
+            if (s.arch == kCoArchA6 && s.variant == 6)
+                chargeIdx = CalloutFindCharge("Poaching");
+            else if (s.arch == kCoArchA6 && s.variant == 1)
+                // F-20: Vandalizing's witnessed offence is
+                // graffiti — its own citation, never the
+                // disturbing-the-peace fallback.
+                idx = CalloutFindCitation("Graffiti", "594.8");
             else if (s.arch == kCoArchA4 && s.variant == 4)
-                idx = CalloutFindCitation("Defective", "Equipment");
+                idx = CalloutFindCitation("Improper Lighting",
+                                          "No Light at Night");
             else if (s.arch == kCoArchA4)
                 idx = CalloutFindCitation("Reckless", "Careless");
-            if (idx < 0)
-                idx = CalloutFindCitation("Disturbance", "Disorderly");
-            if (seed && idx >= 0) {
+            // The citation fallback serves the rows whose
+            // offence is the generic one (A1's Issue Citation
+            // above all). The poaching row never falls back to
+            // it: a poacher cited for disturbing the peace
+            // would be wrong data — if his charge were ever
+            // missing from the table, the refusal below is
+            // the honest answer. (It is not missing; the
+            // boot battery pins the find.)
+            if (idx < 0 && chargeIdx < 0 &&
+                !(s.arch == kCoArchA6 && s.variant == 6))
+                idx = CalloutFindCitation("Disturbing", "Peace");
+            if (seed && chargeIdx >= 0) {
+                if (RecFileCharge(seed, chargeIdx)) {
+                    Notify("Charge filed in CompuTeLink.");
+                    CalloutEndScene(0, true, kCoEndCiteFiled);
+                } else {
+                    // G-09 shape, as the citation path below:
+                    // refuse plainly, latch nothing, keep the
+                    // scene active for another action.
+                    Notify("Charge not filed.");
+                }
+            } else if (seed && idx >= 0) {
                 if (RecFileCitation(seed, idx, -1)) {
                     Notify("Citation filed in CompuTeLink.");
-                    CalloutEndScene(0, true);
+                    CalloutEndScene(0, true, kCoEndCiteFiled);
                 } else {
                     // G-09: the filing refused (docket or person
                     // store full) — say so, and leave the scene
@@ -5237,15 +5938,56 @@ void CalloutDoAction(int32_t id) {
             }
             break;
         }
-        case kCoActArrest:
-            if (subject && CalloutArrestPed(subject)) {
-                // Single-subject scenes end on the claim; the
-                // multi-hostile sweep ends A2/A7 when the last
-                // threat is claimed or down.
-                if (s.arch != kCoArchA2 && s.arch != kCoArchA7)
-                    CalloutEndScene(1, true);
+        case kCoActArrestBuyer: {
+            // T4-D3: claim the buyer (slot 1) through the
+            // same ped-parameterised verb the principal's
+            // Arrest uses — gate, claim, cuffs, EV_ARRESTED.
+            // Deliberately NO CalloutEndScene: the sheet
+            // continues and the final beat still waits on
+            // the dealer's claim alone. Ordering is safe
+            // both ways (custody owns him from the claim;
+            // scene cleanup skips custody peds).
+            Ped buyer = ChoreoSlotPed(s, 1);
+            if (buyer) CalloutArrestPed(buyer);
+            break;
+        }
+        case kCoActArrest: {
+            // F-3: the Traffic Stop Backup family's warrant
+            // driver holds the Driver role (the tableau has
+            // no Subject) — the Arrest Driver row claims
+            // HIM through the same funnel.
+            Ped arrestTarget = subject;
+            if (!arrestTarget && s.arch == kCoArchA6 &&
+                (s.variant == 21 || s.variant == 19 ||
+                 s.variant == 18 || s.variant == 20) &&
+                s.f[1] == float(kCoTsbWarrant))
+                arrestTarget = CalloutRolePed(kCoRoleDriver);
+            if (arrestTarget && CalloutArrestPed(arrestTarget)) {
+                if (s.arch == kCoArchA1 && s.variant == 7) {
+                    // Prison Transport (F-1): the claim
+                    // STARTS the transport — the scene does
+                    // not end here; it ends on the booking
+                    // (the stage-2 poll in the scene tick).
+                    s.stage = 2;
+                    // CF-2: latch the claim (seed + time) —
+                    // the stage-2 poll's booking proof is
+                    // measured against these.
+                    const PersonaRec* cp =
+                        FindPersona(int32_t(arrestTarget));
+                    s.claimSeed = cp ? cp->seed : 0;
+                    s.claimAt = uint32_t(CalloutNow());
+                    Notify("Prisoner is yours - deliver him "
+                           "to a station.");
+                } else if (s.arch != kCoArchA2 &&
+                           s.arch != kCoArchA7) {
+                    // Single-subject scenes end on the claim;
+                    // the multi-hostile sweep ends A2/A7 when
+                    // the last threat is claimed or down.
+                    CalloutEndScene(1, true, kCoEndArrestVerb);
+                }
             }
             break;
+        }
         case kCoActLeave:
             if (s.arch == kCoArchA1 && s.descIdx == 0)
                 Notify("Resident OK - checked and clear.");
@@ -5254,7 +5996,7 @@ void CalloutDoAction(int32_t id) {
             // is still live instead of a bare "scene clear".
             if (s.arch == kCoArchA6 && s.variant == 0)
                 g_co.cardWarrantLive = true;
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndLeave);
             break;
         case kCoActAssist:
             s.stage = 2;
@@ -5283,7 +6025,7 @@ void CalloutDoAction(int32_t id) {
                 if (idx >= 0 && rec.ownerSeed) {
                     if (RecFileCitation(rec.ownerSeed, idx, -1)) {
                         Notify("Ticket filed on the vehicle owner.");
-                        CalloutEndScene(0, true);
+                        CalloutEndScene(0, true, kCoEndTicketFiled);
                     } else {
                         // G-09 Shape B: the durable filing
                         // refused — report it plainly (never as
@@ -5294,7 +6036,7 @@ void CalloutDoAction(int32_t id) {
                     }
                 } else {
                     Notify("Ticket written on the windshield.");
-                    CalloutEndScene(0, true);
+                    CalloutEndScene(0, true, kCoEndTicketFiled);
                 }
             }
             break;
@@ -5403,12 +6145,58 @@ void CalloutDoAction(int32_t id) {
                 Notify("Scene logged - coroner dispatched.");
             else
                 Notify("Scene logged with dispatch.");
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndLogClear);
             break;
         }
         case kCoActEndDuty:
-            CalloutEndScene(s.variant == 3 ? 3 : 0,
-                            s.variant != 3);
+            if (s.arch == kCoArchA5 && s.variant == 5 &&
+                s.stage == 0) {
+                // Ambulance Escort (F-2, resolution audit):
+                // the press used to pay outcome 0 on the spot
+                // with the ambulance never tasked — worse in
+                // kind than the dwell family. Now the press
+                // rolls the escort: the second paramedic
+                // boards (the A4 v2 assist's warp-in idiom),
+                // the driver takes the drive-to-coord task to
+                // the nearest hospital (the EMS table's own
+                // points, via EmsNearestHospitalPoint — the
+                // seam is the SCENE ambulance, audit C-2, not
+                // the EMS subsystem's own unit), and the
+                // scene ends on the arrival (the stage-1 poll
+                // in the scene tick). If the drive task is
+                // offline (probe), the press falls through to
+                // the shipped ending below — the degraded
+                // path, never a stalled scene.
+                Ped drv = CalloutRolePed(kCoRoleDriver);
+                Ped wkr = CalloutRolePed(kCoRoleWorker);
+                Vehicle v = s.vehs[0];
+                if (drv && v && g_sn.driveToCoord) {
+                    float hx, hy, hz;
+                    EmsNearestHospitalPoint(s.ax, s.ay, hx, hy,
+                                            hz);
+                    if (wkr) PED::SET_PED_INTO_VEHICLE(wkr, v, 0);
+                    TASK::TASK_VEHICLE_DRIVE_TO_COORD(
+                        drv, v, MakeVec(hx, hy, hz), 17.0f, 0,
+                        0x45d56adau, 786603, 10.0f, 5.0f);
+                    s.stage = 1;
+                    Notify("Escort rolling - follow the "
+                           "ambulance to the hospital.");
+                    break;
+                }
+            }
+            // F-9/F-10/F-11: A5 v0/v1/v2's End Traffic
+            // Duty joins the speed trap at outcome 3 — the
+            // honest manual exit (duty stood down), no
+            // longer a paid outcome 0 for work still on
+            // the road.
+            CalloutEndScene(
+                (s.variant == 3 ||
+                 (s.arch == kCoArchA5 && s.variant <= 2))
+                    ? 3
+                    : 0,
+                !(s.variant == 3 ||
+                  (s.arch == kCoArchA5 && s.variant <= 2)),
+                kCoEndEndDuty);
             break;
         case kCoActObserve:
             s.stage = 9;
@@ -5418,7 +6206,7 @@ void CalloutDoAction(int32_t id) {
             if (!s.arrived) {
                 Notify("Get to the scene first");
             } else {
-                CalloutEndScene(7, true);
+                CalloutEndScene(7, true, kCoEndReportFalse);
             }
             break;
         case kCoActDrop: {
@@ -5448,11 +6236,16 @@ void CalloutDoAction(int32_t id) {
             Notify("Holder: \"Caught him breaking in - holding "
                    "him for you, officer.\"");
             if (s.stage == 0) s.stage = 1; // S6 row gate
+            // F-12: the spoken latch — the warrant
+            // guarantee for A6 v7 is held on this (its own
+            // gate, the Manhunt v16 held form keyed on the
+            // speak instead of arrival).
+            s.f[1] = 1.0f;
             break;
         case kCoActReleaseSuspect:
             Notify("You release the suspect - insufficient "
                    "grounds to hold.");
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndReleaseSuspect);
             break;
         default:
             break;
@@ -5584,7 +6377,7 @@ void DispatchMenuActivateRow(int32_t row) {
         g_menu.page = 22;
         g_menu.row = 0;
     } else if (row == 4 && g_co.state == kCoActive) {
-        CalloutEndScene(3, false);
+        CalloutEndScene(3, false, kCoEndDispatchEnd);
         Notify("Callout ended - dispatch notified");
     } else if (row == 0) {
         DispatchMenuAdjustRow(0, 1);
@@ -5753,6 +6546,20 @@ void CalloutMgrBackToDispatch() {
     g_menu.row = DispatchMgrRowIndex();
 }
 
+// Manager-start refusal proof (2026-11-15): a refused tap
+// used to be Notify-only, so a manager session that "didn't
+// spawn" left no trace of which gate refused it. Every
+// refusal now also writes its gate into the callout log.
+// The locked row carries its lock text too.
+void CalloutMgrRefuseLog(const char* name, const char* gate) {
+    StrBuf line;
+    line.Add("callout mgr refused '");
+    line.Add(name);
+    line.Add("' gate=");
+    line.Add(gate);
+    CalloutLogCp(line.buf);
+}
+
 void CalloutMgrActivateEntry(int32_t descIdx, int32_t lockedIdx) {
     if (lockedIdx >= 0) {
         // A gated row cannot start; the refusal names its
@@ -5764,11 +6571,20 @@ void CalloutMgrActivateEntry(int32_t descIdx, int32_t lockedIdx) {
         m.Add(" - ");
         m.Add(L.lock);
         Notify(m.buf);
+        StrBuf line;
+        line.Add("callout mgr refused '");
+        line.Add(L.name);
+        line.Add("' gate=locked '");
+        line.Add(L.lock);
+        line.Add("'");
+        CalloutLogCp(line.buf);
         return;
     }
     if (descIdx < 0) return;
     if (!g_core.onDuty) {
         Notify("Dispatch: go on duty to take a call");
+        CalloutMgrRefuseLog(kCalloutDescs[descIdx].name,
+                           "off-duty");
         return;
     }
     if (g_co.state != kCoIdle) {
@@ -5776,6 +6592,8 @@ void CalloutMgrActivateEntry(int32_t descIdx, int32_t lockedIdx) {
         // offer blocks a start (the offer is a callout in
         // progress from the player's side of the radio).
         Notify("Dispatch: a callout is already in progress");
+        CalloutMgrRefuseLog(kCalloutDescs[descIdx].name,
+                           "scene-live");
         return;
     }
     if (PursuitActive()) {
@@ -5783,6 +6601,8 @@ void CalloutMgrActivateEntry(int32_t descIdx, int32_t lockedIdx) {
         // gates carry the same term).
         Notify("Dispatch: pursuit in progress - no call can "
                "start");
+        CalloutMgrRefuseLog(kCalloutDescs[descIdx].name,
+                           "pursuit");
         return;
     }
     CalloutForceStart(descIdx, CalloutNow());
@@ -5927,6 +6747,19 @@ const char* CalloutNamedObjective(const CalloutScene& s) {
         }
     }
     if (s.arch == kCoArchA6 &&
+        (s.variant == 21 || s.variant == 19 ||
+         s.variant == 18 || s.variant == 20)) {
+        // F-3/F-5/F-6/F-7: the rolled situation owns the
+        // objective.
+        if (s.f[1] == float(kCoTsbWarrant))
+            return "Arrest the wanted driver";
+        if (s.f[1] == float(kCoTsbFlee))
+            return "Pursue the fleeing driver";
+        if (s.f[1] == float(kCoTsbComply))
+            return "Cover the stop - driver released";
+        return "Assist the stop - speak with the officer";
+    }
+    if (s.arch == kCoArchA6 &&
         s.variant >= 18 && s.variant <= 21) {
         if (s.stage == 9) return "Observe the stop";
         return "Assist the stop - speak with the officer";
@@ -5935,8 +6768,17 @@ const char* CalloutNamedObjective(const CalloutScene& s) {
         return s.stage == 0 ? "K9 search - the unit is en route"
                             : "Resolve the search";
     if (s.arch == kCoArchA1 && s.variant == 7) {
-        if (s.stage == 9) return "Escort the transport";
+        if (s.stage == 2)
+            return "Deliver the prisoner to a station";
+        if (s.stage == 1)
+            return "Take the prisoner from the guard";
         return "Speak with the transport guard";
+    }
+    if (s.arch == kCoArchA1 && s.variant == 6) {
+        // F-4: the assessment is the scene's one act.
+        if (s.stage == 1)
+            return "Assessment done - driver leaving";
+        return "Speak with the officer";
     }
     if (s.arch == kCoArchA5 && s.variant == 5)
         return "Escort the ambulance crew";
@@ -5972,8 +6814,8 @@ void CalloutObjectiveRefresh() {
         switch (s.arch) {
             case kCoArchA1:
                 if (s.variant == 5) line.Add("Wake the sleeper");
-                else if (s.variant == 6 && s.stage == 9)
-                    line.Add("Observe the stop");
+                else if (s.variant == 6 && s.stage == 1)
+                    line.Add("Assessment done - driver leaving");
                 else if (s.stage == 0)
                     line.Add("Speak with the subject");
                 else
@@ -6007,6 +6849,25 @@ void CalloutObjectiveRefresh() {
                     line.Add(" / 3");
                 } else if (s.variant == 4) {
                     line.Add("Clear the blocking vehicle");
+                } else if (s.variant == 0) {
+                    // F-9: no countdown — the tow is the
+                    // ending now.
+                    line.Add("Direct traffic until the "
+                             "wreck is towed");
+                } else if ((s.variant == 1 ||
+                            s.variant == 2) &&
+                           s.stage == 1) {
+                    // F-10/F-11: the crew is leaving.
+                    line.Add("Crew packing up - departing");
+                } else if (s.variant == 1 ||
+                           s.variant == 2) {
+                    // F-10/F-11: the countdown is the
+                    // crew's work clock now.
+                    line.Add("Crew at work: ");
+                    const int32_t left =
+                        int32_t(s.f[3]) - int32_t(s.dwellMs);
+                    line.Num(left > 0 ? left / 1000 : 0);
+                    line.Add(" s");
                 } else if (s.stage == 9 || s.f[3] > 0) {
                     line.Add("Hold the scene: ");
                     const int32_t left =
@@ -6020,8 +6881,8 @@ void CalloutObjectiveRefresh() {
             case kCoArchA6:
                 if (s.variant == 0) line.Add("Serve the warrant");
                 else if (s.variant == 3) line.Add("Run the plate");
-                else if (s.variant == 8 && s.stage == 9)
-                    line.Add("Observe the stop");
+                else if (s.variant == 8 && s.stage == 1)
+                    line.Add("Assessment done - driver leaving");
                 else line.Add("Investigate");
                 break;
             case kCoArchA7:
@@ -6091,7 +6952,14 @@ bool CalloutThreatSweep() {
                              s.roles[i] == kCoRoleSubject) ||
                             (s.arch == kCoArchA6 &&
                              s.variant == 6 &&
-                             s.roles[i] == kCoRoleSubject);
+                             s.roles[i] == kCoRoleSubject) ||
+                            (s.arch == kCoArchA6 &&
+                             (s.variant == 21 ||
+                              s.variant == 19 ||
+                              s.variant == 18 ||
+                              s.variant == 20) &&
+                             s.f[1] == float(kCoTsbWarrant) &&
+                             s.roles[i] == kCoRoleDriver);
         if (!threat) continue;
         if (ENTITY::IS_ENTITY_DEAD(p, false)) {
             anyResolved = true;
@@ -6151,7 +7019,13 @@ bool CalloutThreatSweep() {
         return false; // a threat is still active
     }
     if (!anyResolved) return false;
-    CalloutEndScene(anyCustody ? 1 : anyFled ? 2 : 0, true);
+    // The reason is read off the same resolution facts the
+    // outcome is (§7.4 rule 3): custody first, then fled,
+    // else every threat dead.
+    CalloutEndScene(anyCustody ? 1 : anyFled ? 2 : 0, true,
+                    anyCustody    ? kCoEndSweepCustody
+                    : anyFled     ? kCoEndSweepFled
+                                  : kCoEndSweepDead);
     return true;
 }
 
@@ -6625,8 +7499,11 @@ void CalloutChaseFlee() {
 // Blip variety N2 (2026-11-14): while a chase scene stands
 // pre-latch (stage 21 intercept-pending, stage 22 fled
 // unlatched) the fleeing car itself carries a mark — the
-// criminal-player face in red, steady — so the officer hunts
-// the car, not the static scene anchor. It retires at the
+// proven dot in red, steady — so the officer hunts
+// the car, not the static scene anchor. (2026-11-15: the
+// criminal-player face, sprite 54, was the big red square
+// StarkillerVv disliked — replaced by the dot, sprite 1,
+// same red, same steadiness.) It retires at the
 // pursuit latch (CalloutBlipYieldToPursuit) or with the scene
 // (CalloutEndScene); this supervision is the keeper: created
 // on the chase cadence if missing, dropped the moment the
@@ -6659,7 +7536,8 @@ void CalloutFleeBlipKeep() {
     s.fleeBlip = HUD::ADD_BLIP_FOR_ENTITY(veh);
     if (!s.fleeBlip) return;
     BlipGraveyardForget(s.fleeBlip);
-    BlipSetSprite(s.fleeBlip, 54); // RADAR_TRACE_CRIM_PLAYER
+    BlipSetSprite(s.fleeBlip, 1); // proven dot (was 54,
+                                   // RADAR_TRACE_CRIM_PLAYER)
     if (g_sn.blipColour) HUD::SET_BLIP_COLOUR(s.fleeBlip, 1);
 }
 
@@ -6675,7 +7553,7 @@ void CalloutChaseTick500(Ped officer) {
         // already rolling; close inside 150 m to latch.
         if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv) || !veh ||
             !ENTITY::DOES_ENTITY_EXIST(veh)) {
-            CalloutEndScene(2, true);
+            CalloutEndScene(2, true, kCoEndStage21Gone);
             return;
         }
         Vector3 sp = ENTITY::GET_ENTITY_COORDS(veh, true);
@@ -6691,7 +7569,7 @@ void CalloutChaseTick500(Ped officer) {
                 s.stage = 22;
             }
         } else if (dist > 700.0f) {
-            CalloutEndScene(2, true);
+            CalloutEndScene(2, true, kCoEndStage21Fled);
             Notify("Dispatch: suspect vehicle gone");
         }
         return;
@@ -6699,10 +7577,31 @@ void CalloutChaseTick500(Ped officer) {
     if (s.stage == 20) {
         // Pursuit linked: consume the pursuit's outcome mailbox.
         if (!PursuitActive()) {
+            // The reason splits lost from given-up on the
+            // mailbox value BEFORE it maps to the outcome
+            // (§7.4 rule 3): PursuitOutcome returns the raw
+            // kPuEnd* (1 arrested, 2 lost, 3 wrecked,
+            // 4 given up, 5 dead — backup_pursuit.cpp).
             switch (PursuitOutcome()) {
-                case 1: CalloutEndScene(1, true); break;
-                case 3: CalloutEndScene(0, true); break;
-                default: CalloutEndScene(2, true); break;
+                case 1:
+                    CalloutEndScene(1, true, kCoEndChaseArrested);
+                    break;
+                case 5:
+                    // PF-4: a death books outcome 0 (the
+                    // sweep's all-dead precedent) under its
+                    // own reason — the scene's log stops
+                    // calling the death a wreck.
+                    CalloutEndScene(0, true, kCoEndChaseDead);
+                    break;
+                case 3:
+                    CalloutEndScene(0, true, kCoEndChaseWrecked);
+                    break;
+                case 4:
+                    CalloutEndScene(2, true, kCoEndChaseGivenUp);
+                    break;
+                default:
+                    CalloutEndScene(2, true, kCoEndChaseLost);
+                    break;
             }
         }
         return;
@@ -6710,11 +7609,11 @@ void CalloutChaseTick500(Ped officer) {
     // Stage 22: fled unlatched — the threat sweep's distance
     // rule, chase edition.
     if (!drv || !ENTITY::DOES_ENTITY_EXIST(drv)) {
-        CalloutEndScene(2, true);
+        CalloutEndScene(2, true, kCoEndStage22Gone);
         return;
     }
     if (ENTITY::IS_ENTITY_DEAD(drv, false)) {
-        CalloutEndScene(0, true);
+        CalloutEndScene(0, true, kCoEndStage22Dead);
         return;
     }
     // G-13 stage-22 correction (2026-10-28 gameplay
@@ -6730,7 +7629,7 @@ void CalloutChaseTick500(Ped officer) {
         if (g_custody[i].state != kCustFree &&
             g_custody[i].ped == drv &&
             g_custody[i].base == kCustArrested) {
-            CalloutEndScene(1, true);
+            CalloutEndScene(1, true, kCoEndStage22Custody);
             return;
         }
     Vector3 sp = ENTITY::GET_ENTITY_COORDS(drv, true);
@@ -6756,7 +7655,7 @@ void CalloutChaseTick500(Ped officer) {
                 }
             }
         }
-        CalloutEndScene(2, true);
+        CalloutEndScene(2, true, kCoEndStage22Fled);
     }
 }
 
@@ -6811,7 +7710,7 @@ void CalloutBlipKeep() {
         s.blip = 0; // the game took it; fall through, replace
     }
     CalloutMakeBlip();
-    if (s.blip) StopLogCp("callout blip re-asserted");
+    if (s.blip) CalloutLogCp("callout blip re-asserted");
 }
 
 // --- The Scene Director (Tier 4, CHOREOGRAPHY-PREP section 3)
@@ -6868,6 +7767,376 @@ bool ChoreoBeatHasTwin(const ChoreoSheet& sh, int32_t beat) {
             return true;
     return false;
 }
+// Arrival-phase stamp (Hostage crash instrument, 2026-11-15):
+// the stations save runs on a 1 s dirty-gated cadence, so a
+// crash inside the arrival window can land before the next
+// save and leave no arrive/beat line behind — exactly what
+// happened on the second Hostage attempt (built 3/3,
+// accepted, blip re-asserted, then nothing). This one-line
+// file is written IMMEDIATELY at each arrival-path milestone,
+// from the game thread (the heartbeat's own write shape), so
+// the next crash's callout-phase.txt names the last milestone
+// reached even when stations.txt was never saved after it.
+// Milestones are rare (once per arrival / beat / sync op),
+// so the write cost is negligible. AMENDED 2026-11-15: the
+// crash log convicts a render-thread NULL deref at 42 m —
+// BEFORE the arrival latch — so the coverage now starts at
+// accept (the live drawables + distance) and crosses the
+// approach bands (220 / 120 / 50 m) on the way to the latch;
+// the file names the approach leg too, not just the arrival.
+// The drawables snapshot (render-thread crash, second
+// occurrence, 2026-11-15): the two Atmosphere logs share one
+// signature (PC game+0x22e9be4, a draw-list slot-update
+// dereferencing a caller-supplied object pointer of 1, not
+// NULL), but the binary does not name which drawable's entry
+// carries the 1. The snapshot appends the live drawable set to
+// the approach-band and arrive-latch stamps, so a third crash
+// names the set at the crash frame: the scene blip (handle /
+// intended sprite / colour / route), the mod's live dispatch
+// box (drawing or not, menu open or not, panel texts present
+// or not), the feed card's age since accept (the 17.5 s
+// window), and the scene entity census. It names the set; it
+// does not guess the drawable. The live box IS a common
+// drawable in both crashes (it draws every frame while a
+// callout is active, and the panel in both photos sits at its
+// exact position) — the previous build's acquittal of the mod's
+// draws (game objects only, live box omitted) is withdrawn.
+// Crash bisect probe, text-only stage (fourth render-thread
+// crash, 2026-11-15; supersedes the box-off stage of
+// 3c9814eb, whose test never ran): the live dispatch box
+// (the on-scene panel) draws TEXT ONLY — no background
+// rect — like the radar, which is text on the screen.
+// His order 2026-11-15 15:37: "radar is much simple now,
+// it's only text on the screen... Maybe just removing the
+// box keep simple text would be better." Content,
+// position and lifetime are unchanged; only the rect is
+// gone. This sharpens the bisect: the box-off stage
+// tested rect+text together (both off); this stage
+// isolates the RECT — no crash means the rect (or
+// rect+text together) was the trigger and text-only is
+// safe; a crash means the text (or something else in the
+// load) is the trigger and the rect is acquitted. The
+// build identifies itself in stations.txt ("live box
+// text-only (bisect probe)") so a crash/no-crash session
+// is unambiguously attributable to THIS build, not to
+// 3c9814eb. The offer prompt box still draws (it is the
+// accept/decline control, not the live box) and the
+// pursuit panel still draws (a different panel, only
+// while a pursuit is active).
+constexpr bool kCalloutLiveBoxTextOnly = true;
+
+// Merged display (2026-11-15, his order in the Drawing
+// audit chat: "instead of having callout and pursuit, when
+// they show at the same time just mix them together as
+// one"): while a callout-born pursuit runs, the callout
+// stays ACTIVE at stage 20 and both surfaces stand — until
+// now as two stacked text blocks (the live box at the
+// anchor, the pursuit panel above it). In this build they
+// merge: CalloutsTick draws ONE text block at the live
+// box's anchor carrying all five rows (the box's three,
+// then the panel's two — no information dropped), and
+// PursuitDrawPanel stands down. Either surface alone is
+// unchanged, and when the pursuit ends mid-callout the
+// block reverts to the plain 3-row box on the next frame.
+// Still text-only — no rect comes back. The merge test is
+// exactly "both would stand": the box's own gates (active
+// scene, menu down) plus the panel's (PursuitPanelStanding).
+bool CalloutPursuitMerged() {
+    return !g_menu.open && g_co.state == kCoActive &&
+           g_co.scene.used && PursuitPanelStanding();
+}
+
+void CalloutDrawablesSnapshot(StrBuf& line) {
+    const CalloutScene& s = g_co.scene;
+    int32_t sprite = 1, colour = 3;
+    CalloutArchBlip(s.arch, sprite, colour);
+    // Split census (third render-thread crash, 2026-11-15):
+    // the old alive/stored count could not tell a dead ped
+    // from a deleted one — or a deleted vehicle from a
+    // never-created one. alive = exists and not dead;
+    // dead = exists and dead; gone = a handle is stored but
+    // the GUID no longer resolves (deleted); stored = the
+    // handles registered. DOES_ENTITY_EXIST is a GUID
+    // validity check (fwScriptGuid::IsType + Frack2), not a
+    // streaming check: a streamed-out entity still resolves,
+    // so gone means deleted, not merely unloaded.
+    int32_t peds = 0, alive = 0, dead = 0, gone = 0;
+    int32_t vehs = 0, vehStored = 0;
+    for (int32_t i = 0; i < 4; ++i) {
+        if (!s.peds[i]) continue;
+        ++peds;
+        if (!ENTITY::DOES_ENTITY_EXIST(s.peds[i])) {
+            ++gone;
+            continue;
+        }
+        if (ENTITY::IS_ENTITY_DEAD(s.peds[i], false)) ++dead;
+        else ++alive;
+    }
+    for (int32_t i = 0; i < 2; ++i) {
+        if (!s.vehs[i]) continue;
+        ++vehStored;
+        if (ENTITY::DOES_ENTITY_EXIST(s.vehs[i])) ++vehs;
+    }
+    line.Add(" draw blip=");
+    line.Num(int32_t(s.blip));
+    line.Add(" spr=");
+    line.Num(sprite);
+    line.Add(" col=");
+    line.Num(colour);
+    line.Add(" rt=");
+    line.Num((g_cun.blipRoute && s.blip != 0) ? 1 : 0);
+    // The bisect probe above, text-only stage: box= now
+    // distinguishes the form — 2 = text-only live (rect
+    // off), 1 = full box (rect+text), 0 = not drawn — so
+    // the phase file proves WHICH probe ran, not merely
+    // that a probe ran. It must never read 0 while the
+    // text is live, or a later reader would mistake this
+    // build for the box-off stage.
+    line.Add(" box=");
+    line.Num((g_co.state == kCoActive && s.used && !g_menu.open)
+                 ? (kCalloutLiveBoxTextOnly ? 2 : 1)
+                 : 0);
+    line.Add(" menu=");
+    line.Num(g_menu.open ? 1 : 0);
+    line.Add(" title=");
+    line.Num(g_co.panelTitle[0] ? 1 : 0);
+    line.Add(" line=");
+    line.Num(g_co.panelLine[0] ? 1 : 0);
+    line.Add(" cardAge=");
+    line.Num(int32_t(CalloutNow()) - int32_t(s.startedAt));
+    // cardLive (third render-thread crash, 2026-11-15): the
+    // offer card is posted with a pinned 17.5 s duration, so
+    // an expired card at a crash is a named suspect, not a
+    // guess — 1 while the card is still live, 0 once its
+    // display window has passed.
+    line.Add(" cardLive=");
+    line.Num((int32_t(CalloutNow()) - int32_t(s.startedAt) < 17500)
+                 ? 1
+                 : 0);
+    line.Add(" peds=");
+    line.Num(alive);
+    line.Add("/");
+    line.Num(dead);
+    line.Add("/");
+    line.Num(gone);
+    line.Add("/");
+    line.Num(peds);
+    line.Add(" vehs=");
+    line.Num(vehs);
+    line.Add("/");
+    line.Num(vehStored);
+    // Whole-mod draw census (fourth render-thread crash,
+    // 2026-11-15; StarkillerVv: "Not just dispatch or callout,
+    // every system"): the snapshot used to name only the
+    // callout's own drawables. The fault is in the game's
+    // draw-list recording, so the next crash's phase file
+    // names the FULL per-frame load — every system's draw
+    // path that ran this frame, the live blip census, and the
+    // frame counter. Read-only: every leg reads state or a
+    // native's existence/sprite; nothing is drawn, removed
+    // or re-pointed here. No system's draws are disabled by
+    // this census — measurement only.
+    line.Add(" frame=");
+    line.Num(int32_t(g_frameNo));
+    // tools: bit 1 = the radar/speedgun readout drew, bit 2 =
+    // the ALPR cards drew (ToolsDrawMask mirrors the draw
+    // site's own gates, suspend included).
+    line.Add(" tools=");
+    line.Num(ToolsDrawMask());
+    // dls: the siren state + stage (DLS draws no panel; the
+    // October CR-03 firings correlated with DLS stage 3, so
+    // the state is the frame's context).
+    int32_t dlsStage = -1;
+    const bool dlsOn = DlsCensusState(dlsStage);
+    line.Add(" dls=");
+    line.Num(dlsOn ? 1 : 0);
+    line.Add("/");
+    line.Num(dlsStage);
+    // pbox: the pursuit panel (PursuitDrawPanel) draws while
+    // a pursuit is active. It mirrors the box= convention:
+    // 2 = text-only live (the pursuit panel went text-only
+    // with the live box, his order 2026-11-15), 0 = not
+    // drawn. In the earlier probe stages it read 1 (full
+    // box, rect on) and stood as the remaining suspect; its
+    // rect is removed now too. Merged display (2026-11-15):
+    // 3 = merged — the panel's rows are being drawn INSIDE
+    // the live callout box as one block (CalloutPursuitMerged)
+    // and the panel itself draws nothing, so a crash frame
+    // never mistakes the merged block for the old stack.
+    line.Add(" pbox=");
+    line.Num(CalloutPursuitMerged() ? 3
+                                     : (PursuitActive() ? 2 : 0));
+    // hint: the CornerHint bar draws this frame iff a hint
+    // was posted in it. Posts from ticks after CalloutsTick
+    // in the frame (Pursuit/Backup) land on the next
+    // snapshot, not this one — the frame counter above
+    // places the stamp.
+    line.Add(" hint=");
+    line.Num(CornerHintLive() ? 1 : 0);
+    // blips: the mod's live blips at this frame — count +
+    // handle:sprite for each (BlipLiveCensus: the tree's
+    // live-blip set as the blip graveyard defines it, plus
+    // the per-unit strip/dep marks the graveyard omits).
+    // A handle that does not exist is not listed; a sprite
+    // of 0 means the read was unavailable.
+    StrBuf bl;
+    int32_t bn = 0;
+    BlipLiveCensus(bl, bn);
+    line.Add(" blips=");
+    line.Num(bn);
+    line.Add(bl.buf);
+}
+
+void CalloutPhaseStamp(const char* text) {
+    StrBuf line;
+    line.Add("timer=");
+    line.Num(CalloutNow());
+    line.Add(" ");
+    const CalloutScene& s = g_co.scene;
+    if (s.used && s.descIdx >= 0 &&
+        s.descIdx < kCalloutDescCount) {
+        line.Add("'");
+        line.Add(kCalloutDescs[s.descIdx].name);
+        line.Add("' ");
+    }
+    line.Add(text);
+    (void)scriptSaveFile("callout-phase.txt", line.buf,
+                         size_t(line.len));
+}
+
+// Entity watch (third render-thread crash, 2026-11-15): the
+// scene entities' fate, watched every tick. The snapshot's
+// peds=0/3 at band 2 (built 3/3) proves the entities are
+// gone by 117 m, but the census alone cannot tell dead
+// from deleted — and the 65070a5c mission-entity fix was a
+// no-op in mechanism (a script-created entity IS
+// POPTYPE_MISSION from birth: CommandCreatePed ->
+// RegisterEntity -> OnRegistration -> SetupMissionState ->
+// PopTypeSet(MISSION), so re-marking it changes nothing
+// and CanBeDeleted already returned FALSE). This watch
+// names the exact moment and the dead-vs-deleted
+// distinction on the next session, in both the callout
+// ring (stations.txt) and the phase file (callout-phase.txt,
+// which survives a crash that never saves stations.txt).
+// States: 0 unseen, 1 alive, 2 dead, 3 gone (GUID
+// invalid). Runs only once the build has landed (the tick
+// gates it out during the build), and ahead of every stage
+// fork, so it covers choreo, chase and arrived scenes.
+// Read-only: it queries handles and logs, never modifies
+// game state.
+void CalloutEntityWatch(Ped officer) {
+    CalloutScene& s = g_co.scene;
+    if (!s.used) return;
+    const char* name = (s.descIdx >= 0 &&
+                        s.descIdx < kCalloutDescCount)
+                           ? kCalloutDescs[s.descIdx].name
+                           : "?";
+    for (int32_t i = 0; i < 6; ++i) {
+        const bool isVeh = i >= 4;
+        const int32_t h =
+            isVeh ? int32_t(s.vehs[i - 4]) : int32_t(s.peds[i]);
+        if (!h) continue;
+        int32_t cur = 1;
+        if (!ENTITY::DOES_ENTITY_EXIST(h)) cur = 3;
+        else if (!isVeh && ENTITY::IS_ENTITY_DEAD(h, false))
+            cur = 2;
+        // Distance fix (fourth render-thread crash, 2026-11-15):
+        // while the entity exists, record its position — the
+        // loss line below can then name the officer-to-ENTITY
+        // distance from the last-known position, not only the
+        // officer-to-anchor distance (the Stolen Cop Vehicle
+        // loss read dist=446 to an anchor the car had left,
+        // and the car cruises at 18 m/s, so the anchor
+        // distance said nothing about where the car actually
+        // was). A dead ped's position is recorded too (the
+        // corpse is where it died); a gone entity keeps its
+        // last recorded position.
+        if (cur == 1 || cur == 2) {
+            Vector3 ep = ENTITY::GET_ENTITY_COORDS(h, true);
+            s.entPos[i][0] = ep.x;
+            s.entPos[i][1] = ep.y;
+            s.entPos[i][2] = ep.z;
+        }
+        const int32_t prev = s.entWatch[i];
+        if (prev != 0 && cur == prev) continue;
+        s.entWatch[i] = cur;
+        // First sight alive is silent (the watch arming
+        // itself); a loss already present at the first
+        // post-build tick means it vanished during the
+        // build, and that is logged, so the build window
+        // is not a blind spot.
+        if (prev == 0 && cur == 1) continue;
+        const char* from = prev == 1   ? "alive"
+                           : prev == 2 ? "dead"
+                           : prev == 3 ? "gone"
+                                       : "unseen";
+        const char* to = cur == 1   ? "alive"
+                         : cur == 2 ? "dead"
+                                    : "gone";
+        Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
+        const float dx = op.x - s.ax, dy = op.y - s.ay;
+        const float dist = DoorSqrt(dx * dx + dy * dy);
+        // Officer-to-entity distance from the last-known
+        // position: -1 when no position was ever recorded
+        // (the entity was already gone at the first
+        // post-build tick). Officer position + time since
+        // the scene was built, so the loss tick is placed
+        // in space and time.
+        int32_t entDist = -1;
+        const bool havePos = (cur != 3) || (prev != 0);
+        if (havePos) {
+            const float ex = op.x - s.entPos[i][0];
+            const float ey = op.y - s.entPos[i][1];
+            entDist = int32_t(DoorSqrt(ex * ex + ey * ey));
+        }
+        const int32_t age =
+            int32_t(CalloutNow()) - int32_t(s.startedAt);
+        StrBuf line;
+        line.Add("callout entity lost '");
+        line.Add(name);
+        line.Add("' #");
+        line.Num(i);
+        line.Add(isVeh ? " veh " : " ped ");
+        line.Add(from);
+        line.Add("->");
+        line.Add(to);
+        line.Add(" dist=");
+        line.Num(int32_t(dist));
+        line.Add(" ent=");
+        line.Num(entDist);
+        line.Add(" op=");
+        line.Num(int32_t(op.x));
+        line.Add(",");
+        line.Num(int32_t(op.y));
+        line.Add(" age=");
+        line.Num(age);
+        CalloutLogCp(line.buf);
+        g_stationLogDirty = true;
+        // Phase stamp: the same loss, with the split census,
+        // so a crash that never saves stations.txt still
+        // names the entity's fate at its last milestone.
+        StrBuf t;
+        t.Add("entity lost #");
+        t.Num(i);
+        t.Add(isVeh ? " veh " : " ped ");
+        t.Add(from);
+        t.Add("->");
+        t.Add(to);
+        t.Add(" dist=");
+        t.Num(int32_t(dist));
+        t.Add(" ent=");
+        t.Num(entDist);
+        t.Add(" op=");
+        t.Num(int32_t(op.x));
+        t.Add(",");
+        t.Num(int32_t(op.y));
+        t.Add(" age=");
+        t.Num(age);
+        CalloutDrawablesSnapshot(t);
+        CalloutPhaseStamp(t.buf);
+    }
+}
+
 bool g_choreoLogMute = false; // the §7 dry run sets this
 void ChoreoLogLine(const char* kind, const ChoreoSheet& sh,
                    int32_t beat) {
@@ -6879,7 +8148,7 @@ void ChoreoLogLine(const char* kind, const ChoreoSheet& sh,
     line.Add(sh.name);
     line.Add(" beat=");
     line.Num(beat);
-    StopLogCp(line.buf);
+    CalloutLogCp(line.buf);
     g_stationLogDirty = true;
 }
 void ChoreoStopSync(CalloutScene& s) {
@@ -6927,7 +8196,20 @@ bool ChoreoAbortRun(int32_t abortKind, int32_t iparam,
     switch (abortKind) {
         case kAbortFlee: {
             Ped p = ChoreoSlotPed(s, slot);
-            if (p && officer) CalloutFleePed(p, officer);
+            // S-1 (resolution audit Tier-4): the flee answer
+            // runs only for the principal-death abort, and a
+            // dead or gone ped cannot flee — the shipped
+            // code "succeeded" vacuously on the corpse,
+            // retired the slot and played the beat out
+            // around the body. A flee that cannot run falls
+            // through to the degrade: a principal-death
+            // abort always resolves the sheet.
+            if (!p || !ENTITY::DOES_ENTITY_EXIST(p) ||
+                ENTITY::IS_ENTITY_DEAD(p, false)) {
+                ChoreoDegrade(now, true);
+                return true;
+            }
+            if (officer) CalloutFleePed(p, officer);
             return false;
         }
         case kAbortDegrade:
@@ -6935,7 +8217,7 @@ bool ChoreoAbortRun(int32_t abortKind, int32_t iparam,
             return true;
         case kAbortEndScene:
             ChoreoStopSync(s);
-            CalloutEndScene(iparam, true);
+            CalloutEndScene(iparam, true, kCoEndChoreoAbortEnd);
             return true;
         case kAbortFree:
         default: {
@@ -7090,6 +8372,19 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
     s.beatAt = uint32_t(now);
     s.choreoTwin = twin;
     s.choreoStarted = true;
+    // Beat-entry proof (Hostage crash instrument, 2026-11-15):
+    // the ring line shows the beat progression in stations.txt;
+    // the phase stamp is the immediate write that survives a
+    // crash before the next stations save.
+    ChoreoLogLine("beat", sh, beat);
+    {
+        StrBuf t;
+        t.Add("beat enter ");
+        t.Num(beat);
+        t.Add(" twin=");
+        t.Num(twin ? 1 : 0);
+        CalloutPhaseStamp(t.buf);
+    }
     for (int32_t i = 0; i < 4; ++i) {
         Ped p = ChoreoSlotPed(s, i);
         s.choreoHealth[i] =
@@ -7116,6 +8411,16 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
             const Vector3 rot = MakeVec(0.0f, 0.0f, s.heading);
             const int32_t id =
                 PED::CREATE_SYNCHRONIZED_SCENE(org, rot, 2);
+            {
+                StrBuf t;
+                if (id > 0) {
+                    t.Add("sync create id=");
+                    t.Num(id);
+                } else {
+                    t.Add("sync create fail");
+                }
+                CalloutPhaseStamp(t.buf);
+            }
             if (id > 0) {
                 s.syncScene = id;
                 bool looped = false;
@@ -7138,10 +8443,18 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
                         p, id, r.dict, r.clip, 8.0f, -8.0f,
                         r.iparam & ~kSyncFlagLoopBit, 0, 1000.0f,
                         0);
+                    {
+                        StrBuf t;
+                        t.Add("sync task slot=");
+                        t.Num(r.slot);
+                        CalloutPhaseStamp(t.buf);
+                    }
                     if (r.iparam & kSyncFlagLoopBit) looped = true;
                 }
-                if (looped && g_con.syncLooped)
+                if (looped && g_con.syncLooped) {
                     PED::SET_SYNCHRONIZED_SCENE_LOOPED(id, true);
+                    CalloutPhaseStamp("sync looped");
+                }
             } else {
                 viable = false;
             }
@@ -7149,6 +8462,7 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
         if (!viable) {
             // BEAT_FALLBACK at issuance: run the twin instead.
             ChoreoLogLine("fallback", sh, beat);
+            CalloutPhaseStamp("sync fallback");
             if (ChoreoBeatHasTwin(sh, beat)) {
                 ChoreoEnterBeat(now, beat, true);
                 return;
@@ -7164,6 +8478,14 @@ void ChoreoEnterBeat(int32_t now, int32_t beat, bool twin) {
         if (r.beat != beat || r.twin != twin) continue;
         if (r.action == kBeatSyncScene) continue; // tasked above
         ChoreoIssueRow(r, officer);
+    }
+    {
+        StrBuf t;
+        t.Add("beat issued ");
+        t.Num(beat);
+        t.Add(" twin=");
+        t.Num(twin ? 1 : 0);
+        CalloutPhaseStamp(t.buf);
     }
 }
 bool ChoreoCustodyClaimed(Ped p) {
@@ -7295,7 +8617,17 @@ void CalloutChoreoTick500(int32_t now) {
             // Handle invalid / entity gone.
             if (i == kSlotPrincipal) {
                 ChoreoStopSync(s);
-                CalloutEndScene(0, false); // END_VANISHED
+                // S-3 (resolution audit Tier-4): the card
+                // flag was the asymmetry — a principal 300 m
+                // out ends outcome 2 WITH the Code 4 card,
+                // a vanished one ended outcome 0 with NO
+                // card, so the same disappearance read as a
+                // silent evaporation. Outcome stays 0 on
+                // purpose (2 is the fled booking, with fled
+                // semantics a vanish — usually an engine
+                // cleanup artifact — has not earned); the
+                // card now posts either way.
+                CalloutEndScene(0, true, kCoEndChoreoVanished);
                 return;
             }
             s.choreoRetired |= (1u << i);
@@ -7322,7 +8654,7 @@ void CalloutChoreoTick500(int32_t now) {
         if (dx * dx + dy * dy > 300.0f * 300.0f) {
             if (i == kSlotPrincipal) {
                 ChoreoStopSync(s);
-                CalloutEndScene(2, true); // END_FLED
+                CalloutEndScene(2, true, kCoEndChoreoFled);
                 return;
             }
             s.choreoRetired |= (1u << i);
@@ -7332,6 +8664,24 @@ void CalloutChoreoTick500(int32_t now) {
         // under the beat-entry snapshot, or an actor is in
         // melee with the officer — beats abort, the archetype
         // owns the fight (section 3.4, first row).
+        // S-2 (resolution audit Tier-4): the degrade is
+        // scoped to WHO bled. It used to fire for any actor —
+        // the hostage clipped by a passing car collapsed the
+        // whole sheet. Now: the principal damaged or in
+        // melee degrades, exactly as before (the officer
+        // engaging the taker/dealer IS the sheet ending
+        // early by design); a non-principal THREAT role
+        // (Subject/Robber — the accomplice) in melee with
+        // the officer degrades too — he has joined the fight
+        // and the sweep should own him. Everyone else — a
+        // non-threat actor (the hostage, the buyer) damaged
+        // or in melee, or a threat actor damaged without
+        // melee — RETIRES his slot (the identical write the
+        // vanish/death/300 m paths above use) and the sheet
+        // continues; the struck-slot block below then gives
+        // the machine's own answer if the current beat
+        // actually tasks him: twin re-entry, skip, or
+        // degrade on the last beat.
         const bool damaged =
             ENTITY::GET_ENTITY_HEALTH(p) < s.choreoHealth[i];
         const float ox = pp.x - op.x, oy = pp.y - op.y;
@@ -7339,8 +8689,15 @@ void CalloutChoreoTick500(int32_t now) {
             ox * ox + oy * oy < 2.0f * 2.0f &&
             PED::IS_PED_IN_MELEE_COMBAT(p);
         if (damaged || melee) {
-            ChoreoDegrade(now, true);
-            return;
+            const bool threatRole =
+                s.roles[i] == kCoRoleSubject ||
+                s.roles[i] == kCoRoleRobber;
+            if (i == kSlotPrincipal || (threatRole && melee)) {
+                ChoreoDegrade(now, true);
+                return;
+            }
+            s.choreoRetired |= (1u << i);
+            continue;
         }
     }
     // A retired counterpart the current beat NEEDS: degrade
@@ -7375,7 +8732,12 @@ void CalloutChoreoTick500(int32_t now) {
         } else {
             // Sheet complete: hand the scene to its degrade
             // machine in its resolved posture (not a failure —
-            // no degrade log line; D5's line is for degrades).
+            // no DEGRADE log line; D5's line is for degrades).
+            // S-4 (resolution audit Tier-4): the completion
+            // itself logs — a successful sheet used to leave
+            // no choreo line at all, indistinguishable in
+            // stations.txt from a sheet that vanished.
+            ChoreoLogLine("complete", sh, s.beatIdx);
             ChoreoDegrade(now, false);
         }
         return;
@@ -7387,6 +8749,10 @@ void CalloutChoreoTick500(int32_t now) {
                 if (s.beatIdx + 1 < sh.beatCount) {
                     ChoreoEnterBeat(now, s.beatIdx + 1, false);
                 } else {
+                    // S-4: the skip past the last beat is
+                    // the sheet's other silent completion —
+                    // same "complete" line.
+                    ChoreoLogLine("complete", sh, s.beatIdx);
                     ChoreoDegrade(now, false);
                 }
                 return;
@@ -7395,7 +8761,8 @@ void CalloutChoreoTick500(int32_t now) {
                 return;
             case kAbortEndScene:
                 ChoreoStopSync(s);
-                CalloutEndScene(sc->iparam, true);
+                CalloutEndScene(sc->iparam, true,
+                                kCoEndChoreoTimeoutEnd);
                 return;
             case kAbortFlee:
             case kAbortFree:
@@ -7436,9 +8803,14 @@ void CalloutSceneTick500(int32_t now) {
     Ped officer = 0;
     if (!PlayerReady(officer)) return;
     if (ENTITY::IS_ENTITY_DEAD(officer, false)) {
-        CalloutEndScene(6, false);
+        CalloutEndScene(6, false, kCoEndOfficerDead);
         return;
     }
+    // Entity watch (third render-thread crash, 2026-11-15):
+    // names the moment a scene entity goes dead or invalid.
+    // Sits ahead of every stage fork (choreo, chase,
+    // arrival), so it covers the whole live scene.
+    CalloutEntityWatch(officer);
     // Tier 4 choreography band (30-39, prep section 3.1): the
     // Scene Director owns the scene here — this fork must sit
     // AHEAD of the chase fork (which claims every stage >= 20).
@@ -7448,17 +8820,25 @@ void CalloutSceneTick500(int32_t now) {
     if (s.stage >= kChoreoStageBase &&
         s.stage < kChoreoStageBase + 10) {
         if (uint32_t(now) > s.deadline) {
-            CalloutEndScene(5, false);
+            CalloutEndScene(5, false, kCoEndDeadline);
             Notify("Dispatch: call timed out - cleared");
             return;
         }
         Vector3 op = ENTITY::GET_ENTITY_COORDS(officer, true);
         const float dx = op.x - s.ax, dy = op.y - s.ay;
         const float dist = DoorSqrt(dx * dx + dy * dy);
-        if (dist > 650.0f) {
+        // Abandon arming (2026-11-15): the rule fires only once
+        // the officer has first come within 650 m of the scene.
+        // A named store / MVA spot may anchor up to 1200 m away
+        // at accept, and an unarmed rule cleared the call while
+        // he was legitimately driving to it (Hostage attempt 1:
+        // abandoned outcome 4). Ignored calls still end on the
+        // 12-minute deadline above.
+        if (dist <= 650.0f) s.abandonArmed = true;
+        if (s.abandonArmed && dist > 650.0f) {
             if (!s.awayAt) s.awayAt = uint32_t(now);
             else if (now - int32_t(s.awayAt) > 10000) {
-                CalloutEndScene(4, false);
+                CalloutEndScene(4, false, kCoEndAbandon);
                 Notify("Dispatch: call abandoned - cleared");
                 return;
             }
@@ -7475,6 +8855,68 @@ void CalloutSceneTick500(int32_t now) {
         CalloutChaseTick500(officer);
         return;
     }
+    // Prison Transport (F-1, resolution audit): once the
+    // prisoner is claimed (stage 2), the custody entry is the
+    // scene's clock — the officer is SUPPOSED to leave the
+    // anchor, driving the prisoner to a station, so the
+    // deadline and abandon rules below stand down (the chase
+    // fork's doctrine, one stage over). The scene ends on
+    // the booking: CustodyBookRecord clears the entry, so
+    // entry-gone-after-claim is the end poll (audit C-1) —
+    // held while the station booking sequence still owns
+    // the prisoner (g_book; stage 0 is its kBookIdle), so
+    // the registry release in CalloutEndScene never clears
+    // his walk-in tasks from under the hand-over.
+    // CF-2 (custody audit CC-F2): entry-gone alone used to
+    // end the scene as arrest-success — but a release, a
+    // death in custody and the off-duty teardown all clear
+    // the entry identically, so the scene booked an arrest
+    // in every case. Outcome 1 now requires the custody
+    // last-booking stamp to name THIS prisoner (the seed
+    // latched at the claim) at or after the claim time;
+    // entry-gone without that proof ends the scene on the
+    // non-arrest prisoner-not-booked ending.
+    if (s.arch == kCoArchA1 && s.variant == 7 &&
+        s.stage == 2) {
+        Ped subj = CalloutSubjectPed();
+        const bool entryGone = !subj || !CustodyHasEntry(subj);
+        const bool bookOwns = subj && g_book.prisoner == subj &&
+                              g_book.stage != 0;
+        if (entryGone && !bookOwns) {
+            if (s.claimSeed != 0 &&
+                CustodyLastBookedSeed() == s.claimSeed &&
+                CustodyLastBookedAt() >= int32_t(s.claimAt))
+                CalloutEndScene(1, true, kCoEndArrestVerb);
+            else
+                CalloutEndScene(0, true,
+                                kCoEndPrisonerNotBooked);
+        }
+        return;
+    }
+    // Ambulance Escort (F-2, resolution audit): once the
+    // escort is rolling (stage 1), the ambulance's arrival at
+    // the hospital is the scene's clock — the officer
+    // follows it across the map, so the deadline and abandon
+    // rules below stand down (the F-1 doctrine). Arrival
+    // within 45 m of the hospital point ends the scene on
+    // the drive-off family's completion entry; a lost
+    // ambulance ends it on the family's veh-gone entry.
+    if (s.arch == kCoArchA5 && s.variant == 5 &&
+        s.stage == 1) {
+        Vehicle v = s.vehs[0];
+        if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) {
+            CalloutEndScene(0, true, kCoEndDriveoffVehGone);
+        } else {
+            float hx, hy, hz;
+            EmsNearestHospitalPoint(s.ax, s.ay, hx, hy, hz);
+            Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, true);
+            const float dx = vp.x - hx, dy = vp.y - hy;
+            if (dx * dx + dy * dy < 45.0f * 45.0f)
+                CalloutEndScene(0, true,
+                                kCoEndDriveoffComplete);
+        }
+        return;
+    }
     // Behaviour fix 7: a cruising scene stands here at stage
     // 0 with its car already moving — the flee mark's keeper
     // supervises it on this path too (CalloutChaseTick500's
@@ -7484,7 +8926,7 @@ void CalloutSceneTick500(int32_t now) {
     // is the tick that retires the mark.
     if (s.cruise || s.fleeBlip) CalloutFleeBlipKeep();
     if (uint32_t(now) > s.deadline) {
-        CalloutEndScene(5, false);
+        CalloutEndScene(5, false, kCoEndDeadline);
         Notify("Dispatch: call timed out - cleared");
         return;
     }
@@ -7508,16 +8950,70 @@ void CalloutSceneTick500(int32_t now) {
     }
     const float dx = op.x - refX, dy = op.y - refY;
     const float dist = DoorSqrt(dx * dx + dy * dy);
-    // Abandon: 650 m away for 10 s ends the call.
-    if (dist > 650.0f) {
+    // Abandon snap-back (fourth render-thread crash,
+    // 2026-11-15): when the scene's vehicle is gone — a
+    // game-side entity loss, not an officer decision — the
+    // abandon clock PAUSES instead of measuring to the
+    // anchor. The Stolen Cop Vehicle case: the car vanished
+    // at 446 m from the anchor, the rule fell back to the
+    // anchor, and the officer chasing the car's last-known
+    // position read as >650 m away for 10 s — outcome 4
+    // mislabelled the loss as abandonment. The 12-minute
+    // deadline above still ends the scene. The choreo
+    // band's anchor measurement is untouched (its peds
+    // stand at the anchor, so the anchor is the scene
+    // there, not a fallback); a static scene's parked car
+    // vanishing likewise leaves the anchor rule standing.
+    const bool vehGone = s.cruise && s.vehs[0] &&
+        !ENTITY::DOES_ENTITY_EXIST(s.vehs[0]);
+    // Abandon: 650 m away for 10 s ends the call — armed only
+    // once the officer has first come within 650 m (2026-11-15;
+    // see the choreo band's arming note above: a named store /
+    // MVA spot may anchor up to 1200 m away at accept).
+    if (dist <= 650.0f) s.abandonArmed = true;
+    if (vehGone) {
+        s.awayAt = 0;
+    } else if (s.abandonArmed && dist > 650.0f) {
         if (!s.awayAt) s.awayAt = uint32_t(now);
         else if (now - int32_t(s.awayAt) > 10000) {
-            CalloutEndScene(4, false);
+            CalloutEndScene(4, false, kCoEndAbandon);
             Notify("Dispatch: call abandoned - cleared");
             return;
         }
     } else {
         s.awayAt = 0;
+    }
+    // Approach-band stamp (Hostage render-thread crash,
+    // 2026-11-15): the crash log convicts a NULL deref in
+    // the game's render-thread draw list at 42 m — BEFORE
+    // the 25 m arrival latch, so the latch stamp below
+    // never fired for it. One immediate write per band
+    // entry (220 / 120 / 50 m) while the scene is live
+    // and unarrived, carrying the distance and the live
+    // blip state; three writes per callout at most. The
+    // 50 m band is the last milestone before the latch,
+    // so a crash on final approach leaves a stamp within
+    // 25 m of the scene.
+    if (!s.arrived) {
+        int32_t band = 0;
+        if (dist <= 50.0f) band = 3;
+        else if (dist <= 120.0f) band = 2;
+        else if (dist <= 220.0f) band = 1;
+        if (band > s.phaseBand) {
+            s.phaseBand = band;
+            StrBuf t;
+            t.Add("approach band=");
+            t.Num(band);
+            t.Add(" dist=");
+            t.Num(int32_t(dist));
+            t.Add(" blip=");
+            t.Num(int32_t(s.blip));
+            t.Add(" alive=");
+            t.Num((s.blip != 0 &&
+                   HUD::DOES_BLIP_EXIST(s.blip)) ? 1 : 0);
+            CalloutDrawablesSnapshot(t);
+            CalloutPhaseStamp(t.buf);
+        }
     }
     // Behaviour fix 8: live-discovery retries — the accept
     // attempt ran while the officer was hundreds of metres
@@ -7551,10 +9047,90 @@ void CalloutSceneTick500(int32_t now) {
     // Arrival.
     if (!s.arrived && dist < 25.0f) {
         s.arrived = true;
+        // Phase stamp first: if the game dies anywhere in the
+        // latch or the beat-0 issuance that follows it, this
+        // immediate write is the proof the latch fired even
+        // when stations.txt was never saved after it (Hostage
+        // attempt 2: no arrive line, no end line). The
+        // drawables snapshot rides the stamp, so a crash at
+        // the latch names the live drawable set.
+        {
+            StrBuf latch;
+            latch.Add("arrive latch");
+            CalloutDrawablesSnapshot(latch);
+            CalloutPhaseStamp(latch.buf);
+        }
         StrBuf m;
         m.Add("On scene: ");
         m.Add(kCalloutDescs[s.descIdx].name);
         Notify(m.buf);
+        // Street re-park (Binco car-in-store, 2026-11-15): the
+        // build-time snap is best-effort (the area may not be
+        // streamed when the scene builds far away); at arrival
+        // the area IS loaded, so re-snap each scene vehicle to
+        // its nearest node — but only when the car sits more
+        // than 4 m from that node (inside a building / off the
+        // road). A car already in the lane sits within ~2 m of
+        // its node and never moves.
+        for (int32_t i = 0; i < 2; ++i) {
+            Vehicle v = s.vehs[i];
+            if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) continue;
+            Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, true);
+            Vector3 np;
+            float nh = 0.0f;
+            if (!CalloutSnapVehSpot(
+                    vp, ENTITY::GET_ENTITY_HEADING(v), np, nh))
+                continue;
+            const float dx = np.x - vp.x, dy = np.y - vp.y;
+            if (dx * dx + dy * dy <= 16.0f) continue;
+            ENTITY::SET_ENTITY_COORDS(v, np, false, false, false,
+                                      true);
+            ENTITY::SET_ENTITY_HEADING(v, nh);
+            StrBuf line;
+            line.Add("callout veh re-park '");
+            line.Add(kCalloutDescs[s.descIdx].name);
+            line.Add("' veh=");
+            line.Num(int32_t(v));
+            line.Add(" moved=");
+            line.Num(int32_t(DoorSqrt(dx * dx + dy * dy)));
+            line.Add("m");
+            CalloutLogCp(line.buf);
+            g_stationLogDirty = true;
+        }
+        // Spawn proof (2026-11-15): the arrival census —
+        // how many of the built peds are still live entities
+        // when the officer reaches the scene. Built N/N +
+        // alive 0/N convicts removal after creation; built
+        // 0/N (with the built line above) convicts creation.
+        {
+            int32_t peds = 0, alive = 0, built = 0, steps = 0;
+            for (int32_t i = 0; i < 4; ++i) {
+                if (!s.peds[i]) continue;
+                ++peds;
+                if (ENTITY::DOES_ENTITY_EXIST(s.peds[i]) &&
+                    !ENTITY::IS_ENTITY_DEAD(s.peds[i], false))
+                    ++alive;
+            }
+            for (int32_t i = 0; i < s.buildCount; ++i) {
+                const int32_t k = s.buildSteps[i].kind;
+                if (k != kCoStepPed && k != kCoStepSeat) continue;
+                ++steps;
+                if (s.buildHandles[i]) ++built;
+            }
+            StrBuf line;
+            line.Add("callout arrive '");
+            line.Add(kCalloutDescs[s.descIdx].name);
+            line.Add("' built=");
+            line.Num(built);
+            line.Add("/");
+            line.Num(steps);
+            line.Add(" alive=");
+            line.Num(alive);
+            line.Add("/");
+            line.Num(peds);
+            CalloutLogCp(line.buf);
+            g_stationLogDirty = true;
+        }
         if (s.sheetIdx >= 0 && s.stage == 0) {
             // Tier 4: arrival enters the choreography band —
             // the archetype engage calls below must NOT fire
@@ -7615,6 +9191,44 @@ void CalloutSceneTick500(int32_t now) {
             if (subj && ENTITY::DOES_ENTITY_EXIST(subj))
                 TASK::CLEAR_PED_TASKS(subj);
         }
+        if (s.arch == kCoArchA6 &&
+            (s.variant == 21 || s.variant == 19 ||
+             s.variant == 18 || s.variant == 20) &&
+            s.stage == 0) {
+            // Traffic Stop Backup family (F-3, resolution
+            // audit; F-5/F-6/F-7 bring v19/v18/v20 in):
+            // the situation roll
+            // replaces the Observe dwell — rolled ONCE, here
+            // at the arrival latch, and played (PC's class
+            // rolls its situation at the stop and every
+            // situation closes on arrest / death /
+            // departure, E-2/E-5).
+            s.f[1] = float(CalloutTsbPickSituation());
+            if (s.f[1] == float(kCoTsbFlee)) {
+                // The driver runs — the chase latch owns
+                // the endings from here (stage 20/22).
+                CalloutChaseFlee();
+            } else if (s.f[1] == float(kCoTsbComply)) {
+                // The stopping officer concludes his stop
+                // (PC's ticket situation, E-5): the driver
+                // is released and drives off; the drive-off
+                // completion block ends the scene.
+                Ped drv = CalloutRolePed(kCoRoleDriver);
+                if (drv && s.vehs[0] && g_sn.driveWander) {
+                    TASK::TASK_VEHICLE_DRIVE_WANDER(
+                        drv, s.vehs[0], 10.0f, 786603);
+                    s.f[2] = 1.0f;
+                }
+                s.stage = 1;
+                Notify("Officer wraps up the stop - the "
+                       "driver is released.");
+            }
+            // Warrant: nothing tasks at the latch — the
+            // guarantee below writes the driver wanted (its
+            // stage-0 gate stays open for it), the page's
+            // Arrest Driver row claims him, and the threat
+            // sweep resolves arrest / death / flight.
+        }
     }
     // Tier 3 arrival beat: the first tick the scene's Backup
     // package has a unit on scene, say so once (f[5] is the
@@ -7639,10 +9253,25 @@ void CalloutSceneTick500(int32_t now) {
     // still 0), s.arrived is already true here and the
     // guarantee proceeds in that same tick, as before.
     // Variants 0/7 are not chase descriptors: unchanged.
+    // F-12: for v7 (Citizens Arrest) the guarantee is held
+    // on the holder gate — it fires only after Speak With
+    // Holder (the f[1] spoken latch), the v16 held form
+    // keyed on its own gate instead of arrival. Before F-12
+    // the guarantee's own stage-1 set pre-opened the page's
+    // Arrest/Release gate before the officer ever spoke.
+    // The stage term opens for v7-with-latch because the
+    // speak itself sets stage 1; the write below is guarded
+    // on !ps.wanted for v7 so the held form cannot re-fire
+    // its record save on later ticks.
     if (s.arch == kCoArchA6 &&
         (s.variant == 0 || s.variant == 7 || s.variant == 16 ||
-         s.variant == 19) &&
-        s.stage == 0 && (s.variant != 16 || s.arrived)) {
+         ((s.variant == 19 || s.variant == 21 ||
+           s.variant == 18 || s.variant == 20) &&
+          s.f[1] == float(kCoTsbWarrant))) &&
+        (s.stage == 0 ||
+         (s.variant == 7 && s.f[1] > 0.0f)) &&
+        (s.variant != 16 || s.arrived) &&
+        (s.variant != 7 || s.f[1] > 0.0f)) {
         const int32_t slot = int32_t(s.f[0]);
         if (slot >= 0 && slot < 16) {
             PersonaRec& ps = g_core.personas[slot];
@@ -7663,7 +9292,8 @@ void CalloutSceneTick500(int32_t now) {
             for (int32_t i = 0; i < 4 && !owner; ++i)
                 if (s.roles[i] == kCoRoleDriver)
                     owner = s.peds[i];
-            if (ps.used && ps.ready && ps.ped == owner) {
+            if (ps.used && ps.ready && ps.ped == owner &&
+                (s.variant != 7 || !ps.wanted)) {
                 ps.wanted = 1;
                 const int32_t ri = RecEnsure(ps.seed, ps.gender);
                 if (ri >= 0) {
@@ -7721,23 +9351,129 @@ void CalloutSceneTick500(int32_t now) {
     if (s.arch == kCoArchA6 && s.variant == 6 && s.stage >= 1) {
         if (CalloutThreatSweep()) return;
     }
-    // A5 duty dwell / observe dwell.
-    if ((s.arch == kCoArchA5 && s.variant <= 2 && s.arrived) ||
-        s.stage == 9) {
-        // Traffic Stop Backup Required (Tier 3): the observe
-        // dwell is the stop proceeding under backup cover —
-        // it does not run until a package unit is on scene.
-        // Nothing sent at accept (f[4] == 0) or 120 s on the
-        // clock opens the gate, so a lost unit cannot
-        // soft-lock the scene inside its 12-minute deadline.
-        const bool t3GateClosed =
-            s.descIdx == 86 && s.stage == 9 && s.f[4] > 0.0f &&
-            !BackupTier3Arrived() &&
-            now - int32_t(s.startedAt) <= 120000;
-        if (dist < 30.0f && !t3GateClosed) {
+    // F-3: the Traffic Stop Backup family's warrant driver
+    // resolves through the same sweep (its Driver term is
+    // in the sweep's predicate, gated on the rolled
+    // situation) — claimed by any path → 1, dead → 0,
+    // fled → 2. The page's own Arrest Driver claim ends
+    // the scene at the verb; this is the backstop for
+    // claims made through the walk-up menus and for a
+    // driver who dies or runs before the claim.
+    if (s.arch == kCoArchA6 &&
+        (s.variant == 21 || s.variant == 19 ||
+         s.variant == 18 || s.variant == 20) &&
+        s.f[1] == float(kCoTsbWarrant)) {
+        if (CalloutThreatSweep()) return;
+    }
+    // A5 duty dwell / observe dwell. (The A5 duty term is
+    // gone entirely: F-9 took v0 to the tow, F-10/F-11
+    // re-pointed v1/v2 to the crew-work block below. What
+    // remains here is the stage-9 Observe dwell.)
+    if (s.stage == 9) {
+        // (The Traffic Stop Backup Required backup-arrival
+        // gate that stood here is deleted with its dwell by
+        // F-3: #86 no longer reaches stage 9 at all.)
+        if (dist < 30.0f) {
             s.dwellMs += 500;
             if (s.f[3] > 0 && int32_t(s.dwellMs) >= int32_t(s.f[3])) {
-                CalloutEndScene(0, true);
+                // The dwell split (§7.4 rule 3): a stage-9
+                // scene is Observe-armed; the A5 duty scenes
+                // reach this block on their own archetype
+                // term, at their working stage.
+                CalloutEndScene(0, true,
+                                s.stage == 9 ? kCoEndDwellObserve
+                                             : kCoEndDwellDuty);
+                return;
+            }
+        }
+    }
+    // Park Bench Sleeper (F-14): the wake's departure
+    // beat — the verb woke him and tasked the move-along;
+    // the scene ends when he has actually moved off
+    // (> 12 m from the bench), or after a 4 s beat if he
+    // dawdles (he is awake, unblocked and ambient by
+    // then — the scene's business is done either way).
+    if (s.arch == kCoArchA1 && s.variant == 5 &&
+        s.stage == 1) {
+        Ped subj = CalloutSubjectPed();
+        bool done = now - int32_t(s.stageAt) > 4000;
+        if (!subj || !ENTITY::DOES_ENTITY_EXIST(subj) ||
+            ENTITY::IS_ENTITY_DEAD(subj, false))
+            done = true;
+        if (!done && subj) {
+            Vector3 pp = ENTITY::GET_ENTITY_COORDS(subj, true);
+            const float dx = pp.x - s.ax, dy = pp.y - s.ay;
+            if (dx * dx + dy * dy > 12.0f * 12.0f) done = true;
+        }
+        if (done) {
+            CalloutEndScene(0, true, kCoEndWake);
+            return;
+        }
+    }
+    // Lane Closure / Road Repair (F-10, resolution audit;
+    // F-11 brings v2 in — same build shape, no ini cover,
+    // the fix stands on the assist-completion idiom
+    // alone): the 45 s is the CREW's work timer now, not
+    // the officer's presence — it runs from arrival while
+    // the crew works (the officer's own part is the props
+    // and cover, which may take him down the road). On
+    // expiry the crew packs up and heads off; the scene
+    // ends on their departure — the ped-distance shape
+    // (audit C-4: these scenes have NO vehicle, so the
+    // drive-off block's vehicle read cannot be their
+    // ending).
+    if (s.arch == kCoArchA5 &&
+        (s.variant == 1 || s.variant == 2) && s.arrived) {
+        if (s.stage == 0) {
+            s.dwellMs += 500;
+            if (s.f[3] > 0 &&
+                int32_t(s.dwellMs) >= int32_t(s.f[3])) {
+                int32_t wi = 0;
+                for (int32_t i = 0; i < 4; ++i) {
+                    Ped w = s.peds[i];
+                    if (!w || s.roles[i] != kCoRoleWorker ||
+                        !ENTITY::DOES_ENTITY_EXIST(w))
+                        continue;
+                    // Pack up: events unblocked and the
+                    // work anim cleared (the EndScene
+                    // release's own moves), then the wander
+                    // area idiom walks them off down the
+                    // road — each crewman his own point.
+                    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(
+                        w, false);
+                    TASK::CLEAR_PED_TASKS(w);
+                    if (g_con.wanderArea) {
+                        Vector3 away = CalloutOffset(
+                            CalloutAnchor(), s.heading, 55.0f,
+                            wi == 0 ? -4.0f : 4.0f);
+                        TASK::TASK_WANDER_IN_AREA(w, away,
+                                                  8.0f, 3.0f,
+                                                  6.0f);
+                    }
+                    ++wi;
+                }
+                s.stage = 1;
+                Notify("Crew's finished - they're heading "
+                       "off.");
+            }
+        } else if (s.stage == 1) {
+            bool allGone = true;
+            for (int32_t i = 0; i < 4; ++i) {
+                Ped w = s.peds[i];
+                if (!w || s.roles[i] != kCoRoleWorker) continue;
+                if (!ENTITY::DOES_ENTITY_EXIST(w)) continue;
+                if (ENTITY::IS_ENTITY_DEAD(w, false)) continue;
+                Vector3 wp = ENTITY::GET_ENTITY_COORDS(w, true);
+                const float dx = wp.x - s.ax, dy = wp.y - s.ay;
+                if (dx * dx + dy * dy < 40.0f * 40.0f)
+                    allGone = false;
+            }
+            if (allGone) {
+                // The departure-completion entry: the
+                // work finished and the crew left — the
+                // A4 v2 assist's ending class, on foot.
+                CalloutEndScene(0, true,
+                                kCoEndDriveoffComplete);
                 return;
             }
         }
@@ -7755,7 +9491,7 @@ void CalloutSceneTick500(int32_t now) {
             stopNear = sx * sx + sy * sy <= 50.0f * 50.0f;
         }
         if (stopNear || s.f[1] >= 3.0f) {
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndSpeedtrapRule);
             return;
         }
     }
@@ -7763,7 +9499,7 @@ void CalloutSceneTick500(int32_t now) {
     if (s.arch == kCoArchA8 && s.arrived && dist < 25.0f) {
         s.dwellMs += 500;
         if (s.dwellMs >= 8000) {
-            CalloutEndScene(7, true);
+            CalloutEndScene(7, true, kCoEndA8Dwell);
             return;
         }
     }
@@ -7771,13 +9507,13 @@ void CalloutSceneTick500(int32_t now) {
     if (s.f[2] > 0 && s.vehs[0]) {
         Vehicle v = s.vehs[0];
         if (!ENTITY::DOES_ENTITY_EXIST(v)) {
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndDriveoffVehGone);
             return;
         }
         Vector3 vp = ENTITY::GET_ENTITY_COORDS(v, true);
         const float vx = vp.x - s.ax, vy = vp.y - s.ay;
         if (vx * vx + vy * vy > 40.0f * 40.0f) {
-            CalloutEndScene(0, true);
+            CalloutEndScene(0, true, kCoEndDriveoffComplete);
             return;
         }
     }
@@ -7836,16 +9572,23 @@ void CalloutSceneTick500(int32_t now) {
 // strings, drawn per frame. CR-03 census method:
 // ToolsPanelRect = TXD check + rect (2), a text element
 // = 8 HUD natives, so a 3-row box = 26 calls — the diet
-// build's live-panel count.
+// build's live-panel count. Text-only form (2026-11-15,
+// his order: the radar is text-only, the callout draw was
+// box+text): the same 3 rows with no rect = 24 calls.
+// The rect flag exists so the live box can go text-only
+// while the pursuit box keeps its rect — the family
+// function is shared, the rect is per call site.
 constexpr float kDispatchBoxX = 0.218f;
 void DrawDispatchBox(float bottom, float w, int32_t rows,
                      const char* const* texts,
-                     const int32_t (*rgb)[3]) {
+                     const int32_t (*rgb)[3], bool rect) {
     const float x = kDispatchBoxX;
     const float h = 0.006f + 0.025f * float(rows);
     const float top = bottom - h;
-    ToolsPanelRect(x + w * 0.5f, top + h * 0.5f, w, h,
-                   ToolsTxdReady());
+    if (rect) {
+        ToolsPanelRect(x + w * 0.5f, top + h * 0.5f, w, h,
+                       ToolsTxdReady());
+    }
     for (int32_t i = 0; i < rows; ++i) {
         if (!texts[i]) continue;
         DrawText(texts[i], x + 0.008f,
@@ -7882,13 +9625,16 @@ void DrawDispatchBox(float bottom, float w, int32_t rows,
 // computed per offer at stage time from the composed
 // lines themselves (CalloutOfferBoxRect — width from the
 // longest rendered line, top from the wrapped line
-// count) and stored in g_co; this draw only reads it.
-// The box's top edge IS the card's bottom edge — flush,
-// zero gap — and the row height below is unchanged.
+// count, then lifted clear of the minimap) and stored in
+// g_co; this draw only reads it.
+// The box's top overlaps the card's bottom strip (the
+// response line's slot — no visible text there), so card
+// and box read as one unit with no gap between them, and
+// the box bottom (0.768) clears the minimap top.
 void CalloutDrawOfferPrompt() {
     const float x = g_co.offerBoxX;
     const float w = g_co.offerBoxW;
-    const float h = 0.006f + 0.025f;
+    const float h = kOfferBoxHeight;
     const float top = g_co.offerBoxTop;
     ToolsPanelRect(x + w * 0.5f, top + h * 0.5f, w, h,
                    ToolsTxdReady());
@@ -7966,7 +9712,14 @@ void CalloutsTick() {
             g_co.state = kCoIdle;
             g_co.offerDesc = -1;
         }
-        if (g_co.state == kCoActive) CalloutEndScene(8, false);
+        if (g_co.state == kCoActive) {
+            // The off-duty teardown ends a live scene with
+            // outcome 8; the end line inside CalloutEndScene
+            // now logs it (reason=off-duty) — the ad-hoc
+            // "ended-silent" pre-log is superseded
+            // (resolution audit §7.4 rule 1).
+            CalloutEndScene(8, false, kCoEndOffDuty);
+        }
         g_co.available = false;
     }
     // B-01: drive any in-flight staged build every frame —
@@ -8019,7 +9772,7 @@ void CalloutsTick() {
                 !uiUp && !g_co.offerBtnBlock && !StopActive() &&
                 !PursuitActive() &&
                 !CustodyTransportBusy() && CalloutCustodyFree() &&
-                g_book.stage == 0 && !FleetTestActive();
+                g_book.stage == 0;
             if (offerInputFree && CtrlJust(kCtrlAccept))
                 CalloutAccept(now);
             else if (offerInputFree && CtrlJust(kCtrlCancel))
@@ -8074,21 +9827,63 @@ void CalloutsTick() {
     // per-frame draws of ours (the game's feed renders the
     // card; the post itself is a one-shot 3-call sequence at
     // stage time), against the drawn offer's 59. The pursuit
-    // box (PursuitDrawPanel) is the same construction and
-    // stacks above this one when both are live (a callout-
-    // born pursuit — the callout stays active at stage 20
-    // until the pursuit resolves). Placement: bottom of the
+    // box (PursuitDrawPanel) is the same construction; when
+    // both are live (a callout-born pursuit — the callout
+    // stays active at stage 20 until the pursuit resolves)
+    // they used to stack, this one at the anchor and the
+    // panel above it — since the merged display (2026-11-15,
+    // his order) the two draw as ONE merged block here
+    // instead (see the draw below). Placement: bottom of the
     // screen, right of the minimap (kDispatchBoxX /
     // kDispatchBoxBottom at DrawDispatchBox).
     if (!g_menu.open) {
-        if (g_co.state == kCoActive && g_co.scene.used) {
-            const char* texts[3] = {"DISPATCH",
-                                    g_co.panelTitle,
-                                    g_co.panelLine};
-            static const int32_t rgb[3][3] = {
-                {255, 255, 255}, {255, 255, 255},
-                {235, 240, 245}};
-            DrawDispatchBox(kDispatchBoxBottom, 0.238f, 3, texts, rgb);
+        // Crash bisect probe, text-only stage (fourth
+        // render-thread crash, 2026-11-15): the live
+        // dispatch box draws TEXT ONLY in this build —
+        // kCalloutLiveBoxTextOnly above, rect off. The
+        // offer prompt below still draws (it is the
+        // accept/decline control, not the live box).
+        if (g_co.state == kCoActive &&
+            g_co.scene.used) {
+            if (CalloutPursuitMerged()) {
+                // Merged display (2026-11-15, his order):
+                // one text block at this box's anchor
+                // carrying all five rows — the box's three
+                // (DISPATCH / the call name / the objective
+                // line), then the pursuit panel's two (the
+                // suspects line, then the TIME status line;
+                // the pursuit's elapsed clock is its own —
+                // the callout's dwell/crew countdowns ride
+                // the objective line as before, so both
+                // clocks survive). No information dropped;
+                // PursuitDrawPanel stands down while this
+                // draws. Width is the panel's 0.300 — its
+                // status line is the widest row in the
+                // block. Text-only, like both parents:
+                // 5 rows x 8 = 40 calls, the same total the
+                // stacked pair cost (24 + 16).
+                const char* texts[5] = {"DISPATCH",
+                                        g_co.panelTitle,
+                                        g_co.panelLine,
+                                        PursuitPanelTitleText(),
+                                        PursuitPanelLineText()};
+                static const int32_t rgb[5][3] = {
+                    {255, 255, 255}, {255, 255, 255},
+                    {235, 240, 245}, {255, 255, 255},
+                    {235, 240, 245}};
+                DrawDispatchBox(kDispatchBoxBottom, 0.300f, 5,
+                                texts, rgb, false);
+            } else {
+                const char* texts[3] = {"DISPATCH",
+                                        g_co.panelTitle,
+                                        g_co.panelLine};
+                static const int32_t rgb[3][3] = {
+                    {255, 255, 255}, {255, 255, 255},
+                    {235, 240, 245}};
+                DrawDispatchBox(kDispatchBoxBottom, 0.238f, 3,
+                                texts, rgb,
+                                !kCalloutLiveBoxTextOnly);
+            }
         }
         // The offer prompt box: stands exactly while an
         // offer stands (see CalloutDrawOfferPrompt).

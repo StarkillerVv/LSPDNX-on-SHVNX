@@ -2042,50 +2042,82 @@
                                                     0));
                 }
                 HS_BATTERY("tone step (ELS-way selection)");
-                // The ELS-way selection machine (2026-11-09):
-                // tap cycles Wail -> Yelp -> Priority -> Wail;
-                // bursts enter on the counter that names the
-                // child the game picks at FAST loop creation
-                // (1 = yelp, 0 = priority) with their data
-                // durations (8000 / 4000 ms); burst-to-burst
-                // steps BOTH release and re-enter (the playing
-                // loop must fall and be re-created); expiry
-                // and reset land on Wail with a release iff a
-                // burst was live; and an unlisted event is no
-                // event — the selection persisting across
-                // stage changes is exactly that: the step has
-                // no stage input, so nothing but tap / expiry
-                // / reset can move it.
+                // The ELS-way selection machine (2026-11-09,
+                // 5-tone ladder 2026-11-15): tap cycles
+                // Wail -> Wail 2 -> Yelp -> Yelp 2 ->
+                // Priority -> Wail; Wail 2 is a rest tone
+                // (enterBurst with NO deadline — it asserts
+                // until the next tap or reset); the bursts
+                // enter on the counter that names the child
+                // the game picks at FAST loop creation
+                // (1 = FAST child, 0 = priority) with their
+                // data durations (8000 / 8000 / 4000 ms);
+                // burst-to-burst steps BOTH release and
+                // re-enter (the playing loop must fall and be
+                // re-created); expiry and reset land on Wail
+                // with a release iff a burst was live; and an
+                // unlisted event is no event — the selection
+                // persisting across stage changes is exactly
+                // that: the step has no stage input, so
+                // nothing but tap / expiry / reset can move
+                // it. The yelps' sounds are NOT the
+                // counter's doing — the counter cannot tell
+                // them apart (the stock mux sends 2/3 to
+                // WARNING); the set re-point is what
+                // distinguishes the three FAST-child tones,
+                // and the step's counters are 1/1/1/0.
                 {
                     DlsTonePlan tp;
                     tp = DlsToneStep(kDlsToneWail, kDlsToneEvTap);
-                    HS_CHECK(tp.tone == kDlsToneYelp &&
+                    HS_CHECK(tp.tone == kDlsToneWail2 &&
                              tp.enterBurst && !tp.release &&
-                             tp.counter == 1 &&
+                             tp.noDeadline && tp.counter == 1 &&
+                             tp.burstMs == 0);
+                    tp = DlsToneStep(kDlsToneWail2, kDlsToneEvTap);
+                    HS_CHECK(tp.tone == kDlsToneYelp &&
+                             tp.enterBurst && tp.release &&
+                             !tp.noDeadline && tp.counter == 1 &&
                              tp.burstMs == kDlsToneYelpMs &&
                              tp.burstMs == 8000);
                     tp = DlsToneStep(kDlsToneYelp, kDlsToneEvTap);
+                    HS_CHECK(tp.tone == kDlsToneYelp2 &&
+                             tp.enterBurst && tp.release &&
+                             !tp.noDeadline && tp.counter == 1 &&
+                             tp.burstMs == kDlsToneYelp2Ms &&
+                             tp.burstMs == 8000);
+                    tp = DlsToneStep(kDlsToneYelp2, kDlsToneEvTap);
                     HS_CHECK(tp.tone == kDlsTonePriority &&
                              tp.enterBurst && tp.release &&
-                             tp.counter == 0 &&
+                             !tp.noDeadline && tp.counter == 0 &&
                              tp.burstMs == kDlsTonePriorityMs &&
                              tp.burstMs == 4000);
                     tp = DlsToneStep(kDlsTonePriority,
                                      kDlsToneEvTap);
                     HS_CHECK(tp.tone == kDlsToneWail &&
-                             !tp.enterBurst && tp.release);
+                             !tp.enterBurst && tp.release &&
+                             !tp.noDeadline);
                     // the full cycle returns to Wail
                     tp = DlsToneStep(
                         DlsToneStep(
-                            DlsToneStep(kDlsToneWail,
-                                        kDlsToneEvTap)
-                                .tone,
+                            DlsToneStep(
+                                DlsToneStep(
+                                    DlsToneStep(kDlsToneWail,
+                                                kDlsToneEvTap)
+                                        .tone,
+                                    kDlsToneEvTap)
+                                        .tone,
+                                kDlsToneEvTap)
+                                    .tone,
                             kDlsToneEvTap)
-                            .tone,
+                                .tone,
                         kDlsToneEvTap);
                     HS_CHECK(tp.tone == kDlsToneWail);
-                    // burst expiry, both tones
+                    // burst expiry, all three bursts
                     tp = DlsToneStep(kDlsToneYelp,
+                                     kDlsToneEvExpired);
+                    HS_CHECK(tp.tone == kDlsToneWail &&
+                             tp.release && !tp.enterBurst);
+                    tp = DlsToneStep(kDlsToneYelp2,
                                      kDlsToneEvExpired);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              tp.release && !tp.enterBurst);
@@ -2093,14 +2125,24 @@
                                      kDlsToneEvExpired);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              tp.release && !tp.enterBurst);
-                    // expiry at rest is a no-op (no release —
-                    // nothing was ever asserted)
+                    // expiry at Wail is a no-op (no release —
+                    // nothing was ever asserted); expiry at
+                    // Wail 2 releases — a rest tone that
+                    // still asserts a FAST loop
                     tp = DlsToneStep(kDlsToneWail,
                                      kDlsToneEvExpired);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              !tp.release && !tp.enterBurst);
-                    // resets, both bursts + at rest
+                    tp = DlsToneStep(kDlsToneWail2,
+                                     kDlsToneEvExpired);
+                    HS_CHECK(tp.tone == kDlsToneWail &&
+                             tp.release && !tp.enterBurst);
+                    // resets, all bursts + both rests
                     tp = DlsToneStep(kDlsToneYelp, kDlsToneEvReset);
+                    HS_CHECK(tp.tone == kDlsToneWail &&
+                             tp.release && !tp.enterBurst);
+                    tp = DlsToneStep(kDlsToneYelp2,
+                                     kDlsToneEvReset);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              tp.release && !tp.enterBurst);
                     tp = DlsToneStep(kDlsTonePriority,
@@ -2110,18 +2152,156 @@
                     tp = DlsToneStep(kDlsToneWail, kDlsToneEvReset);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              !tp.release && !tp.enterBurst);
+                    tp = DlsToneStep(kDlsToneWail2,
+                                     kDlsToneEvReset);
+                    HS_CHECK(tp.tone == kDlsToneWail &&
+                             tp.release && !tp.enterBurst);
                     // persist across stage changes: an event
                     // that is not tap / expiry / reset never
                     // moves the selection, from any tone
                     tp = DlsToneStep(kDlsToneYelp, 99);
                     HS_CHECK(tp.tone == kDlsToneYelp &&
                              !tp.release && !tp.enterBurst);
+                    tp = DlsToneStep(kDlsToneYelp2, 99);
+                    HS_CHECK(tp.tone == kDlsToneYelp2 &&
+                             !tp.release && !tp.enterBurst);
                     tp = DlsToneStep(kDlsTonePriority, -1);
                     HS_CHECK(tp.tone == kDlsTonePriority &&
+                             !tp.release && !tp.enterBurst);
+                    tp = DlsToneStep(kDlsToneWail2, 99);
+                    HS_CHECK(tp.tone == kDlsToneWail2 &&
                              !tp.release && !tp.enterBurst);
                     tp = DlsToneStep(kDlsToneWail, 99);
                     HS_CHECK(tp.tone == kDlsToneWail &&
                              !tp.release && !tp.enterBurst);
+                    // The horn-hold pick (2026-11-14, ladder
+                    // corrected 2026-11-15): it agrees with
+                    // the step's entry counters (Wail 2 / Yelp
+                    // / Yelp 2 all 1, Priority 0), and Wail
+                    // holds the stock FAST pick (1) — which IS
+                    // the Wail 2 sound. The two tables move
+                    // together, so the hold can never drift
+                    // from the cycle. The release reset's Wail
+                    // landing is the reset rows pinned above
+                    // (all bursts + Wail 2 + at rest).
+                    HS_CHECK(DlsToneCounterForTone(kDlsToneWail2) == 1 &&
+                             DlsToneCounterForTone(kDlsToneYelp) == 1 &&
+                             DlsToneCounterForTone(kDlsToneYelp2) == 1 &&
+                             DlsToneCounterForTone(kDlsTonePriority) == 0 &&
+                             DlsToneCounterForTone(kDlsToneWail) == 1 &&
+                             DlsToneCounterForTone(kDlsToneWail2) ==
+                                 DlsToneStep(kDlsToneWail,
+                                             kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(kDlsToneYelp) ==
+                                 DlsToneStep(kDlsToneWail2,
+                                             kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(kDlsToneYelp2) ==
+                                 DlsToneStep(kDlsToneYelp,
+                                             kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(kDlsTonePriority) ==
+                                 DlsToneStep(kDlsToneYelp2,
+                                             kDlsToneEvTap).counter);
+                }
+                HS_BATTERY("tone FAST-slot value (5-tone re-point)");
+                // The 5-tone re-point's value table
+                // (2026-11-15): Wail 2 restores the loaded
+                // FAST value; Yelp / Yelp 2 copy the set's
+                // own EXTRA1 / EXTRA2 values in; Wail and
+                // Priority need no write at all (Wail is
+                // released, Priority reads WARNING). The
+                // values are the shell's resolved copies —
+                // the pure function only routes them.
+                {
+                    const uint32_t orig = 0x11111111u;
+                    const uint32_t e1 = 0x22222222u;
+                    const uint32_t e2 = 0x33333333u;
+                    HS_CHECK(DlsToneFastValue(kDlsToneWail2, orig, e1, e2) == orig &&
+                             DlsToneFastValue(kDlsToneYelp, orig, e1, e2) == e1 &&
+                             DlsToneFastValue(kDlsToneYelp2, orig, e1, e2) == e2 &&
+                             DlsToneFastValue(kDlsToneWail, orig, e1, e2) == kDlsToneFastNoWrite &&
+                             DlsToneFastValue(kDlsTonePriority, orig, e1, e2) == kDlsToneFastNoWrite &&
+                             DlsToneFastValue(99, orig, e1, e2) == kDlsToneFastNoWrite);
+                }
+                HS_BATTERY("tone hold contrast (L3 hold-contrast pick)");
+                // The L3 hold's contrast tone (2026-11-15):
+                // Yelp, unless the selection is already a
+                // yelp — then Priority. The hold always
+                // sounds different from the selection, at
+                // every tone; the hold tone's counter is the
+                // step's own entry counter for that tone,
+                // and its FAST-slot value is the re-point
+                // table's value for that tone (EXTRA1 for
+                // Yelp, no write for Priority). An
+                // out-of-range selection holds Yelp. The
+                // counter table itself is unchanged — the
+                // hold passes its hold tone through it,
+                // never the current selection.
+                {
+                    HS_CHECK(DlsToneHoldTone(kDlsToneWail) == kDlsToneYelp &&
+                             DlsToneHoldTone(kDlsToneWail2) == kDlsToneYelp &&
+                             DlsToneHoldTone(kDlsToneYelp) == kDlsTonePriority &&
+                             DlsToneHoldTone(kDlsToneYelp2) == kDlsTonePriority &&
+                             DlsToneHoldTone(kDlsTonePriority) == kDlsToneYelp &&
+                             DlsToneHoldTone(99) == kDlsToneYelp);
+                    // the hold tone's counter is the step's
+                    // entry counter for the hold tone itself
+                    HS_CHECK(DlsToneCounterForTone(DlsToneHoldTone(kDlsToneWail)) ==
+                                 DlsToneStep(kDlsToneWail2, kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(DlsToneHoldTone(kDlsToneWail2)) ==
+                                 DlsToneStep(kDlsToneWail2, kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(DlsToneHoldTone(kDlsToneYelp)) ==
+                                 DlsToneStep(kDlsToneYelp2, kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(DlsToneHoldTone(kDlsToneYelp2)) ==
+                                 DlsToneStep(kDlsToneYelp2, kDlsToneEvTap).counter &&
+                             DlsToneCounterForTone(DlsToneHoldTone(kDlsTonePriority)) ==
+                                 DlsToneStep(kDlsToneWail2, kDlsToneEvTap).counter);
+                    // the hold tone's slot value is the
+                    // re-point table's value for it
+                    const uint32_t orig = 0x11111111u;
+                    const uint32_t e1 = 0x22222222u;
+                    const uint32_t e2 = 0x33333333u;
+                    HS_CHECK(DlsToneFastValue(DlsToneHoldTone(kDlsToneWail), orig, e1, e2) == e1 &&
+                             DlsToneFastValue(DlsToneHoldTone(kDlsToneWail2), orig, e1, e2) == e1 &&
+                             DlsToneFastValue(DlsToneHoldTone(kDlsToneYelp), orig, e1, e2) == kDlsToneFastNoWrite &&
+                             DlsToneFastValue(DlsToneHoldTone(kDlsToneYelp2), orig, e1, e2) == kDlsToneFastNoWrite &&
+                             DlsToneFastValue(DlsToneHoldTone(kDlsTonePriority), orig, e1, e2) == e1);
+                }
+                HS_BATTERY("tone hold arm delay (L3 hold arms at 500 ms)");
+                // The L3 hold arm delay (2026-11-15, his
+                // order): the hold arms only once the press
+                // has lasted kDlsToneHoldArmMs (500 ms) —
+                // the game's own vanilla tap window
+                // (HistoryPressed(500)). A press released
+                // before that is a pure vanilla tap and the
+                // hold never arms; a press held past it arms
+                // exactly once. The boundary is the game's
+                // window, not an arbitrary number: 499 ms
+                // never arms, 500 ms arms.
+                {
+                    HS_CHECK(kDlsToneHoldArmMs == 500);
+                    HS_CHECK(!DlsToneHoldArmStep(0, false) &&
+                             !DlsToneHoldArmStep(499, false) &&
+                             DlsToneHoldArmStep(500, false) &&
+                             DlsToneHoldArmStep(2000, false) &&
+                             !DlsToneHoldArmStep(500, true) &&
+                             !DlsToneHoldArmStep(2000, true));
+                }
+                HS_BATTERY("tone siren-off reset gate");
+                // The siren-off / stand-down release gate
+                // (2026-11-15, the double-honk): the
+                // per-tick release fires only when the mod
+                // owns live tone state and the horn is not
+                // held. Idle state never releases (nothing
+                // to release, and the game owns the horn);
+                // a held horn never releases (the bit is
+                // the game's live horn signal while held);
+                // live state with the horn up releases
+                // exactly once, on the transition.
+                {
+                    HS_CHECK(!DlsToneOffResetStep(false, false) &&
+                             !DlsToneOffResetStep(false, true) &&
+                             !DlsToneOffResetStep(true, true) &&
+                             DlsToneOffResetStep(true, false));
                 }
                 HS_BATTERY("tone re-entry (state-observed wait)");
                 // The re-entry fix's wait machine (2026-11-09):
@@ -2224,7 +2404,13 @@
                     mp = DlsMuteTapStep(true, kDlsToneWail);
                     HS_CHECK(mp.unmute &&
                              mp.tone == kDlsToneWail);
+                    mp = DlsMuteTapStep(true, kDlsToneWail2);
+                    HS_CHECK(mp.unmute &&
+                             mp.tone == kDlsToneWail);
                     mp = DlsMuteTapStep(true, kDlsToneYelp);
+                    HS_CHECK(mp.unmute &&
+                             mp.tone == kDlsToneWail);
+                    mp = DlsMuteTapStep(true, kDlsToneYelp2);
                     HS_CHECK(mp.unmute &&
                              mp.tone == kDlsToneWail);
                     mp = DlsMuteTapStep(true, kDlsTonePriority);
@@ -2234,10 +2420,419 @@
                     mp = DlsMuteTapStep(false, kDlsToneWail);
                     HS_CHECK(!mp.unmute &&
                              mp.tone == kDlsToneWail);
+                    mp = DlsMuteTapStep(false, kDlsToneWail2);
+                    HS_CHECK(!mp.unmute &&
+                             mp.tone == kDlsToneWail2);
                     mp = DlsMuteTapStep(false, kDlsToneYelp);
                     HS_CHECK(!mp.unmute &&
                              mp.tone == kDlsToneYelp);
+                    mp = DlsMuteTapStep(false, kDlsToneYelp2);
+                    HS_CHECK(!mp.unmute &&
+                             mp.tone == kDlsToneYelp2);
                     mp = DlsMuteTapStep(false, kDlsTonePriority);
                     HS_CHECK(!mp.unmute &&
                              mp.tone == kDlsTonePriority);
+                }
+                HS_BATTERY("tone mute gate (mute wins over bursts)");
+                // His report (2026-11-16): on any tone other
+                // than Wail, engaging the mute — the manual
+                // hold-Down toggle OR cycling to a stage whose
+                // config forces mute on — left the tone
+                // sounding. Root cause (game source): the
+                // mute lands only in the vehicle's muted flag,
+                // which UpdateSiren's SLOW case honours and
+                // its FAST case never reads — and every
+                // non-Wail tone is a FAST/WARNING child the
+                // tone tick holds up with its own horn-bit
+                // assertion. The fix is a gate in the tone
+                // tick: under the effective mute, any live
+                // tone state cancels through the full release
+                // and the selection lands on Wail. The two
+                // pures are the whole decision: the resolution
+                // (the stage pin governs over the manual
+                // latent in BOTH directions — the tri-state
+                // precedence) and the gate (cancel iff muted
+                // AND live, live = selection not Wail, or
+                // asserting, or pending).
+                {
+                    // the resolution's full truth table:
+                    // unpinned, the latent is the mute
+                    HS_CHECK(!DlsToneMutedEff(false, false, false) &&
+                             DlsToneMutedEff(false, false, true) &&
+                             !DlsToneMutedEff(false, true, false) &&
+                             DlsToneMutedEff(false, true, true));
+                    // pinned: the pin value is the mute,
+                    // whichever way the latent stands — a
+                    // forced-off pin unmutes under a live
+                    // latent, a forced-on pin mutes under a
+                    // dead one (stage-force rows)
+                    HS_CHECK(!DlsToneMutedEff(true, false, false) &&
+                             !DlsToneMutedEff(true, false, true) &&
+                             DlsToneMutedEff(true, true, false) &&
+                             DlsToneMutedEff(true, true, true));
+                    DlsToneMutePlan gp;
+                    // unmuted: no opinion over any state —
+                    // the tick runs exactly as before
+                    gp = DlsToneMuteStep(false, kDlsToneYelp,
+                                         true, false);
+                    HS_CHECK(!gp.cancel);
+                    gp = DlsToneMuteStep(false, kDlsTonePriority,
+                                         false, true);
+                    HS_CHECK(!gp.cancel);
+                    gp = DlsToneMuteStep(false, kDlsToneWail2,
+                                         true, true);
+                    HS_CHECK(!gp.cancel);
+                    // muted at rest: nothing to silence —
+                    // Wail standing, nothing asserting or
+                    // pending, the gate stays out of the way
+                    gp = DlsToneMuteStep(true, kDlsToneWail,
+                                         false, false);
+                    HS_CHECK(!gp.cancel);
+                    // muted during each burst tone while it
+                    // sounds (asserting): cancel — Yelp,
+                    // Yelp 2 and Priority alike
+                    gp = DlsToneMuteStep(true, kDlsToneYelp,
+                                         true, false);
+                    HS_CHECK(gp.cancel);
+                    gp = DlsToneMuteStep(true, kDlsToneYelp2,
+                                         true, false);
+                    HS_CHECK(gp.cancel);
+                    gp = DlsToneMuteStep(true, kDlsTonePriority,
+                                         true, false);
+                    HS_CHECK(gp.cancel);
+                    // Wail 2, the deadline-free rest tone:
+                    // its assertion is live state too, so the
+                    // mute ends it instead of waiting on a
+                    // deadline that does not exist
+                    gp = DlsToneMuteStep(true, kDlsToneWail2,
+                                         true, false);
+                    HS_CHECK(gp.cancel);
+                    // a burst in flight (pending — a tap's
+                    // arm or a re-entry wait) cancels before
+                    // it can ever enter, from any selection
+                    gp = DlsToneMuteStep(true, kDlsToneYelp,
+                                         false, true);
+                    HS_CHECK(gp.cancel);
+                    gp = DlsToneMuteStep(true, kDlsToneWail,
+                                         false, true);
+                    HS_CHECK(gp.cancel);
+                    // a selection standing on a burst tone
+                    // with neither flag set (the residue
+                    // case) is live by the tone term alone
+                    gp = DlsToneMuteStep(true, kDlsToneYelp2,
+                                         false, false);
+                    HS_CHECK(gp.cancel);
+                    // the composition the shell performs:
+                    // the cancel's release is DlsToneStep's
+                    // reset row — from each burst tone it
+                    // lands on Wail WITH a release, and a
+                    // deadline reaching that Wail afterwards
+                    // (the burst-end-while-muted case) is
+                    // the step's no-op: silent Wail, no
+                    // release owed, nothing re-enters
+                    {
+                        const int32_t bursts[3] = {
+                            kDlsToneYelp, kDlsToneYelp2,
+                            kDlsTonePriority};
+                        for (int i = 0; i < 3; i++) {
+                            const DlsTonePlan rp = DlsToneStep(
+                                bursts[i], kDlsToneEvReset);
+                            HS_CHECK(rp.tone == kDlsToneWail &&
+                                     rp.release &&
+                                     !rp.enterBurst);
+                            const DlsTonePlan xp = DlsToneStep(
+                                rp.tone, kDlsToneEvExpired);
+                            HS_CHECK(xp.tone == kDlsToneWail &&
+                                     !xp.release &&
+                                     !xp.enterBurst);
+                        }
+                    }
+                }
+                HS_BATTERY("white-lamp full-record rule (§6.5)");
+                // 2026-11-16 (the DLS white-lamp fix): the
+                // §6.5 disposition — DlsColorRuleSkipsLamp, the
+                // predicate DlsMemApplyMode's lamp loop is
+                // built on — pinned over the whole embedded
+                // corpus. A white lamp (stock colour FFFFFF in
+                // the sig tables) is skipped whole, no word of
+                // its record written, UNLESS a declared stage
+                // authors its colour — when it takes the full
+                // composed record like any other lamp. Before
+                // the fix the authored case wrote the colour
+                // word alone, leaving the lamp on its stock
+                // flash pattern while its authored group ran
+                // the config's (fbi/fbi2 Stage 1 rear lamp 11
+                // amber but out of sync; hardware 2026-11-16).
+                // The white masks below are the fleet census
+                // over kDlsFleet's stock colours (the tables
+                // build.sh's signature audit pins against the
+                // masked sig rows the shipped test reads); the
+                // fire masks are the authored-on-white lamp
+                // sets counted over the authored XML — on the
+                // current default set the widened write fires
+                // ONLY for police3 Stage 1 lamps 10/11, fbi
+                // and fbi2 Stage 1 lamp 11, and policet Stage
+                // 1 lamp 4, and in no Stage 2. The legacy arm
+                // pins the other half: with no declaration an
+                // authored colour never widens — every white
+                // lamp skips whole, exactly the shipped rule.
+                {
+                    static const struct {
+                        const char* name;
+                        int32_t setting;
+                        uint32_t white;        // bit = light idx
+                        uint32_t fire1, fire2; // authored-on-white
+                    } kWhite[14] = {
+                        {"police", 13, 0x00000000u, 0u, 0u},
+                        {"sheriff", 13, 0x00000000u, 0u, 0u},
+                        {"police2", 1, 0x00000000u, 0u, 0u},
+                        {"police3", 2, 0x00000600u, 0x00000600u, 0u},
+                        {"police4", 1, 0x00000000u, 0u, 0u},
+                        {"fbi", 12, 0x00000600u, 0x00000400u, 0u},
+                        {"fbi2", 12, 0x00000600u, 0x00000400u, 0u},
+                        {"sheriff2", 1, 0x00000000u, 0u, 0u},
+                        {"pranger", 1, 0x00000000u, 0u, 0u},
+                        {"riot", 1, 0x00000000u, 0u, 0u},
+                        {"policeold1", 5, 0x000FFF08u, 0u, 0u},
+                        {"policeold2", 8, 0x000FFF00u, 0u, 0u},
+                        {"policet", 5, 0x000FFF08u, 0x00000008u, 0u},
+                        {"policeb", 6, 0x000FC000u, 0u, 0u},
+                    };
+                    for (int ci = 0; ci < 14; ++ci) {
+                        DlsCfg cc;
+                        const DlsFleetModel* fm =
+                            DlsFleetFor(kWhite[ci].name);
+                        if (fm) BuildEmbeddedDls(*fm, cc);
+                        // the white census itself, read through
+                        // the shipped test over the sig tables
+                        uint32_t white = 0;
+                        for (int32_t l = 0; l < 20; ++l)
+                            if (DlsMemIsWhiteLamp(kWhite[ci].setting,
+                                                  l))
+                                white |= 1u << uint32_t(l);
+                        HS_CHECK(cc.valid && cc.hasDecl &&
+                                 white == kWhite[ci].white);
+                        // declared arm, stages 1 and 2 (the
+                        // stages that apply — Stage 3 is the
+                        // stock stage and never reaches
+                        // DlsMemApplyMode): the skip set is
+                        // exactly the white lamps the stage does
+                        // not author a colour for
+                        for (int32_t st = 1; st <= 2; ++st) {
+                            uint32_t skip = 0;
+                            for (int32_t l = 0; l < 20; ++l)
+                                if (DlsColorRuleSkipsLamp(
+                                        kWhite[ci].setting,
+                                        cc.stages[st], l, true))
+                                    skip |= 1u << uint32_t(l);
+                            const uint32_t fire =
+                                st == 1 ? kWhite[ci].fire1
+                                        : kWhite[ci].fire2;
+                            HS_CHECK(skip ==
+                                     (kWhite[ci].white & ~fire));
+                        }
+                        // legacy arm: no declaration, no
+                        // widening — the skip set is the white
+                        // set whole, on both authored stages
+                        bool legacyOk = true;
+                        for (int32_t st = 1; st <= 2 && legacyOk;
+                             ++st)
+                            for (int32_t l = 0; l < 20; ++l)
+                                if (DlsColorRuleSkipsLamp(
+                                        kWhite[ci].setting,
+                                        cc.stages[st], l, false) !=
+                                    DlsMemIsWhiteLamp(
+                                        kWhite[ci].setting, l))
+                                    legacyOk = false;
+                        HS_CHECK(legacyOk);
+                    }
+                }
+                HS_BATTERY("block pick (canonical cluster)");
+                // 2026-11-16 (BLOCKPICK): DlsPickBlockIndex,
+                // the arbitration DlsMemBlockFor runs over the
+                // scan's recorded candidates. A cluster is a
+                // pitch-consistency class (origin = block -
+                // id * 0x5E8); preference: heap clusters first,
+                // then most distinct ids, then earliest
+                // recorded; within a cluster, order 0 first,
+                // then any order, first recorded first. Pinned
+                // below: the single-run shape (identical to
+                // the standing rule), the convicted geometry
+                // (a complete non-heap copy recorded before
+                // the heap table — the heap table wins), the
+                // standing tie (two complete heap runs — the
+                // earliest wins; the documented limit of
+                // §7.3's residual exposure), fragment
+                // shadowing (a lone candidate recorded before
+                // the complete run never wins), preference
+                // fall-through (an id only a lesser cluster
+                // carries still resolves there), and the
+                // empty/absent cases.
+                {
+                    const uint64_t P = 0x5E8;  // kDmSettingBlockSize
+                    const int32_t kFleet[9] = {1, 2, 4, 5, 6, 7,
+                                               8, 12, 13};
+                    uint64_t blocks[32];
+                    int32_t ids[32], orders[32], heap[32];
+                    int32_t n = 0;
+                    // append one full run (9 blocks, fleet
+                    // order) at a table origin
+                    auto run = [&](uint64_t origin, int32_t hp) {
+                        for (int s = 0; s < 9; ++s) {
+                            blocks[n] = origin +
+                                        uint64_t(kFleet[s]) * P;
+                            ids[n] = kFleet[s];
+                            orders[n] = 0;
+                            heap[n] = hp;
+                            ++n;
+                        }
+                    };
+                    // single heap run: the standing rule
+                    n = 0;
+                    run(0x40000000ull, 1);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 7);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 1) == 0);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 3) == -1);
+                    // convicted geometry: complete non-heap copy
+                    // recorded first, heap table second — the
+                    // heap table's blocks win every id
+                    n = 0;
+                    run(0x50000000ull, 0);
+                    run(0x60000000ull, 1);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 16);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 1) == 9);
+                    // two complete heap runs: earliest wins
+                    n = 0;
+                    run(0x50000000ull, 1);
+                    run(0x60000000ull, 1);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 7);
+                    // fragment shadowing: a lone order-0
+                    // candidate for 12 recorded before the
+                    // complete heap run never wins
+                    n = 0;
+                    blocks[n] = 0x70000000ull + 12 * P;
+                    ids[n] = 12;
+                    orders[n] = 0;
+                    heap[n] = 1;
+                    ++n;
+                    run(0x60000000ull, 1);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 8);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 5) == 4);
+                    // heap beats completeness; an id only the
+                    // lesser cluster carries falls through to it
+                    n = 0;
+                    run(0x50000000ull, 0);  // 9 ids, non-heap
+                    blocks[n] = 0x60000000ull + 1 * P;
+                    ids[n] = 1;
+                    orders[n] = 0;
+                    heap[n] = 1;
+                    ++n;
+                    blocks[n] = 0x60000000ull + 2 * P;
+                    ids[n] = 2;
+                    orders[n] = 0;
+                    heap[n] = 1;
+                    ++n;
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 1) == 9);
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 7);
+                    // within a cluster: order 0 beats an earlier
+                    // order-1 record of the same block
+                    n = 0;
+                    blocks[n] = 0x60000000ull + 12 * P;
+                    ids[n] = 12;
+                    orders[n] = 1;
+                    heap[n] = 1;
+                    ++n;
+                    blocks[n] = 0x60000000ull + 12 * P;
+                    ids[n] = 12;
+                    orders[n] = 0;
+                    heap[n] = 1;
+                    ++n;
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, n, 12) == 1);
+                    // empty list
+                    HS_CHECK(DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, 0, 12) == -1);
+                }
+                HS_BATTERY("render binding (physical id resolution)");
+                // 2026-11-16 (the index fix): DlsResolvePhysId,
+                // the pure mapping DlsMemSync's applies are
+                // keyed by — config (carcols) id + the stored
+                // model-info index read -> the physical id
+                // whose block the writes land in. Hardware
+                // conviction (bind probe 495606bf): fbi2
+                // stores index 1 under carcols id 12; sheriff2
+                // (id 1) and police (id 13) store index == id.
+                // Pinned below: the identity diagonal (every
+                // fleet id under a truthful read resolves to
+                // itself — the byte-identical-writes claim for
+                // every car except fbi/fbi2 rests on this),
+                // the convicted alias (12 under stored 1 -> 1,
+                // and the pitch arithmetic that makes ids 1
+                // and 12 the same physical block), the
+                // fallback shapes (a refused read, a zero, an
+                // out-of-table index all return the carcols id
+                // untouched, so the apply is never blocked),
+                // and the reverse direction (the mapping
+                // follows the stored index, not the config).
+                {
+                    const uint64_t P = 0x5E8;  // kDmSettingBlockSize
+                    const int32_t kFleet[9] = {1, 2, 4, 5, 6, 7,
+                                               8, 12, 13};
+                    const uint64_t kOrigin = 0x40000000ull;
+                    // identity diagonal + distinctness: under
+                    // truthful reads the nine physical ids are
+                    // the nine config ids, on pairwise distinct
+                    // blocks
+                    for (int a = 0; a < 9; ++a) {
+                        HS_CHECK(DlsResolvePhysId(kFleet[a],
+                                                  kFleet[a]) ==
+                                 kFleet[a]);
+                        for (int b = a + 1; b < 9; ++b)
+                            HS_CHECK(
+                                kOrigin +
+                                        uint64_t(DlsResolvePhysId(
+                                            kFleet[a], kFleet[a])) *
+                                            P !=
+                                    kOrigin +
+                                        uint64_t(DlsResolvePhysId(
+                                            kFleet[b], kFleet[b])) *
+                                            P);
+                    }
+                    // the convicted alias: fbi/fbi2 (config
+                    // 12, stored 1) resolve to physical 1 —
+                    // the same block sheriff2's own applies
+                    // (config 1, stored 1) resolve to
+                    HS_CHECK(DlsResolvePhysId(12, 1) == 1);
+                    HS_CHECK(kOrigin +
+                                 uint64_t(DlsResolvePhysId(12, 1)) *
+                                     P ==
+                             kOrigin +
+                                 uint64_t(DlsResolvePhysId(1, 1)) *
+                                     P);
+                    // fallback: the carcols id rules — a
+                    // refused read (-1), the no-siren zero, an
+                    // index outside the verifiable table (3 is
+                    // a real m_Sirens entry, fbiold, but
+                    // carries no signature the §6 gate could
+                    // verify), and an out-of-range byte
+                    HS_CHECK(DlsResolvePhysId(12, -1) == 12);
+                    HS_CHECK(DlsResolvePhysId(12, 0) == 12);
+                    HS_CHECK(DlsResolvePhysId(12, 3) == 12);
+                    HS_CHECK(DlsResolvePhysId(12, 200) == 12);
+                    HS_CHECK(DlsResolvePhysId(1, -1) == 1);
+                    HS_CHECK(DlsResolvePhysId(13, -1) == 13);
+                    // the mapping follows the stored index,
+                    // not the config: a car storing 12 under
+                    // config 1 would resolve to physical 12
+                    HS_CHECK(DlsResolvePhysId(1, 12) == 12);
                 }

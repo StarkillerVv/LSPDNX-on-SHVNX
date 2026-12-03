@@ -37,6 +37,41 @@ systems were studied and built natively against the Switch build's own
 native table and ScriptHookV-NX's plugin ABI, inside one cooperative
 tick in one resident NRO.
 
+## Known bugs
+
+The honest list for the current build — see the banner at the top:
+
+- **Occasional crash when arriving at a callout.** The fault sits in
+  the game's own render thread (register CR-03), not in LSPDNX code;
+  it is narrowed to what draws while a callout is active and is
+  still under investigation.
+- **Much of the current build is source-reviewed, not yet
+  hardware-verified.** The post-v0.8 feature stack has not had its
+  full on-Switch acceptance pass, so individual features may
+  misbehave in ways desk review cannot see. Reports with details
+  help most.
+- **Long sessions can run out of map blips.** Blip handles the game
+  retires are not recycled within a session (register L-02), so
+  after many hours of play new markers may stop appearing until
+  you restart the game.
+- **A rare wrong-person case is unresolved.** When the game recycles
+  a ped handle mid-interaction, an action can in principle land on
+  the wrong person (register CC-F9, held). It has never been
+  deliberately reproduced; treat unexpected interaction targets
+  with suspicion.
+- **AI police cars mirror your light pattern.** Backup and other AI
+  cars that share your siren setting show the same DLS pattern you
+  run (register G-07) — a property of the engine route, not a
+  setting you can change per car.
+- **SirenEditor's Save to LSPDNX is untested on hardware.** The
+  bridge is built on both sides, but its first live save with both
+  plugins loaded on a Switch has not been run yet — keep the manual
+  file-copy route as your fallback.
+- **Records do not carry over to v0.9.6.** The records store was
+  rebuilt (it now holds up to 360 people); the first boot of the
+  new build starts it clean. Personas, citations and court cases
+  from older builds are not migrated.
+
 ## Features
 
 - **Core & duty** — station-gated shifts at 11 stations for 16 agencies
@@ -65,15 +100,16 @@ tick in one resident NRO.
   arrest reports, and a court docket that hears your cases over time;
   every record persists across sessions
 - **Tools** — Speed Radar (per-vehicle capture, BejoIjo's SpeedRadarLite
-  spec) and ALPR plate scanning with flag weights, sharing one radius
+  spec) and ALPR plate scanning with flag weights, sharing one radius;
+  both start off on a fresh boot — enable them on the Tools page
 - **Traffic Manager** — scene building, road closures, per-prop speed
   zones, and DUI checkpoints with their own detain/release flow
 - **DoorLock** — the single door-state authority: doors unlocked by
   default, your toggles win and persist
 - **Dispatch & Callouts** — dispatch offers on the game's own feed card
-  with real A/B button glyphs, 83 playable callouts across 8 archetypes
-  plus 14 Tier 2 chase callouts, and a 142-row Callout Manager to
-  force-start any playable call
+  with real A/B button glyphs, 94 playable callouts across 8 archetypes
+  (including all 14 Tier 2 chase callouts), 48 more listed locked, and
+  a 142-row Callout Manager to force-start any playable call
 - **Backup** — patrol, K9, SWAT, state, air support and a persistent
   partner, drawn from the 8 unit types × 6 regions matrix; EMS, fire
   and coroner services; automatic panic dispatch when you're shot
@@ -123,7 +159,7 @@ The full, line-by-line feature list with hardware status per item is in
 | Tap <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> | Siren on / cycle stage |
 | Hold <img src="docs/images/buttons/dpad_left.png" width="30" alt="D-pad Left"> | Siren off |
 | Hold <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> | Mute toggle |
-| Tap <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> | Cycle tone (Wail → Yelp → Priority → Wail) |
+| Tap <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> | Cycle tone (Wail → Wail 2 → Yelp → Yelp 2 → Priority) |
 | Tap <img src="docs/images/buttons/dpad_down.png" width="30" alt="D-pad Down"> (while muted) | Sound back on, at Wail |
 
 <sub>Button art: Zacksly's Switch Button Icons (CC BY 3.0) — see
@@ -165,8 +201,11 @@ open, the game never sees the bumpers, D-pad, A or B.
   it was never promoted as-is — the line continued through v0.9.3
   to the v0.9.4 release. Current work is the PC-parity fix queue:
   the pursuit, custody and traffic gaps ranked against LSPDFR 0.4.9
-  and its addon set — now shipped as **v0.9.5** with the
-  callout-behaviour fixes 1–14.
+  and its addon set — shipped as **v0.9.5** with the callout-behaviour
+  fixes 1–14, and as **v0.9.6** with the post-audit fix chains
+  (pursuits, stops, custody), the whole-mod blip rework, the FIB
+  siren-index fix, the white-lamp colour rule, the tone-mute fix and
+  the Tools page rework.
 
 ## Repository structure
 
@@ -213,7 +252,7 @@ Paths are taken from the `DEVKITPRO` and `SHVNX` environment variables.
 > installing.
 
 The easy way is the release's **full package**
-(`LSPDNX-v0.9.5-full.zip` on the v0.9.5 release page): extract it and
+(`LSPDNX-v0.9.6-full.zip` on the v0.9.6 release page): extract it and
 merge the `atmosphere/` and `switch/` folders onto the root of the
 SD card. It contains the LSPDNX plugin, the glyphs and the siren
 pack below, laid out in place. (SirenEditor is not in the package —

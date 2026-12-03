@@ -85,8 +85,6 @@ void ProbeTmNatives() {
     g_tmn.placeGround = nativeIsAvailable(0x82af23f360c69caeULL);// PLACE_OBJECT_ON_GROUND_PROPERLY
     g_tmn.setRot = nativeIsAvailable(0x8ce3d365f064f69eULL);     // SET_ENTITY_ROTATION
     g_tmn.getRot = nativeIsAvailable(0x63a8bf5e6c2bf85cULL);     // GET_ENTITY_ROTATION
-    g_tmn.helpBegin = nativeIsAvailable(0xa83426f7ceded182ULL);  // BEGIN_TEXT_COMMAND_DISPLAY_HELP
-    g_tmn.helpEnd = nativeIsAvailable(0x89b545a74f93b1ddULL);    // END_TEXT_COMMAND_DISPLAY_HELP
 }
 
 // One placed prop: the live object plus everything the traffic
@@ -1057,11 +1055,6 @@ void TmPlaceStart() {
     ProbeTmNatives();
     if (!g_tmn.createObj) {
         Notify("Traffic Manager: object natives unavailable");
-        return;
-    }
-    if (FleetTestActive()) {
-        Notify("Traffic Manager: fleet test running - finish or "
-               "abort it first");
         return;
     }
     if (g_scene.active) {
@@ -2169,10 +2162,6 @@ void ChkStart() {
         Notify("DUI Checkpoint - a pursuit is active");
         return;
     }
-    if (FleetTestActive()) {
-        Notify("DUI Checkpoint - fleet test running");
-        return;
-    }
     if (g_tm.loading) {
         // G-03: TmSceneLoad refuses to start during stage 1;
         // this is the same wall from the other side, so a
@@ -2569,6 +2558,18 @@ void ChkScanCandidate() {
 void ChkDetainPress() {
     Ped officer = 0;
     if (!PlayerReady(officer)) return;
+    // Pullover block (2026-11-15, his order), second entry
+    // point: no traffic stop may start while a dispatch
+    // callout is live and unarrived. A deliberate Detain
+    // press is refused outright, with a line — never queued.
+    // (In practice the officer is on foot at his checkpoint
+    // when he can press this, so this is belt-and-braces
+    // beside the auto-pullover gate; the refusal keeps the
+    // initiation surface closed whole.)
+    if (CalloutEnRoute()) {
+        Notify("Checkpoint - callout en route");
+        return;
+    }
     ProbeTmNatives();
     const Vehicle officerVeh = OfficerVehicle(officer);
     Vehicle veh = g_chk.candVeh;
@@ -2630,6 +2631,22 @@ void ChkSeedImpairment() {
                   : 3 + MISC::GET_RANDOM_INT_IN_RANGE(0, 5);
     }
     if (kind >= 70) drugs = true; // drugs (20%) or both
+    // SF-4 (stops audit R-1): the force fence — a driver
+    // whose impairment truth an encounter has already READ
+    // (his persona carries the observed stamp) keeps his
+    // truth; the checkpoint authors only unobserved drivers.
+    // Without the fence this write could sober a known drunk
+    // (the alcohol band's 3–7 leg lands under the limit) as
+    // readily as it drunks up a sober man — a cross-boundary
+    // re-roll of exactly the class X-1 removed, one writer
+    // left standing. PersonaForceImpairment itself is
+    // unchanged: the DUI callout authors its OWN driver and
+    // is not part of the defect. Within a checkpoint
+    // encounter the order is seed (here, at detain) → latch
+    // (first test/question), so the stamp can never block
+    // the checkpoint's own seeding (TS-P4 V-11).
+    const PersonaRec* dp = FindPersona(int32_t(g_stop.driver));
+    if (dp && dp->impairObserved) return;
     PersonaForceImpairment(int32_t(g_stop.driver), bac, drugs);
 }
 // The DUI verdict, read off the stop's own test flags once both
@@ -2860,7 +2877,7 @@ void ChkTick() {
     // the point, a D-pad Left press pages the shell and must not
     // also detain or release underneath it.
     if (g_chk.stage != 2 || g_menu.open || CompShellOpen() ||
-        g_place.active || FleetTestActive())
+        g_place.active)
         return;
     Ped ped = 0;
     const bool ready = PlayerReady(ped);

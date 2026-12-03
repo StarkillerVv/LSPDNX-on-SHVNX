@@ -11,7 +11,7 @@ struct ToolsStore;
 
 constexpr bool kToolsDrawsOffForCr03Test = false;
 constexpr uint32_t kStoreTagTools = 0x4C585039u;    // LXP9
-constexpr int32_t kToolsDlsBase = 7;
+constexpr int32_t kToolsDlsBase = 6;
 constexpr int32_t kToolsCaptureCap = 4;
 
 bool ToolsStoreSelfTest();
@@ -118,6 +118,12 @@ extern ToolsStore* g_toolsStore;
 int32_t ToolsMenuRowCount();
 void ToolsRadiusMarkArm(int32_t radius);
 void ToolsTick();
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): bit 1 = the radar/speedgun readout draws
+// this frame, bit 2 = the ALPR cards draw. Mirrors the
+// draw site's own gates exactly (suspend included), so the
+// census names what actually drew — read-only, no natives.
+int32_t ToolsDrawMask();
 void ToolsBeep(bool strong);
 bool ToolsTxdReady();
 void ToolsPanelRect(float cx, float cy, float w, float h, bool txd);

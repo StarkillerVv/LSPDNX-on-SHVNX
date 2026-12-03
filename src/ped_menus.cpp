@@ -484,9 +484,8 @@ void HeldReopenWatch(Ped ped, bool ready) {
         why = 2; // bound to another subject
     else if (g_menu.open)
         why = 3; // a menu session owns the pad
-    else if (CompShellOpen() || g_place.active ||
-             FleetTestActive())
-        why = 4; // shell / placement / fleet test
+    else if (CompShellOpen() || g_place.active)
+        why = 4; // shell / placement
     else if (g_stop.phase != 0)
         why = 5; // a formal stop owns the space (its own ped
                  // path covers the held ped if he is its
@@ -580,8 +579,7 @@ void ContactTick(Ped ped, bool ready) {
         }
         g_contact.outPrev = out;
     }
-    if (g_menu.open || CompShellOpen() || g_place.active ||
-        FleetTestActive())
+    if (g_menu.open || CompShellOpen() || g_place.active)
         return;
     if (g_stop.phase != 0 || !ready) return;
     // A pending contact arm resolves here, in its own tick,
@@ -853,14 +851,23 @@ bool StopWalkupGate(Ped ped, bool ready) {
 // StopRequestIdCore at the genuine presentation — the
 // messagetext feed post on the callout card's machinery
 // (callouts.cpp's CalloutPostCard is the tree's reference
-// call), CHAR_CALL911 in both texture slots — swapped
-// 2026-11-01 from the original char_multiplayer (the
-// freemode silhouette, first use on this port) after his
-// hardware photo showed that texture rendering as
-// corrupted blocks on this port, while the card's text
-// and layout passed; CHAR_CALL911 is the pair the
-// dispatch card (callouts.cpp) and the Speed Radar post
-// (tools.cpp) already render with on this port.
+// call). The texture slots carried CHAR_CALL911 in both
+// slots — swapped 2026-11-01 from the original
+// char_multiplayer (the freemode silhouette, first use on
+// this port) after his hardware photo showed that texture
+// rendering as corrupted blocks on this port, while the
+// card's text and layout passed; CHAR_CALL911 is the pair
+// the dispatch card (callouts.cpp) and the Speed Radar post
+// (tools.cpp) already render with on this port. Swapped
+// again 2026-11-15, his order: the slots now carry the
+// SUBJECT'S OWN FACE — a runtime ped headshot on the
+// CompuTeLink person page's proven path
+// (REGISTER_PEDHEADSHOT / IS_PEDHEADSHOT_READY /
+// GET_PEDHEADSHOT_TXD_STRING, the txd string in both
+// slots, exactly as that page's DRAW_SPRITE(txd, txd)
+// addresses it; the holder below). CHAR_CALL911 remains
+// only as the not-ready fallback, for a press that lands
+// before the subject's shot is ready.
 // IsImportant true, icon 0, the persona's name as
 // subtitle AND as the blue
 // first body line, the gender / born line under it. Two
@@ -879,8 +886,12 @@ bool StopWalkupGate(Ped ped, bool ready) {
 // below) — the ThefeedRemoveReady pattern (core.cpp).
 // Without the ender there is NO post at
 // all: a flattened Notify ticker is not a substitute for
-// this card, and the reveal's own Notify line stands alone,
-// exactly as the flow behaved before the card existed.
+// this card. (The reveal's own "name - licence" Notify
+// line, which used to post above the card and duplicated
+// the name the card already carries, was removed whole on
+// his 2026-11-15 order — the card is the only ID display
+// now, so a missing ender leaves the reveal silent, as
+// the refusals above it already were.)
 constexpr uint64_t kHashThefeedPostMessagetext =
     0x3b81b9627e7885cfULL;  // END_TEXT_COMMAND_THEFEED_POST_
                             // MESSAGETEXT (the hash g_con
@@ -893,6 +904,83 @@ bool IdCardEnderReady() {
         g_idCardOk = nativeIsAvailable(kHashThefeedPostMessagetext);
     }
     return g_idCardOk;
+}
+// ----- the card's face (his order, 2026-11-15) ------------------------------
+// The subject's headshot, held file-locally on the
+// CompuTeLink discipline (records_computelink.cpp's
+// CompHeadshotWant / CompHeadshotRelease): registered
+// EARLY — IdCardFaceTick runs every frame from PulloverTick
+// and wants the CURRENT subject's shot while his ID is
+// still unrequested, so by the time the officer has walked
+// up and pressed Request ID the shot is ready; released
+// the moment the subject changes, vanishes, or the ID is
+// taken (headshot handles are a finite pool — one leaked
+// registration per stop would exhaust it). Probe-gated on
+// the same lazy pattern as the ender above; without the
+// family there is no face and the card keeps its
+// CHAR_CALL911 pair.
+constexpr uint64_t kHashRegisterPedHeadshot =
+    0x5ccf05d0032b9864ULL;  // REGISTER_PEDHEADSHOT
+constexpr uint64_t kHashIsPedHeadshotReady =
+    0x1b28b340344ba310ULL;  // IS_PEDHEADSHOT_READY
+constexpr uint64_t kHashGetPedHeadshotTxd =
+    0xe1afe5e1e834bbf0ULL;  // GET_PEDHEADSHOT_TXD_STRING
+constexpr uint64_t kHashUnregisterPedHeadshot =
+    0x326ed9dd64134d76ULL;  // UNREGISTER_PEDHEADSHOT
+bool g_idFaceProbed = false;
+bool g_idFaceOk = false;
+int64_t g_idFaceHs = 0;  // live headshot handle (0 = none)
+Ped g_idFacePed = 0;     // the ped the handle belongs to
+char g_idFaceTxd[64] = {};  // the ready shot's txd string
+bool IdCardFaceReady() {
+    if (!g_idFaceProbed) {
+        g_idFaceProbed = true;
+        g_idFaceOk =
+            nativeIsAvailable(kHashRegisterPedHeadshot) &&
+            nativeIsAvailable(kHashIsPedHeadshotReady) &&
+            nativeIsAvailable(kHashGetPedHeadshotTxd) &&
+            nativeIsAvailable(kHashUnregisterPedHeadshot);
+    }
+    return g_idFaceOk;
+}
+void IdCardFaceRelease() {
+    if (g_idFaceHs && g_idFaceOk)
+        PED::UNREGISTER_PEDHEADSHOT(Any(g_idFaceHs));
+    g_idFaceHs = 0;
+    g_idFacePed = 0;
+    g_idFaceTxd[0] = '\0';
+}
+void IdCardFaceTick() {
+    const Ped subj = SubjectPed();
+    if (!subj || SubIdRequested() || !IdCardFaceReady() ||
+        !ENTITY::DOES_ENTITY_EXIST(subj)) {
+        IdCardFaceRelease();
+        return;
+    }
+    if (g_idFaceHs && g_idFacePed == subj) return;
+    IdCardFaceRelease();
+    g_idFaceHs = int64_t(PED::REGISTER_PEDHEADSHOT(subj));
+    g_idFacePed = subj;
+}
+// The face for the card, or nullptr when the subject's
+// shot is not ready yet (or the family is missing): the
+// caller falls back to the CHAR_CALL911 pair.
+const char* IdCardFaceTxd() {
+    if (!g_idFaceHs || !IdCardFaceReady()) return nullptr;
+    if (!PED::IS_PEDHEADSHOT_READY(Any(g_idFaceHs)))
+        return nullptr;
+    if (!g_idFaceTxd[0]) {
+        const char* t =
+            PED::GET_PEDHEADSHOT_TXD_STRING(Any(g_idFaceHs));
+        if (!t) return nullptr;
+        int32_t i = 0;
+        while (t[i] && i < 63) {
+            g_idFaceTxd[i] = t[i];
+            ++i;
+        }
+        g_idFaceTxd[i] = '\0';
+    }
+    return g_idFaceTxd[0] ? g_idFaceTxd : nullptr;
 }
 void StopPostIdCard(const PersonaRec& p, const char* name) {
     if (!IdCardEnderReady()) return;
@@ -910,11 +998,13 @@ void StopPostIdCard(const PersonaRec& p, const char* name) {
     line2.Num(d);
     line2.Add("/");
     line2.Num(y);
+    const char* face = IdCardFaceTxd();
     HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line1.buf);
     HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(line2.buf);
     HUD::END_TEXT_COMMAND_THEFEED_POST_MESSAGETEXT(
-        "CHAR_CALL911", "CHAR_CALL911", true, 0,
+        face ? face : "CHAR_CALL911",
+        face ? face : "CHAR_CALL911", true, 0,
         "STATE ISSUED IDENTIFICATION", name);
 }
 // Request ID: reveal the persona into the readout and mark
@@ -947,18 +1037,18 @@ void StopRequestIdCore(bool contextOk, const char* refuseLine) {
     StopRollVehRecord();
     StrBuf name;
     StopDriverName(*p, name);
-    StrBuf msg;
-    msg.Add(name.buf);
-    msg.Add(" - licence ");
-    msg.Add(LicenseStateName(p->license));
-    if (p->wanted) msg.Add(" - WANTED");
-    Notify(msg.buf);
     // The ID card rides the same moment: the subject has
     // just handed his ID over, so the card shows it. It
     // posts ONLY here — the early return above means a
     // repeat press (ID already requested) never re-posts it,
     // and the context / persona refusals return before this
     // point, so a refused or unavailable ID shows no card.
+    // The card is the ONLY display (his order, 2026-11-15):
+    // the "name - licence Valid" Notify line that used to
+    // post above it duplicated the name the card already
+    // carries, and is gone whole — licence state and wanted
+    // status live on the menu's Info readout and the
+    // computer's person page, as they already did.
     StopPostIdCard(*p, name.buf);
 }
 // The window form (Pullover page): gated on the walk-up
@@ -978,12 +1068,11 @@ void StopRequestId() {
 // The walk-up's per-frame work, from PulloverTick inside the
 // active stop: the standing prompt, and the D-pad Right
 // menu open. Inert while the menu is open (the menu owns the
-// pad then — the same press navigates), during marker
-// placement (its capture owns the interaction space), and
-// during a fleet test.
+// pad then — the same press navigates), and during marker
+// placement (its capture owns the interaction space).
 void StopWalkupTick(Ped ped, bool ready) {
-    if (g_menu.open || CompShellOpen() || g_place.active ||
-        FleetTestActive()) return;
+    if (g_menu.open || CompShellOpen() || g_place.active)
+        return;
     if (!StopWalkupContext(ped, ready)) return;
     // The prompt: re-posted every frame while the context
     // holds, so it lives exactly as long as the context does
@@ -1302,6 +1391,12 @@ void PulloverTick() {
     // first-contact acquisition all live with no stop in the
     // world; mid-stop it stands down after supervision.
     ContactTick(ped, ready);
+    // The ID card's face (2026-11-15): the same every-phase
+    // placement — wants the current subject's headshot while
+    // his ID is unrequested, so the shot is ready when
+    // Request ID is pressed; stands down (and releases) with
+    // no subject. Defined with the ID card block above.
+    IdCardFaceTick();
     // The scenario machines (pullover.cpp section 15): the
     // same every-phase placement — the shoot-then-flee
     // sequence outlives its stop by design, the aim standoff
@@ -1333,7 +1428,7 @@ void PulloverTick() {
         // Idle: sticky targeting + the initiation window (LSPDFR's
         // gesture, the original's AUTO_PULLOVER). Context gates, as
         // before: on duty, the player driving, in a DLS-configured
-        // (police) vehicle, no fleet test, menu closed, LB free (LB
+        // (police) vehicle, menu closed, LB free (LB
         // chords belong to the menu) — and the siren must be
         // SOUNDING (the universal gate, 2026-11-13, his order: the
         // per-stage pullover= permission is deleted whole; the
@@ -1376,9 +1471,31 @@ void PulloverTick() {
         const bool sirenEdge = sirenNow && !s.prevSiren;
         s.prevSiren = sirenNow;
         const bool ctx = driving && g_core.onDuty &&
-                         !FleetTestActive() && !g_menu.open &&
+                         !g_menu.open &&
                          !CtrlDown(kCtrlLb) &&
                          g_dls.veh == cur && g_dls.cfg &&
+                         !CalloutEnRoute() && // pullover block
+                                              // (2026-11-15, his
+                                              // order): no stop
+                                              // starts while a
+                                              // dispatch callout
+                                              // is live and
+                                              // unarrived — the
+                                              // officer is
+                                              // driving to it.
+                                              // The block lifts
+                                              // at the arrive
+                                              // latch; a stop
+                                              // already live is
+                                              // untouched, and a
+                                              // gesture during
+                                              // the block opens
+                                              // nothing (the
+                                              // window is
+                                              // cleared below,
+                                              // and the edge
+                                              // above is
+                                              // consumed)
                          sirenNow && // the universal sounding
                                      // gate (2026-11-13, his
                                      // order): a stop starts only
@@ -1479,6 +1596,23 @@ void PulloverTick() {
     const bool drvOk = s.driver && ENTITY::DOES_ENTITY_EXIST(s.driver) &&
                        !ENTITY::IS_ENTITY_DEAD(s.driver, true);
     if (!vehOk || !drvOk) { // target lost: end + restore, marker gone
+        // SF-5 (stops audit F-3): death is not loss. drvOk
+        // folds existence and !IS_ENTITY_DEAD into one bool,
+        // so a driver killed mid-stop ended under the same
+        // ending, the same stats bucket and the same silence
+        // as a despawn — the class of mislabel the end-reason
+        // programme exists to remove. Split the trigger at
+        // this call site: a driver who EXISTS and is DEAD
+        // names his own cause in the log and the feed before
+        // the same StopEnd(kStopLost). No enum change, no EV
+        // contract change — "lost" remains the machinery's
+        // word for "the stop's subject is gone"; the log now
+        // says why.
+        if (s.driver && ENTITY::DOES_ENTITY_EXIST(s.driver) &&
+            ENTITY::IS_ENTITY_DEAD(s.driver, true)) {
+            StopLogCp("stop end cause: driver dead");
+            Notify("Driver deceased");
+        }
         StopEnd(kStopLost);
         return;
     }
@@ -1491,7 +1625,14 @@ void PulloverTick() {
     // stays in the car. Suspended while he is ordered out
     // (section 18): leaving the car is then the point, and the
     // guard must not fight the leave task or warp him back in.
-    if (!s.orderedOut && g_p2n.seatPed &&
+    // SF-6 (stops audit F-12): suspended while custody claims
+    // him, too — this was the only custody-blind release leg
+    // in the supervision pass (the scenario hook, the
+    // order-out passenger loop and the custody page all test
+    // CustodyHasEntry); one tick of seat-fight against the
+    // custody claim is the exposure it closes.
+    if (!s.orderedOut && !CustodyHasEntry(s.driver) &&
+        g_p2n.seatPed &&
         VEHICLE::GET_PED_IN_VEHICLE_SEAT(s.veh, -1, false) != s.driver &&
         g_p2n.warpPed)
         PED::SET_PED_INTO_VEHICLE(s.driver, s.veh, -1);
@@ -2147,11 +2288,15 @@ int32_t StopTicketClassify(int32_t selectedCount, int32_t filedCount) {
 // selected offence files its own case, RecFileCitation
 // re-syncs the counter from the durable count on every
 // success, and this function never increments it. In order:
-// spend the ticket -> file per offence, tallying what landed
-// -> EV_TICKET (as section 17 fired it) -> one EV_OFFENCE per
-// offence -> the feed line, reporting what actually filed ->
-// the stations.txt line with the same filed values. The
-// selection clears; the picker is spent for the stop.
+// file per offence, tallying what landed -> spend the ticket
+// ONLY if something filed (SF-3) -> EV_TICKET and one
+// EV_OFFENCE per FILED offence -> the feed line, reporting
+// what actually filed -> the stations.txt line with the same
+// filed values. On a partial filing the selection clears and
+// the picker is spent (re-issue would double-file the landed
+// offences); on a fully-refused filing nothing is spent and
+// the selection stands, so the officer can retry after
+// making docket room.
 void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
     if (!contextOk) {
         Notify(refuseLine);
@@ -2175,7 +2320,6 @@ void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
         return;
     }
     const int32_t count = StopOffenceSelectedCount();
-    SubTicketIssued() = true;
     // Records & Court: the citation also lands in the durable
     // backend — one pending court case per selected offence,
     // filed under the offence's mapped Lucianboi citation at
@@ -2186,8 +2330,20 @@ void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
     // maintains from the durable count on each success. A
     // filing can refuse (seed 0, docket or person store full);
     // the tally is how the stop learns that it did.
+    // SF-3 (stops audit F-1 + F-16): the ticket used to be
+    // spent HERE, before the loop — a fully-refused filing
+    // consumed the encounter's only citation under a feed
+    // line that honestly said "No citations filed", and the
+    // EV_OFFENCE loop below iterated the SELECTED mask, so
+    // the journal claimed offences the docket never took.
+    // PC's model cannot produce either shape: the count and
+    // the ticket action are the same act (T-4). Now the loop
+    // collects the FILED set, and everything downstream —
+    // the spend, EV_TICKET, the EV_OFFENCE loop, the spent
+    // selection — keys on what actually filed.
     int32_t filedCount = 0;
     int32_t filedTotal = 0;
+    uint32_t filedMask = 0;
     char names[kStopLogLineCap];
     int nlen = 0;
     names[0] = '\0';
@@ -2198,15 +2354,29 @@ void StopIssueTicketCore(bool contextOk, const char* refuseLine) {
             continue;
         ++filedCount;
         filedTotal += kOffences[i].fine;
+        filedMask |= (1u << i);
         if (nlen) LogCat(names, nlen, kStopLogLineCap, ";");
         LogCat(names, nlen, kStopLogLineCap, kOffences[i].logName);
     }
-    PushEvent(LxApi::EV_TICKET, int32_t(SubjectPed()),
-              SubjectPersonaSlot());
-    for (int32_t i = 0; i < kOffenceCount; ++i)
-        if (SubOffenceMask() & (1u << i))
-            PushEvent(LxApi::EV_OFFENCE, i, int32_t(SubjectPed()));
-    SubOffenceMask() = 0; // the selection is spent with the citation
+    if (filedCount > 0) {
+        SubTicketIssued() = true;
+        PushEvent(LxApi::EV_TICKET, int32_t(SubjectPed()),
+                  SubjectPersonaSlot());
+        for (int32_t i = 0; i < kOffenceCount; ++i)
+            if (filedMask & (1u << i))
+                PushEvent(LxApi::EV_OFFENCE, i,
+                          int32_t(SubjectPed()));
+        SubOffenceMask() = 0; // the selection is spent with
+                              // the citation
+    }
+    // filedCount == 0: nothing is spent, no event fires, and
+    // the selection stands — "No citations filed" (below) is
+    // now a retryable refusal, not a consumed encounter. All
+    // three ticketIssued readers (the issue guard, the toggle
+    // guard, the row label) behave identically or better
+    // under this gate (TS-P4 V-9). The seam is shared
+    // stop/contact, so the contact ticket's identical shape
+    // is fixed by the same pass.
     StrBuf m;
     switch (StopTicketClassify(count, filedCount)) {
         case kStopTicketAll:
@@ -2303,7 +2473,7 @@ void StopIssueTicketPed() {
 // The zone: stop Stopped, officer on foot within section 18's
 // gate distance of the STOP VEHICLE. The plain openers consult
 // the proximity half directly (their own early-outs already
-// exclude placement and fleet tests); the full context adds
+// exclude placement); the full context adds
 // those exclusions for the prompt and the combo.
 bool StopNearStopCar(Ped ped, bool ready) {
     Pullover& s = g_stop;
@@ -2317,7 +2487,7 @@ bool StopNearStopCar(Ped ped, bool ready) {
     return StopDist2D(pp, vp) <= kPedRange;
 }
 bool StopSearchContext(Ped ped, bool ready) {
-    if (g_place.active || FleetTestActive()) return false;
+    if (g_place.active) return false;
     return StopNearStopCar(ped, ready);
 }
 // DoorLock's arm-window yield: an armed press is a claimed
@@ -2442,7 +2612,7 @@ bool VehiclePageAvailable() {
     if (!g_vehBind.veh) return false;
     if (VehBindCoupled()) return StopSearchContext(ped, ready);
     if (!g_core.onDuty) return false;
-    if (g_place.active || FleetTestActive()) return false;
+    if (g_place.active) return false;
     return VehBindNear(ped, ready);
 }
 
@@ -3602,8 +3772,7 @@ void StopComboSuppressMelee() {
     PAD::DISABLE_CONTROL_ACTION(2, kCtrlMeleeAttack2, true);
 }
 void StopVehicleTick(Ped ped, bool ready) {
-    if (g_menu.open || CompShellOpen() || g_place.active ||
-        FleetTestActive()) {
+    if (g_menu.open || CompShellOpen() || g_place.active) {
         g_stopRightArmAt = 0;
         g_stopRightArmSolo = false;
         g_stopRightArmVeh = 0;
@@ -3743,7 +3912,7 @@ Vehicle StopVehicleCandidate(Ped ped) {
 bool StopVehicleSoloContext(Ped ped, bool ready, Vehicle& out) {
     out = 0;
     if (!ready || !g_core.onDuty) return false;
-    if (g_place.active || FleetTestActive()) return false;
+    if (g_place.active) return false;
     ProbePhase2Natives();
     if (!g_p2n.inAnyVeh) return false;
     if (PED::IS_PED_IN_ANY_VEHICLE(ped, false)) return false;
@@ -3768,8 +3937,7 @@ void StopVehicleSoloTick(Ped ped, bool ready) {
         g_vehBind.plate[0] = '\0';
         g_vehBind.memSlot = -1;
     }
-    if (g_menu.open || CompShellOpen() || g_place.active ||
-        FleetTestActive()) {
+    if (g_menu.open || CompShellOpen() || g_place.active) {
         if (g_stopRightArmSolo) {
             g_stopRightArmAt = 0;
             g_stopRightArmSolo = false;
@@ -3827,8 +3995,8 @@ void StopVehicleSoloTick(Ped ped, bool ready) {
     g_stopRightArmSolo = true;
 }
 void StopPedTick(Ped ped, bool ready) {
-    if (g_menu.open || CompShellOpen() || g_place.active ||
-        FleetTestActive()) return;
+    if (g_menu.open || CompShellOpen() || g_place.active)
+        return;
     // The opener fires on the standing context OR the
     // seated-custody context (the driver placed in the patrol
     // car: the page opens so its Custody row can be reached —

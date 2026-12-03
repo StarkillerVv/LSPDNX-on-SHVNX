@@ -13,10 +13,6 @@ struct DlsPickStore;
 constexpr int32_t kDlsMaxSeqItems = 24;
 constexpr int32_t kDlsMaxLights = 20;
 constexpr int32_t kDlsStepMs = 30; // 32 steps x 30 ms = 960 ms loop
-constexpr int32_t kDlsFleetTestRow = 2; // DLS-section row of the
-                       // fleet test (Phase 4: Stage 0, Vehicle 1,
-                       // Fleet Test 2, DLS switch 3 — the Config row
-                       // died with the config tiers)
 
 struct DlsFleetModel {
     const char* name;
@@ -322,6 +318,15 @@ bool DlsEnabled();
 // yield-masked EFFECTIVE state here instead).
 bool DlsSirenGateState(Vehicle veh, bool nativeOn,
                        bool nativeAudioOn);
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): DLS draws no panel, but the siren state is
+// the frame's context (the October CR-03 firings correlated
+// with DLS stage 3). stageOut = the staged instance's
+// current stage (kDlsStageOff = -1 when off); the return is
+// whether the siren is sounding on the staged vehicle.
+// Read-only: one native read, the same read DlsSirenTick
+// makes every tick.
+bool DlsCensusState(int32_t& stageOut);
 void BuildEmbeddedDls(const DlsFleetModel& fm, DlsCfg& out);
 // Phase 4 siren legs: resolve a stage's (mute, yield)
 // demand. The mute demand comes from the mute= leg over the
@@ -359,20 +364,61 @@ DlsSirenPlan DlsSirenStep(int32_t mutePin, int32_t yieldPin,
                           bool muteNativeOk, bool yieldNativeOk,
                           bool declaredFormat, bool actAsIfOwed);
 // ELS-way tone selection (2026-11-09, probe verdict HOLD-OK +
-// his ear confirmation): LSPDNX plays NO sound and never mutes
-// the game's voice — it works the game's own siren state
-// machine through its real inputs (the audio entity's
-// player-horn bit + the vehicle's sequential-press counter),
-// and the game plays every tone from the car's own siren set
-// (the Sapphire pack's sets included). Three tones only —
-// the 5-step ladder stays dead. Wail is the rest state; Yelp
-// and Priority are bursts that auto-revert to Wail.
+// his ear confirmation; 5-tone ladder 2026-11-15, hardware
+// verdict "Good it works" on the subsdk6 chat's 4086a663):
+// LSPDNX plays NO sound and never mutes the game's voice —
+// it works the game's own siren state machine through its
+// real inputs (the audio entity's player-horn bit + the
+// vehicle's sequential-press counter), and the game plays
+// every tone from the car's own siren set (the Sapphire
+// pack's sets included). Five tones: Wail -> Wail 2 ->
+// Yelp -> Yelp 2 -> Priority -> Wail. Wail and Wail 2 are
+// rest tones (they stay until the next tap); Yelp and
+// Yelp 2 are ~8 s bursts and Priority ~4 s, all
+// auto-reverting to Wail.
+//   The stock FAST mux (UpdateSiren, vehicleaudioentity.cpp
+//   FAST case + binary main+0x21C0C8) has exactly TWO
+//   children: counter 1 -> the FAST entry (SIREN_2, Wail B),
+//   counter 0 or anything else -> the WARNING entry
+//   (POLICE_WARNING, Priority). The yelps ride the FAST
+//   child by RE-POINTING the set's FAST slot in memory
+//   (module-v89's walk, CORRECTED 2026-11-15 — the
+//   unpacked-only read was the cycle failure): the
+//   SoundSet at ent+0xB0 holds Sounds[] entries { Name
+//   u32, Sound u32 }; the set is stored PACKED (the REL
+//   blob layout: numSounds +5, Sounds[] +9), so the
+//   resolve reads both the packed and the unpacked
+//   counts and lets 9/11 decide (module-v893's shape).
+//   Yelp writes the set's own EXTRA1 value into the
+//   FAST slot, Yelp 2 the EXTRA2 value (HORN_FAST /
+//   HORN_SLOW on a v3.4 RPF, which has no EXTRA items),
+//   before the FAST loop is created, and the slot is
+//   restored to its loaded value on every final release.
+//   The playing loop resolved its sound at creation, so
+//   a write while a loop plays is safe. The set metadata
+//   is per set-name (shared across same-model cars), so
+//   a re-point is visible to any car on that set until
+//   restored — bounded by restore-on-release.
+//   CORRECTION (2026-11-15): the dls.h:418 comment that
+//   read "Yelp 2, Yelp B 3" as press-counter values was
+//   WRONG — transcribed from the .text-patch stub design
+//   (counters 2/3 -> HORN_FAST/HORN_SLOW hashes), which is
+//   DEAD for this title. The stock mux sends counters 2/3
+//   to the WARNING child. The true counters are 1/1/1/0
+//   (Wail B / Yelp / Yelp B / Priority); the re-point, not
+//   the counter, is what distinguishes the three FAST-child
+//   tones. The two tables (step entry counters + hold pick)
+//   are pinned to agree by the host suite.
 constexpr int32_t kDlsToneWail = 0;
-constexpr int32_t kDlsToneYelp = 1;
-constexpr int32_t kDlsTonePriority = 2;
-// Burst durations (data, his logical-use model): Yelp ~8 s,
-// Priority ~4 s, both reverting to Wail on the game clock.
+constexpr int32_t kDlsToneWail2 = 1;
+constexpr int32_t kDlsToneYelp = 2;
+constexpr int32_t kDlsToneYelp2 = 3;
+constexpr int32_t kDlsTonePriority = 4;
+// Burst durations (data, his logical-use model): Yelp and
+// Yelp 2 ~8 s, Priority ~4 s, all reverting to Wail on the
+// game clock. Wail 2 has no deadline (rest tone).
 constexpr int32_t kDlsToneYelpMs = 8000;
+constexpr int32_t kDlsToneYelp2Ms = 8000;
 constexpr int32_t kDlsTonePriorityMs = 4000;
 // The selection step's events. There is deliberately NO stage
 // event: the selection persists across DLS stage changes
@@ -389,22 +435,102 @@ struct DlsTonePlan {
     bool release = false;        // end the live burst: clear
                                  // the horn bit once and write
                                  // the counter back to 0
+    bool noDeadline = false;     // entry without a deadline:
+                                 // a rest tone (Wail 2) — the
+                                 // burst asserts until the next
+                                 // tap or reset, never expires
     int32_t counter = 0;         // press-counter value for
-                                 // enterBurst (1 = the FAST /
-                                 // yelp child, 0 = the WARNING
-                                 // / priority child — the child
+                                 // enterBurst (1 = the FAST
+                                 // child, 0 = the WARNING /
+                                 // priority child — the child
                                  // is picked at FAST loop
                                  // creation, so a burst entered
                                  // over a playing FAST loop
                                  // must release and re-enter)
     int32_t burstMs = 0;         // deadline for enterBurst
+                                 // (0 when noDeadline)
 };
 // The selection step (pure): current tone + event -> the new
 // tone and the surface action the shell owes. Tap cycles
-// Wail -> Yelp -> Priority -> Wail; expiry and reset both
-// land on Wail (expiry from Wail is a no-op); any other event
-// value is no event at all — the selection persists.
+// Wail -> Wail 2 -> Yelp -> Yelp 2 -> Priority -> Wail;
+// expiry and reset both land on Wail (expiry from a rest
+// tone is a no-op); any other event value is no event at
+// all — the selection persists.
 DlsTonePlan DlsToneStep(int32_t tone, int32_t ev);
+// The L3 hold's tone (pure; his order, 2026-11-15: the
+// hold sounds the CONTRAST tone for the current selection,
+// never the selection itself — Yelp, unless the selection
+// is already a yelp, when it sounds Priority): Wail ->
+// Yelp, Wail 2 -> Yelp, Yelp -> Priority, Yelp 2 ->
+// Priority, Priority -> Yelp. Any out-of-range selection
+// holds Yelp. The hold tone is what the hold's counter +
+// set re-point are written for (DlsToneCounterForTone /
+// DlsToneFastValue over the hold tone), and the release
+// edge resets the selection to Wail through the existing
+// path — the hold never moves the selection. The host
+// battery pins this table and its agreement with the
+// step's entry counters and the re-point values.
+int32_t DlsToneHoldTone(int32_t tone);
+// The horn-hold pick for a tone (pure): the press-counter
+// value a FAST loop created during the hold is born on.
+// The three FAST-child tones all hold 1 — Wail 2, Yelp
+// and Yelp 2 are distinguished by the set re-point, not
+// the counter (see the header note above) — and Priority
+// holds 0. Wail holds the stock FAST pick (1), the vanilla
+// first-press horn, which IS the Wail 2 sound. The hold
+// passes its HOLD tone through this table (see
+// DlsToneHoldTone above), never the current selection —
+// the 2026-11-14 "sounds at the current tone" order is
+// superseded by the 2026-11-15 contrast order. The host
+// battery pins this table agrees with the step's entry
+// counters, so the hold can never drift from the cycle.
+uint8_t DlsToneCounterForTone(int32_t tone);
+// The L3 hold arm delay (pure; his order, 2026-11-15):
+// the hold arms only once the press has lasted
+// kDlsToneHoldArmMs — the game's own vanilla tap window
+// (HistoryPressed(500), dev_ng/rage/base/src/input/
+// mapper.h:349). The game's release handler fires the
+// siren toggle only when the press edge is inside that
+// window, so a press released before the delay is a pure
+// vanilla tap and the hold never arms — no hold tone, no
+// re-entry, no pending entry left behind; a press held
+// past it releases outside the window, so the toggle
+// cannot fire on the release. The hold tone therefore
+// starts ~500 ms after the press — that delay is the
+// accepted trade-off, not a defect. The host battery
+// pins the boundary (499 no, 500 yes) and that an
+// already-armed press never re-arms.
+constexpr int32_t kDlsToneHoldArmMs = 500;
+bool DlsToneHoldArmStep(int32_t heldMs, bool armed);
+// The FAST-slot value a tone needs (pure; the 5-tone
+// re-point, 2026-11-15 — mirrors the hardware-proven
+// module walk's ToneFastValue): Wail 2 restores the loaded
+// value, Yelp / Yelp 2 copy the set's own EXTRA1 / EXTRA2
+// values in (HORN_FAST / HORN_SLOW on a v3.4 RPF, resolved
+// at target time by the shell); Wail and Priority need no
+// write and return kDlsToneFastNoWrite. The values are the
+// shell's resolved copies, never hardcoded hashes — the
+// names (FAST / EXTRA1 / EXTRA2) are the set's own item
+// names from the game source.
+constexpr uint32_t kDlsToneFastNoWrite = 0xFFFFFFFFu;
+uint32_t DlsToneFastValue(int32_t tone, uint32_t origFast,
+                         uint32_t yelp, uint32_t yelpB);
+// The siren-off / runtime-stand-down reset gate (pure;
+// 2026-11-15, the siren-off double-honk): the per-tick
+// release in the siren-off and stand-down paths fires only
+// when the mod owns live tone state AND the physical horn
+// is not held. Otherwise the release would stomp the
+// game's own horn bit on every tick while the player honks
+// with the siren off — the bit clear makes UpdateSiren's
+// OFF case kill the police horn sound (it lives in
+// m_SirenLoop), and the input layer re-creates it the next
+// frame, so the horn restarts over and over. Live = the
+// selection is not Wail, or a burst is asserting, or an
+// entry is pending (a counter hold implies asserting; a
+// re-entry wait implies pending). A skipped reset is not
+// lost state: the burst self-cleans on the release edge
+// (the deferred expiry fires) or on the next live tick.
+bool DlsToneOffResetStep(bool live, bool hornHeld);
 // The muted tap (pure; his request, 2026-11-10): while the
 // MANUAL mute is on, a D-pad Down tap is not a cycle step
 // at all — it unmutes, and the selection resets to Wail.
@@ -418,6 +544,33 @@ struct DlsMuteTapPlan {
     int32_t tone = kDlsToneWail; // selection after the tap
 };
 DlsMuteTapPlan DlsMuteTapStep(bool muted, int32_t tone);
+// The effective mute (pure): the tri-state resolution the
+// siren runtime's own state line prints as muted= — a
+// stage's mute= pin, while it holds the car, governs over
+// the manual latent in BOTH directions (a forced-on pin
+// mutes under a live latent-off; a forced-off pin unmutes
+// under a live latent-on); unpinned, the manual latent is
+// the mute. The tone tick reads its mute from this one
+// resolution, never from the latent alone.
+bool DlsToneMutedEff(bool mutePinned, bool muteValue,
+                     bool manualMuted);
+// The tone mute gate (pure; his report, 2026-11-16 — a
+// non-Wail tone sounded through both mute paths): while
+// the effective mute is on, any live tone state is
+// cancelled — the shell performs the full release and the
+// selection lands on Wail, silent. Live is the tick's own
+// definition (the one the siren-off gate uses): the
+// selection is not Wail, or a burst is asserting, or an
+// entry is pending. Unmuted, or muted with nothing live,
+// the gate has no opinion and the tick runs exactly as
+// before. The mute flag alone could never do this: the
+// game's FAST case never reads it (see DlsToneTick).
+struct DlsToneMutePlan {
+    bool cancel = false; // release the live tone state;
+                         // the selection lands on Wail
+};
+DlsToneMutePlan DlsToneMuteStep(bool mutedEff, int32_t tone,
+                                bool asserting, bool pending);
 // The burst re-entry wait (pure; the 2026-11-09 re-entry
 // fix). The FAST loop's child is picked at loop CREATION
 // only, so a burst-to-burst step must let the playing loop

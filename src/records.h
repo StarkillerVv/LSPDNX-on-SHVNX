@@ -14,11 +14,45 @@ struct PersonsStore;
 struct DocketStore;
 
 constexpr uint32_t kStoreTagCp = 0x4C585034u;       // LXP4
-constexpr int32_t kRecPersonCap = 40;
+constexpr int32_t kRecPersonCap = 360;
 constexpr int32_t kVehRecCap = 24;
-constexpr int32_t kRecCaseCap = 48;
-constexpr uint32_t kStoreTagPersons = 0x4C585037u;  // LXP7
-constexpr uint32_t kStoreTagDocket = 0x4C585038u;   // LXP8
+constexpr int32_t kRecCaseCap = 432;
+// RECCAP (2026-11-16, his order — persons 40 -> 360, cases
+// scaling at the same 1.2 ratio, 48 -> 432): the SDK's
+// SavedSettings record caps at 256 words, so each durable
+// store is now ONE logical word array carried by
+// kRecStoreChunks journaled chunk records (chunk i holds
+// words [i*256, i*256+256); see PersonsStore / DocketStore
+// in core.h). Chunk tags are base + chunk index, the chunk
+// files are persons<i>-a/b.bin / docket<i>-a/b.bin, and the
+// chunk schema is 2 — a pre-RECCAP LXP7/LXP8 record (old
+// tag, old filenames, schema 1) is never opened by the new
+// build, so a surviving old file is ignored whole rather
+// than misread. Saves are NOT carried over (his order: he
+// wipes every save for this build).
+constexpr uint32_t kStoreTagPersonsBase = 0x4C585060u;
+constexpr uint32_t kStoreTagDocketBase = 0x4C585070u;
+constexpr int32_t kRecStoreChunks = 9;
+constexpr int32_t kRecPersonWords = 2304;  // kRecStoreChunks * 256
+// CFIX-SCHED (2026-11-16): the docket chain grew — a case
+// record is 6 words now (the publish stamp needed its own
+// word), so 432 cases no longer fit 9 chunks. The docket
+// carries its own chain: 11 chunks, tags
+// kStoreTagDocketBase + 0..10 (0x70..0x7A), files
+// docket0..10-a/b.bin. The persons chain is untouched. A
+// pre-SCHED docket (9 chunks, layout V2) does not assemble
+// under the new chain and its marker is refused besides —
+// the docket restarts empty on this build, the RECCAP
+// precedent (his wipe order); persons are NOT affected.
+constexpr int32_t kRecCaseChunks = 11;
+constexpr int32_t kRecCaseWords = 2816;    // kRecCaseChunks * 256
+// The seal words at the tail of each logical array:
+// w[words-3] = the layout marker, w[words-2] = the CRC32 of
+// w[0 .. words-2) (Pack writes both, Unpack verifies both —
+// a torn or mixed chunk assembly never decodes), and for
+// persons w[words-1] = the play clock.
+constexpr uint32_t kPersonsLayoutV3 = 0x4C58B810u;
+constexpr uint32_t kDocketLayoutV3 = 0x4C58B812u;
 
 void RecOverlayPersona(PersonaRec& p);      // generation-time overlay
 void RecMirrorStops(const PersonaRec& p);   // timesStopped sync
@@ -72,9 +106,18 @@ struct RecPerson {
     int32_t arrests = 0;      // bookings written by Custody
                               // (CUSTODY.md): packed into the
                               // spare byte of word 1 (bits 16-23),
-                              // so the LXP7 layout and store
+                              // so the persons layout and store
                               // version are unchanged — records
                               // saved before Custody read 0
+    // CF-3 (custody audit CC-F3): a booking landed while no
+    // charge case existed, so Decision 1's gate did not count
+    // the arrest — the count is OWED. The first later charge
+    // filing (RecFileCharge) performs the deferred arrests + 1
+    // and clears the marker. Packed into bit 24 of the same
+    // word 1 (the byte above arrests was spare), so the layout
+    // and store version are again unchanged — records saved
+    // before this fix read 0 (nothing owed).
+    int32_t bookedUncounted = 0;
     uint32_t touch = 0;       // LRU clock (session-sequenced)
     bool used = false;
 };
@@ -86,6 +129,8 @@ struct CompNatives {
          unregHs = false;
     bool drawSprite = false, reqTxd = false, hasTxd = false,
          freeTxd = false;
+    bool utcTime = false; // CFIX-SCHED: GET_UTC_TIME (the
+                          // wall clock for court publication)
 };
 
 struct VehRec {
@@ -149,6 +194,36 @@ struct RecCase {
                               // 4 guilty - probation, 5 guilty - jail
     int32_t jail = 0;         // months imposed; kRecLifeJail = life
     int32_t susp = 0;         // suspension months imposed
+    // CF-10 (custody audit CC-F12, identity half): the filed
+    // stamp — the play-clock second (g_playClockSec) at
+    // which RecCaseAdd filed this case, the one funnel every
+    // filing passes. LSPDFR+'s identity is a composite that
+    // includes the filing timestamp; this is the same axis
+    // in the tree's own time unit: two filings of the same
+    // charge are distinguishable AS filings, and the court
+    // list shows the age beside the name/charge/fine.
+    // Packed into the spare bits of the state word (state
+    // needs 3 bits), so the docket layout and version are
+    // unchanged — cases saved before this fix read 0
+    // (unstamped) and show no age. 0 is also a genuine
+    // stamp's neighbour (filed in the first play second);
+    // the label treats 0 as unstamped.
+    uint32_t filedAt = 0;
+    // CFIX-SCHED (his ruling 2026-11-16: adopt PC
+    // scheduling): the publication stamp — an ABSOLUTE
+    // wall-clock time (epoch seconds, UTC) authored at
+    // filing: citations publish 2–9 minutes after filing,
+    // charges 1–3 days (LSPDFR+'s windows, CC-P4 C-5). The
+    // publish poll (PlayClockTick) processes the case when
+    // wall time passes the stamp. Because the stamp is
+    // absolute and durable, closing the game neither loses
+    // nor stalls a verdict: on the next boot, any case whose
+    // time came up while the game was closed is already due
+    // and publishes at the first poll. 0 = unscheduled
+    // (wall time was unavailable at filing; the poll stamps
+    // it when wall time appears, and the court press —
+    // PC's force-hearing — can always process it manually).
+    uint32_t publishAt = 0;
     bool used = false;
 };
 
@@ -156,10 +231,26 @@ extern RecPerson g_recPersons[kRecPersonCap];
 extern RecCase g_recCases[kRecCaseCap];
 extern RecLogState g_recLog;
 extern uint32_t g_recTouchClock;
-void RecPersonsPack(const RecPerson* arr, int32_t count, uint32_t (&w)[256]);
-int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr, int32_t cap);
-void RecCasesPack(const RecCase* arr, int32_t count, uint32_t (&w)[256]);
-int32_t RecCasesUnpack(const uint32_t (&w)[256], RecCase* arr, int32_t cap);
+// Store scratch (single script thread; store Load/Save and
+// the boot self-tests never nest): the chunk-assembly word
+// array both stores pack into / unpack from, and the
+// compaction arrays the Saves pack from. Globals, not stack
+// — at the RECCAP caps these are ~9-16 KB each.
+extern uint32_t g_recStoreWords[kRecPersonWords];
+// CFIX-SCHED: the docket's own assembly array — the two
+// stores' logical arrays differ in size from this build on,
+// so they can no longer share one scratch buffer.
+extern uint32_t g_recCaseStoreWords[kRecCaseWords];
+extern RecPerson g_recPackTmp[kRecPersonCap];
+extern RecCase g_recCaseTmp[kRecCaseCap];
+void RecPersonsPack(const RecPerson* arr, int32_t count,
+                    uint32_t (&w)[kRecPersonWords]);
+int32_t RecPersonsUnpack(const uint32_t (&w)[kRecPersonWords],
+                         RecPerson* arr, int32_t cap);
+void RecCasesPack(const RecCase* arr, int32_t count,
+                  uint32_t (&w)[kRecCaseWords]);
+int32_t RecCasesUnpack(const uint32_t (&w)[kRecCaseWords],
+                       RecCase* arr, int32_t cap);
 
 extern CpStore* g_cpStore;
 extern VehRec g_vehRecs[kVehRecCap];
@@ -172,13 +263,28 @@ int32_t RecFind(uint32_t seed);
 // The play clock (Decision 2): accumulated seconds of actual
 // play, advanced by PlayClockTick from the game timer (which
 // freezes in pause/loading, so only played time counts),
-// persisted inside the LXP7 persons words (w[255], layout v2)
-// and saved with every persons save plus a 60 s cadence save
-// from the tick itself. 1 suspension month = 600 played
-// seconds (10 minutes), his conversion.
+// persisted inside the persons store words
+// (w[kRecPersonWords-1], layout v3) and saved with every
+// persons save plus a 60 s cadence save from the tick
+// itself. 1 suspension month = 600 played seconds
+// (10 minutes), his conversion.
 constexpr uint32_t kSuspMonthPlaySec = 600;
 extern uint32_t g_playClockSec;
 void PlayClockTick();
+// CFIX-SCHED: the wall clock (epoch seconds, UTC) read from
+// the game's own GET_UTC_TIME native (dev_ng
+// commands_clock.sch:133, hash 0x735e0c24346de543 — probed
+// before use, like every native in the tree). 0 when the
+// native is unavailable or its fields do not validate.
+// This clock serves COURT PUBLICATION ONLY — licence
+// expiry stays on the play clock above, exactly as built
+// (his scope note, 2026-11-16: do not harmonize the two).
+uint32_t RecWallNowSec();
+// CFIX-SCHED: the publication poll — processes every
+// pending case whose publish stamp has come up, and stamps
+// unscheduled pending cases when wall time is available.
+// Runs once per accumulated play second from PlayClockTick.
+void CourtPublishPoll();
 // Licence-consequence expiry (Decision 2): the pure decision
 // and its applying forms. RecSuspExpiredAt is the read-time
 // evaluation every licence read path shares — a record whose

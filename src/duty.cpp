@@ -1240,6 +1240,37 @@ void StopLogCp(const char* line) {
     LogCat(out, len, cap, line);
     g_stationLogDirty = true;
 }
+// Callout event log: the callout lines' own ring, the
+// StopLog pattern above on a separate array. The shared
+// 32-line Pullover ring evicted a whole scene's
+// accept/build/arrive lines under one chase's
+// pursuit/backup chatter (stations_14_ttws.txt, 2026-11-15:
+// the Aggressive Driver scene's start lines were gone by
+// the time its code4 line printed), so a manager session's
+// per-start lines were unreadable by the end. Every callout
+// line — CalloutLog, built, arrive, spot, blip, choreo,
+// plus the manager refusal / spot-fail lines — writes here
+// instead, and SaveStationLog prints it as its own
+// "Callout events" section right after the Pullover
+// section, ahead of the DLS runtime flood. 24 lines holds
+// about four full callout lifecycles (start, accepted,
+// spot, built, arrive, end); the 4096-byte composition
+// buffer caps the section's printed size, so a larger ring
+// would only truncate its own newest lines.
+constexpr int32_t kCalloutLogEntries = 24;
+char g_calloutLogRing[kCalloutLogEntries][kStopLogLineCap] = {};
+int32_t g_calloutLogHead = 0;  // next write slot
+int32_t g_calloutLogCount = 0; // lines written, capped at kCalloutLogEntries
+void CalloutLogCp(const char* line) {
+    char* out = g_calloutLogRing[g_calloutLogHead];
+    g_calloutLogHead = (g_calloutLogHead + 1) % kCalloutLogEntries;
+    if (g_calloutLogCount < kCalloutLogEntries) ++g_calloutLogCount;
+    int len = 0;
+    const int cap = kStopLogLineCap;
+    out[0] = '\0';
+    LogCat(out, len, cap, line);
+    g_stationLogDirty = true;
+}
 // The citation, in the stop-log family style: target, the
 // driver's citation count after it, and — with section 19's
 // offence citation — the offence count, the fine total and the
@@ -1376,6 +1407,23 @@ void LogStops(char* buf, int& len, int cap) {
     }
 }
 
+void LogCalloutEvents(char* buf, int& len, int cap) {
+    LogCat(buf, len, cap, "Callout events:\n");
+    if (g_calloutLogCount == 0) {
+        LogCat(buf, len, cap, "  (none yet)\n");
+        return;
+    }
+    const int32_t start =
+        (g_calloutLogHead + kCalloutLogEntries - g_calloutLogCount) %
+        kCalloutLogEntries;
+    for (int32_t i = 0; i < g_calloutLogCount; ++i) {
+        LogCat(buf, len, cap, "  ");
+        LogCat(buf, len, cap,
+               g_calloutLogRing[(start + i) % kCalloutLogEntries]);
+        LogCat(buf, len, cap, "\n");
+    }
+}
+
 void LogDlsScan(char* buf, int& len, int cap) {
     const DlsScanLog& L = g_dlsScanLog;
     LogCat(buf, len, cap, "DLS table: scan=");
@@ -1396,6 +1444,17 @@ void LogDlsScan(char* buf, int& len, int cap) {
     LogCat(buf, len, cap, " rej=");
     LogNum(buf, len, cap, L.rejects);
     LogCat(buf, len, cap, "\n");
+    // Bind rows (the render-binding fix's receipt): persistent
+    // per-id rows, reprinted on every stations write once
+    // recorded.
+    if (DlsBindLogCount() > 0) {
+        LogCat(buf, len, cap, "DLS bind:\n");
+        for (int32_t i = 0; i < DlsBindLogCount(); ++i) {
+            LogCat(buf, len, cap, "  ");
+            LogCat(buf, len, cap, DlsBindLogLine(i));
+            LogCat(buf, len, cap, "\n");
+        }
+    }
     const DlsStageLog& S = g_dlsStageLog;
     LogCat(buf, len, cap, "DLS stage: ");
     if (!S.valid) {
@@ -1608,6 +1667,17 @@ void SaveStationLog() {
            : g_mrpdDoors.stage == 0 ? "pending"
                                     : "unlocked");
     LogCat(buf, len, cap, "\n");
+    // Crash bisect probe, text-only stage (fourth
+    // render-thread crash, 2026-11-15): one-time build
+    // marker — the live dispatch box AND the pursuit panel
+    // draw TEXT ONLY in this build (no background rect),
+    // and since the merged display (2026-11-15, his order)
+    // the two draw as ONE merged block when both are live,
+    // so a crash/no-crash session is unambiguously
+    // attributable to THIS build, not to 7ee9e86e (the two
+    // panels text-only but still stacked as two blocks).
+    LogCat(buf, len, cap,
+           "live box + pursuit merged text-only (bisect probe)\n");
     if (g_stNatives.probed) {
         const StationNatives& n = g_stNatives;
         if (!n.requestIpl || !n.removeIpl || !n.isIplActive ||
@@ -1640,6 +1710,7 @@ void SaveStationLog() {
     LogBlips(buf, len, cap);
     LogDoors(buf, len, cap);
     LogStops(buf, len, cap);
+    LogCalloutEvents(buf, len, cap);
     LogDlsScan(buf, len, cap);
     LogDlsRt(buf, len, cap);
     // Traffic Manager (state published into g_tmLog by the TM
@@ -1750,6 +1821,8 @@ void SaveStationLog() {
     LogNum(buf, len, cap, g_pursuitLog.lost);
     LogCat(buf, len, cap, " wrecked ");
     LogNum(buf, len, cap, g_pursuitLog.wrecked);
+    LogCat(buf, len, cap, " dead ");
+    LogNum(buf, len, cap, g_pursuitLog.dead);
     LogCat(buf, len, cap, " pits ");
     LogNum(buf, len, cap, g_pursuitLog.pits);
     LogCat(buf, len, cap, " pitfx ");
@@ -2607,8 +2680,12 @@ constexpr float kDutyMarkerScaleZ = 3.6f;
 // ----- duty-flow / scene natives (probed lazily) ------------------------------
 struct DutyNat {
     bool probed = false;
-    // help text + marker (shared hashes with the stop section's)
-    uint64_t helpBegin = 0, helpEnd = 0, drawMarker = 0;
+    // marker (shared hash with the stop section's). The
+    // help-text pair (BEGIN/END_TEXT_COMMAND_DISPLAY_HELP)
+    // is GONE (2026-11-15, helptext inventory D2): the
+    // game's own help bar is dead — zero call sites — and
+    // the flags those probes wrote were never read anywhere.
+    uint64_t drawMarker = 0;
     // scripted camera (the locker's LSPDFR rig: set once at
     // open — FOV / coord / fixed rotation / one shake; the
     // offset probe composes the position in the ped's frame)
@@ -2639,8 +2716,6 @@ void ProbeDutyNatives() {
     auto probe = [](uint64_t hash) {
         return nativeIsAvailable(hash) ? hash : uint64_t{0};
     };
-    g_dutyNat.helpBegin = probe(0xa83426f7ceded182ull);
-    g_dutyNat.helpEnd = probe(0x89b545a74f93b1ddull);
     g_dutyNat.drawMarker = probe(0x578727d52eacada6ull);
     g_dutyNat.createCam = probe(0xb93a4265cb0f5b1full);
     g_dutyNat.destroyCam = probe(0x588ddcb644c6486aull);
@@ -2744,6 +2819,10 @@ struct LockerState {
     uint32_t shownModel = 0;
     uint32_t stageModel = 0; // model whose load we await (0 idle)
     int32_t stageDeadline = 0;
+    bool openLanded = false; // the open's default-cop landing
+                             // has completed (the open landing
+                             // settles unconditionally — see
+                             // LockerSceneTick)
     int32_t restoreStage = 0; // 1 = awaiting the civilian model
     int32_t lostAt = 0;
 } g_locker;
@@ -2796,22 +2875,6 @@ int32_t LockerInventoryIdx() {
         return r;
     }
     return g_locker.invSel;
-}
-uint32_t LockerWantModel() {
-    // The restored uniform selection outranks everything: a
-    // picked uniform IS the model (the original's semantics).
-    if (g_charLook.uniform >= 0)
-        return kUniforms[g_charLook.uniform].model;
-    // Outfit = Default: the Inventory pick's own loadout ped —
-    // the shipped loadout channel, the same resolution
-    // BeginDutyOn applies to the duty model when no uniform
-    // overrides it (a sane cop model by construction: every
-    // loadout's first ped is its agency's duty ped).
-    int32_t ag = 0, li = 0;
-    if (!LockerInvAt(LockerInventoryIdx(), ag, li))
-        return 0x705E61F2u;
-    const LoadoutDef& lo = kAgencyLoadouts[ag].items[li];
-    return lo.pedCount > 0 ? lo.peds[0].model : 0x705E61F2u;
 }
 void LockerRollRandom() {
     const int32_t total = LockerInvTotal();
@@ -3110,24 +3173,66 @@ void LockerFaceCamera(Ped ped) {
         ENTITY::SET_ENTITY_HEADING(
             ped, LockerWrapDeg(LockerAtan2(dx, dy) * 57.2957795f));
 }
+// The default police guy (2026-11-15, StarkillerVv's order):
+// opening the locker shows the default cop, never the story
+// character, never freemode. Default agency LSPD, male —
+// resolved through the tree's own creator map, not a literal
+// hash: kCharMap[0][0] is the LSPD male uniform index.
+// S_M_Y_COP_01 (0x5E3DA4A4 — the self-test pins it at
+// kWantModels[0]).
+uint32_t LockerDefaultCopModel() {
+    return kUniforms[kCharMap[0][0]].model;
+}
+// The PREVIEW model (LockerPreviewSync / the landing block):
+// the selected uniform's model, or the default cop for
+// Default. The duty model differs on Default: Confirm sets
+// presetModel to the uniform's model, or 0 — and 0 means the
+// Inventory pick's loadout ped (a picked uniform IS the
+// model, the original's semantics). A loadout ped is never
+// a preview model, though — the loadout tables carry
+// freemode peds by construction, and staging one would put
+// freemode back in the locker (2026-11-15). Uniform models
+// are cop NPC models, so they are safe to stage.
+uint32_t LockerPreviewModel() {
+    if (g_charLook.uniform >= 0)
+        return kUniforms[g_charLook.uniform].model;
+    return LockerDefaultCopModel();
+}
 void LockerPreviewSync(Ped ped) {
-    const uint32_t want = LockerWantModel();
+    const uint32_t want = LockerPreviewModel();
     if (want == g_locker.shownModel) {
-        // Same ped, new selection (an outfit/inventory hop within
-        // one model): re-dress to the model's default variation
-        // so the look is the selection's, not a leftover, then
-        // layer the uniform look back on top (the restored
-        // selection previews live, like every other row).
+        // Same model, new selection (a slider nudge, an
+        // inventory hop, or the Default return): re-dress to
+        // the model's default variation so the look is the
+        // selection's, not a leftover, then layer the uniform
+        // look back on top (the restored selection previews
+        // live, like every other row).
         PED::SET_PED_DEFAULT_COMPONENT_VARIATION(ped);
         ApplyCharLook(ped);
         g_locker.previewDirty = false;
         return;
     }
-    if (g_locker.stageModel != want) {
-        STREAMING::REQUEST_MODEL(want);
+    // A uniform IS a model — kUniforms carries no component
+    // data, the model is the outfit — so the selected outfit
+    // can only show by swapping the preview ped to it. Stage
+    // the swap through the shipped landing block in
+    // LockerSceneTick: the same machinery the open uses for
+    // the default cop (REQUEST_MODEL + 5 s deadline; the
+    // landing re-dresses, re-poses and freezes). Only
+    // uniform models are ever staged here (cop NPC models);
+    // a loadout ped is never a preview model (freemode by
+    // construction). The direct call from LockerOpen lands
+    // here with a stage already in flight (the default cop),
+    // so it never re-stages the open. (2026-11-15: the
+    // 900563dd preview dressed the standing cop and never
+    // swapped on a uniform cycle, so the menu text changed
+    // and the ped never did — the reported defect.)
+    if (g_locker.stageModel == 0) {
         g_locker.stageModel = want;
         g_locker.stageDeadline = MISC::GET_GAME_TIMER() + 5000;
+        STREAMING::REQUEST_MODEL(want);
     }
+    g_locker.previewDirty = false;
 }
 bool LockerOpen(int32_t station) {
     ProbeDutyNatives();
@@ -3189,9 +3294,21 @@ bool LockerOpen(int32_t station) {
     if (g_dutyNat.freezePos) ENTITY::FREEZE_ENTITY_POSITION(ped, true);
     g_locker.active = true;
     g_locker.shownModel = g_civ.model;
-    g_locker.stageModel = 0;
+    // Open on the default cop (2026-11-15, StarkillerVv's
+    // order): the preview ped is the default police guy.
+    // The swap lands async through the shipped landing block
+    // in LockerSceneTick; the snapshot stays held, so B-out
+    // still restores the civilian exactly. Only the cop model
+    // is ever staged here — never a loadout ped (freemode by
+    // construction). Uniform cycles stage their own models
+    // through LockerPreviewSync (2026-11-15, the outfit-cycle
+    // fix); the open always stages the default cop.
+    g_locker.stageModel = LockerDefaultCopModel();
+    g_locker.stageDeadline = MISC::GET_GAME_TIMER() + 5000;
+    STREAMING::REQUEST_MODEL(g_locker.stageModel);
     g_locker.restoreStage = 0;
     g_locker.lostAt = 0;
+    g_locker.openLanded = false;
     g_locker.previewDirty = true;
     // The scripted camera: the locker's OWN rig, anchored on
     // the posed ped at the duty point (LockerCamSetup — set
@@ -3366,6 +3483,11 @@ void LockerSceneTick() {
     if (CtrlJust(kCtrlLookBehind)) LockerFaceCamera(ped);
     // Preview staging (SET_PLAYER_MODEL is async — the duty
     // machine's shape): a model change lands when it loads.
+    // The open stages the default cop (LockerDefaultCopModel)
+    // and it lands here; a uniform cycle stages its uniform's
+    // model through LockerPreviewSync and lands the same way.
+    // Nothing here ever stages a loadout ped (freemode by
+    // construction).
     if (g_locker.stageModel != 0) {
         if (STREAMING::HAS_MODEL_LOADED(g_locker.stageModel)) {
             const uint32_t m = g_locker.stageModel;
@@ -3380,7 +3502,16 @@ void LockerSceneTick() {
                 ENTITY::FREEZE_ENTITY_POSITION(ped, true);
             g_locker.shownModel = m;
             g_locker.stageModel = 0;
-            g_locker.previewDirty = false;
+            // A selection that moved while this model was
+            // loading re-syncs on the next tick, so the
+            // preview follows the selection instead of showing
+            // a stale uniform. The OPEN landing settles
+            // unconditionally: opening the locker previews the
+            // default cop (2026-11-15 order), whatever the
+            // stored selection says.
+            g_locker.previewDirty =
+                g_locker.openLanded && (LockerPreviewModel() != m);
+            g_locker.openLanded = true;
         } else if (now > g_locker.stageDeadline) {
             g_locker.stageModel = 0; // keep the current preview
             g_locker.previewDirty = false;
@@ -3392,8 +3523,7 @@ void LockerSceneTick() {
 
 void DutyFlowTick() {
     ProbeDutyNatives();
-    if (g_menu.open || CompShellOpen() || FleetTestActive() ||
-        StopActive()) return;
+    if (g_menu.open || CompShellOpen() || StopActive()) return;
     Ped ped = 0;
     if (!PlayerReady(ped)) return;
     // Marker: the nearest duty point on the player's floor within
@@ -3635,7 +3765,7 @@ void SceneSirenReset() {
     g_scene.sirenEngaged = -1;
     g_scene.sirenPreview = 0;
     if (g_sceneSirenOwnsSync) {
-        DlsMemSync(false, nullptr, kDlsStageOff, 0);
+        DlsMemSync(false, nullptr, kDlsStageOff, 0, 0);
         g_sceneSirenOwnsSync = false;
     }
 }
@@ -3848,9 +3978,9 @@ void SceneSirenTick() {
         DlsSettingIdForModel(VehicleModelKey(g_garage.previewModel));
     if (cfg && settingId > 0) {
         g_sceneSirenOwnsSync = true;
-        DlsMemSync(true, cfg, g_scene.sirenStage, settingId);
+        DlsMemSync(true, cfg, g_scene.sirenStage, settingId, preview);
     } else if (g_sceneSirenOwnsSync) {
-        DlsMemSync(false, nullptr, kDlsStageOff, 0);
+        DlsMemSync(false, nullptr, kDlsStageOff, 0, 0);
         g_sceneSirenOwnsSync = false;
     }
 }
@@ -4126,7 +4256,7 @@ void GarageSceneTick() {
     if (!g_scene.active) {
         // Prompt half: duty facility — on duty, on foot, in the
         // garage zone, the roster has vehicles to show.
-        if (g_menu.open || FleetTestActive() || StopActive()) return;
+        if (g_menu.open || StopActive()) return;
         if (!g_core.onDuty) return;
         Ped ped = 0;
         if (!PlayerReady(ped)) return;
@@ -4292,7 +4422,11 @@ void GarageSceneTick() {
 // per-setting data (150..300 across the fleet), never a gate.
 int32_t DlsMemActiveRate() {
     if (!g_dlsMem.apActive || g_dlsMem.apId <= 0) return 0;
-    const uint64_t block = DlsMemBlockFor(g_dlsMem.apId);
+    // The rate word lives in the PHYSICAL block the engine
+    // wrote (apPhysId — the resolved model-info index), which
+    // is not the config id's block on the FIB cars.
+    const uint64_t block = DlsMemBlockFor(
+        g_dlsMem.apPhysId > 0 ? g_dlsMem.apPhysId : g_dlsMem.apId);
     if (!block) return 0;
     uint8_t hdr[4] = {0, 0, 0, 0};
     if (!DmReadBytes(block + kDmRateOff, 4, hdr)) return 0;

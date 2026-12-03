@@ -21,6 +21,9 @@ struct CustodyNatives {
     bool handcuffs = false, handsUp = false, enterVeh = false,
          warpIn = false;
     bool ragdoll = false, canRagdoll = false;
+    // CF-8 (CC-F14): IS_PED_RAGDOLL — the tackle
+    // completion's "when he is back up" read.
+    bool isRagdoll = false;
     bool fadeOut = false, fadeIn = false, fadedOut = false;
     bool blipRoute = false, blipFlashes = false;
     bool relAdd = false, relBetween = false, relGet = false;
@@ -219,6 +222,17 @@ enum CustPostureGate : int32_t {
 int32_t CustodyPostureGate(int32_t hasEntry, int32_t state);
 
 bool CustodyHasEntry(Ped ped);
+// CF-2 (custody audit CC-F2): the last-booking stamp —
+// {seed, game-timer ms} of the most recent booking that
+// WROTE, written inside CustodyBookRecord (all three modes)
+// and read by the F-1 Prison Transport end poll: entry-gone
+// ends that scene as an arrest only when the stamp names
+// the scene's prisoner at or after the scene's claim. (The
+// EV_BOOKED journal entry cannot carry this: it is a
+// 32-slot ring with no per-consumer cursor — a poll that
+// must not miss its event cannot ride it, CC-P4 §2b.)
+uint32_t CustodyLastBookedSeed();
+int32_t CustodyLastBookedAt();
 // The vehicle a ped's custody entry has him SEATED in
 // (kCustSeated, live handle), or false — the menu-range
 // measure for a seated prisoner is his car, not his seat.

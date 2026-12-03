@@ -13,9 +13,9 @@
 // Update" pack, generated into compulite_tables.h (255 charges /
 // 22 groups, 118 citations / 9 groups, the StopThePed item pools
 // the frisk and vehicle search now draw from). The durable layer
-// is two journaled SavedSettings records in the established idiom:
-// person records keyed by persona seed (LXP7) and the court
-// docket (LXP8). The live persona pool stays the session layer —
+// is two journaled SavedSettings chunk chains in the established idiom:
+// person records keyed by persona seed and the court
+// docket (RECCAP chunked stores — see records.h). The live persona pool stays the session layer —
 // generation OVERLAYS the durable record, filings and court
 // outcomes write both layers, and PersonaRec.citations is always
 // the record's citation-case count, so the stop readouts and the
@@ -30,29 +30,45 @@ constexpr int32_t kRecLifeJail = 0xFFFF; // jail word: a life sentence
 RecPerson g_recPersons[kRecPersonCap];
 RecCase g_recCases[kRecCaseCap];
 uint32_t g_recTouchClock = 0;
+uint32_t g_recStoreWords[kRecPersonWords];
+uint32_t g_recCaseStoreWords[kRecCaseWords];
+RecPerson g_recPackTmp[kRecPersonCap];
+RecCase g_recCaseTmp[kRecCaseCap];
 
-// Word layouts (each store is one SavedSettings<256> record):
-//   persons (layout v2, B7 2026-11-14): w0 = count; slot i at
-//     w[1 + i*6]:
+// Word layouts (each store is one logical word array of
+// kRecPersonWords / kRecCaseWords words, carried on disk by
+// journaled SavedSettings<256> chunk records — persons over
+// kRecStoreChunks chunks, the docket over kRecCaseChunks
+// (11 since CFIX-SCHED) — PersonsStore / DocketStore in
+// core.h):
+//   persons (layout v3, RECCAP 2026-11-16; the per-record
+//     field encoding is layout v2's, B7 2026-11-14): w0 =
+//     count; slot i at w[1 + i*6]:
 //     {seed, gender | wanted<<8 | arrests<<16,
 //      license | suspMonths<<8 | suspPrev<<24,
 //      suspExpirySec, timesStopped, touch}
-//     w[253] = kPersonsLayoutV2 (the in-band format marker);
-//     w[255] = the play clock (g_playClockSec). Words
-//     241..252 stay spare, zeroed as before.
-//   persons (legacy layout, everything saved before B7): the
-//     marker word is absent (the old pack zeroed every spare
-//     word), s[2] = license alone, s[3] = suspMonths, and a
-//     record carries no expiry stamp or restoration state —
-//     Unpack converts in place (expiry 0 = unstamped; the
-//     term is stamped lazily at first evaluation, suspPrev
-//     defaulting to Valid there). Existing saves load.
-//   docket:  w0 = count; slot i at w[1 + i*5]:
-//     {seed, kind<<16 | idx, fine, state, jail<<16 | susp}
-constexpr uint32_t kPersonsLayoutV2 = 0x4C58B707u; // "LX" + B7/07
+//     w[words-3] = kPersonsLayoutV3 (the seal marker);
+//     w[words-2] = the CRC32 seal over w[0 .. words-2);
+//     w[words-1] = the play clock (g_playClockSec). Words
+//     past the last slot stay spare, zeroed as before.
+//   docket (layout v3, CFIX-SCHED 2026-11-16): w0 = count;
+//     slot i at w[1 + i*6]:
+//     {seed, kind<<16 | idx, fine, state | filedAt<<3
+//      (CF-10), jail<<16 | susp, publishAt}
+//     w[words-3] = kDocketLayoutV3, w[words-2] = the same
+//     CRC seal, w[words-1] spare. (Layout v2 was RECCAP's
+//     5-word form; a v2 docket is refused whole by the v3
+//     marker — see the kRecCaseChunks note in records.h.)
+//   Pre-RECCAP saves (the single-record 256-word LXP7/LXP8
+//   stores, and the pre-B7 legacy persons layout inside
+//   them) are NOT carried over: the chunk tags, filenames
+//   and schema leave the old files unreachable, and the
+//   user wiped his saves for this build by his own order
+//   (2026-11-16). Unpack requires the seal — anything else
+//   decodes as an empty store, never a misread.
 uint32_t g_playClockSec = 0;
 void RecPersonsPack(const RecPerson* arr, int32_t count,
-                    uint32_t (&w)[256]) {
+                    uint32_t (&w)[kRecPersonWords]) {
     for (auto& x : w) x = 0;
     if (count < 0) count = 0;
     if (count > kRecPersonCap) count = kRecPersonCap;
@@ -62,7 +78,8 @@ void RecPersonsPack(const RecPerson* arr, int32_t count,
         s[0] = arr[i].seed;
         s[1] = uint32_t(arr[i].gender) |
                (uint32_t(arr[i].wanted) << 8) |
-               (uint32_t(arr[i].arrests & 0xFF) << 16);
+               (uint32_t(arr[i].arrests & 0xFF) << 16) |
+               (uint32_t(arr[i].bookedUncounted ? 1 : 0) << 24);
         int32_t months = arr[i].suspMonths;
         if (months < 0) months = 0;
         if (months > 0xFFFF) months = 0xFFFF;
@@ -73,13 +90,23 @@ void RecPersonsPack(const RecPerson* arr, int32_t count,
         s[4] = uint32_t(arr[i].timesStopped);
         s[5] = arr[i].touch;
     }
-    w[253] = kPersonsLayoutV2;
-    w[255] = g_playClockSec;
+    w[kRecPersonWords - 3] = kPersonsLayoutV3;
+    w[kRecPersonWords - 1] = g_playClockSec;
+    w[kRecPersonWords - 2] = ScriptHook::Util::Crc32(
+        w, (kRecPersonWords - 2) * sizeof(uint32_t));
 }
-int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr,
-                         int32_t cap) {
-    const bool v2 = w[253] == kPersonsLayoutV2;
-    if (v2) g_playClockSec = w[255];
+int32_t RecPersonsUnpack(const uint32_t (&w)[kRecPersonWords],
+                         RecPerson* arr, int32_t cap) {
+    // The seal gates everything: a payload without the v3
+    // marker, or whose CRC does not match its words, decodes
+    // as an empty store — a torn chunk assembly or a foreign
+    // payload is refused whole, never misread field by field.
+    if (w[kRecPersonWords - 3] != kPersonsLayoutV3) return 0;
+    if (ScriptHook::Util::Crc32(
+            w, (kRecPersonWords - 2) * sizeof(uint32_t)) !=
+        w[kRecPersonWords - 2])
+        return 0;
+    g_playClockSec = w[kRecPersonWords - 1];
     int32_t count = int32_t(w[0]);
     if (count < 0) count = 0;
     if (count > cap) count = cap;
@@ -92,22 +119,16 @@ int32_t RecPersonsUnpack(const uint32_t (&w)[256], RecPerson* arr,
         r.gender = int32_t(s[1] & 0xFFu) ? 1 : 0;
         r.wanted = int32_t((s[1] >> 8) & 0xFFu) ? 1 : 0;
         r.arrests = int32_t((s[1] >> 16) & 0xFFu);
-        if (v2) {
-            // Validate the raw persisted fields before
-            // narrowing to signed. A high-bit value must not
-            // pass as a negative enum.
-            const uint32_t lic = s[2] & 0xFFu;
-            r.license = lic <= 5u ? int32_t(lic) : 3;
-            r.suspMonths = int32_t((s[2] >> 8) & 0xFFFFu);
-            const uint32_t prev = (s[2] >> 24) & 0xFFu;
-            r.suspPrev = prev <= 5u ? int32_t(prev) : 3;
-            r.suspExpirySec = s[3];
-        } else {
-            r.license = s[2] <= 5u ? int32_t(s[2]) : 3;
-            r.suspMonths = int32_t(s[3]);
-            r.suspPrev = 0;
-            r.suspExpirySec = 0; // unstamped — see the header
-        }
+        r.bookedUncounted = int32_t((s[1] >> 24) & 1u);
+        // Validate the raw persisted fields before narrowing
+        // to signed. A high-bit value must not pass as a
+        // negative enum.
+        const uint32_t lic = s[2] & 0xFFu;
+        r.license = lic <= 5u ? int32_t(lic) : 3;
+        r.suspMonths = int32_t((s[2] >> 8) & 0xFFFFu);
+        const uint32_t prev = (s[2] >> 24) & 0xFFu;
+        r.suspPrev = prev <= 5u ? int32_t(prev) : 3;
+        r.suspExpirySec = s[3];
         r.timesStopped = int32_t(s[4]);
         r.touch = s[5];
         r.used = true;
@@ -135,35 +156,61 @@ void PlayClockTick() {
     s_lastTimer = now;
     if (d < 0 || d > 1000) d = 0;
     s_ms += uint32_t(d);
-    while (s_ms >= 1000) { s_ms -= 1000; ++g_playClockSec; }
+    bool ticked = false;
+    while (s_ms >= 1000) { s_ms -= 1000; ++g_playClockSec; ticked = true; }
+    // CFIX-SCHED: the court publication poll rides the same
+    // one-second beat (it self-limits to due cases; a closed
+    // game's backlog is due at the first beat after boot).
+    if (ticked) CourtPublishPoll();
     if (g_playClockSec - s_savedAtSec >= 60) {
         s_savedAtSec = g_playClockSec;
         RecPersonsSave();
     }
 }
 void RecCasesPack(const RecCase* arr, int32_t count,
-                  uint32_t (&w)[256]) {
+                  uint32_t (&w)[kRecCaseWords]) {
     for (auto& x : w) x = 0;
     if (count < 0) count = 0;
     if (count > kRecCaseCap) count = kRecCaseCap;
     w[0] = uint32_t(count);
     for (int32_t i = 0; i < count; ++i) {
-        uint32_t* s = &w[1 + i * 5];
+        uint32_t* s = &w[1 + i * 6];
         s[0] = arr[i].seed;
         s[1] = (uint32_t(arr[i].kind) << 16) | uint32_t(arr[i].idx);
         s[2] = uint32_t(arr[i].fine);
-        s[3] = uint32_t(arr[i].state);
+        // CF-10: state in the low 3 bits, the filed stamp in
+        // the spare bits above (clamped to the field's
+        // range — 2^29 play-seconds is ~17 years of play).
+        s[3] = uint32_t(arr[i].state) |
+               ((arr[i].filedAt > 0x1FFFFFFFu ? 0x1FFFFFFFu
+                                              : arr[i].filedAt)
+                << 3);
         s[4] = (uint32_t(arr[i].jail) << 16) | uint32_t(arr[i].susp);
+        // CFIX-SCHED: the publish stamp gets its own word —
+        // the 6th word per case is what grew the docket
+        // chain to 11 chunks.
+        s[5] = arr[i].publishAt;
     }
+    w[kRecCaseWords - 3] = kDocketLayoutV3;
+    w[kRecCaseWords - 2] = ScriptHook::Util::Crc32(
+        w, (kRecCaseWords - 2) * sizeof(uint32_t));
 }
-int32_t RecCasesUnpack(const uint32_t (&w)[256], RecCase* arr,
-                       int32_t cap) {
+int32_t RecCasesUnpack(const uint32_t (&w)[kRecCaseWords],
+                       RecCase* arr, int32_t cap) {
+    // The seal gates everything, exactly as the persons
+    // store: no marker or a CRC mismatch decodes as an empty
+    // docket, never a misread.
+    if (w[kRecCaseWords - 3] != kDocketLayoutV3) return 0;
+    if (ScriptHook::Util::Crc32(
+            w, (kRecCaseWords - 2) * sizeof(uint32_t)) !=
+        w[kRecCaseWords - 2])
+        return 0;
     int32_t count = int32_t(w[0]);
     if (count < 0) count = 0;
     if (count > cap) count = cap;
     int32_t n = 0;
     for (int32_t i = 0; i < count && n < cap; ++i) {
-        const uint32_t* s = &w[1 + i * 5];
+        const uint32_t* s = &w[1 + i * 6];
         if (s[0] == 0) continue;
         const int32_t kind = int32_t(s[1] >> 16);
         const int32_t idx = int32_t(s[1] & 0xFFFFu);
@@ -177,9 +224,15 @@ int32_t RecCasesUnpack(const uint32_t (&w)[256], RecCase* arr,
         c.fine = int32_t(s[2]);
         // Validate the raw persisted word before narrowing to signed.
         // Reject high-bit/corrupt values rather than accepting negatives.
-        c.state = s[3] <= 5u ? int32_t(s[3]) : 0;
+        // CF-10: the state is the word's low 3 bits now; the
+        // filed stamp rides above them (pre-CF-10 dockets
+        // stored the bare state, which decodes identically
+        // with a 0 stamp).
+        c.state = (s[3] & 7u) <= 5u ? int32_t(s[3] & 7u) : 0;
+        c.filedAt = s[3] >> 3;
         c.jail = int32_t(s[4] >> 16);
         c.susp = int32_t(s[4] & 0xFFFFu);
+        c.publishAt = s[5]; // CFIX-SCHED
         c.used = true;
     }
     return n;
@@ -416,6 +469,136 @@ void RecMirrorStops(const PersonaRec& p) {
 // Append a case to the docket; when full, the oldest DECIDED
 // case is evicted (decided history is archival — pending cases
 // are never evicted). -1 when the docket is wall-to-wall pending.
+// CF-10: the court list's filed-age suffix — the filed
+// stamp rendered as its age on the play clock at render
+// time (" · filed just now" / " · filed 12m ago" /
+// " · filed 2h 05m ago"). Unstamped cases (filed before
+// CF-10) get no suffix.
+template <int kCap>
+void RecFiledAgeSuffix(const RecCase& c, StrBufT<kCap>& out) {
+    if (!c.filedAt) return;
+    const uint32_t age =
+        g_playClockSec >= c.filedAt ? g_playClockSec - c.filedAt : 0;
+    out.Add(" · filed ");
+    if (age < 60) {
+        out.Add("just now");
+        return;
+    }
+    if (age < 3600) {
+        out.Num(int32_t(age / 60));
+        out.Add("m ago");
+        return;
+    }
+    out.Num(int32_t(age / 3600));
+    out.Add("h ");
+    const uint32_t m = (age % 3600) / 60;
+    if (m < 10) out.Add("0");
+    out.Num(int32_t(m));
+    out.Add("m ago");
+}
+// CFIX-SCHED: days from civil (Howard Hinnant's algorithm —
+// exact, table-free): the number of days from 1970-01-01 to
+// y-m-d in the proleptic Gregorian calendar. Pure; pinned
+// in RecordsSelfTest (1970-01-01 -> 0, 2000-01-01 ->
+// 10957, 2026-11-16 -> 20774).
+int64_t RecDaysFromCivil(int64_t y, uint32_t m, uint32_t d) {
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const uint32_t yoe = uint32_t(y - era * 400);
+    const uint32_t doy =
+        (153u * (m + (m > 2 ? -3 : 9)) + 2u) / 5u + d - 1u;
+    const uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return era * 146097 + int64_t(doe) - 719468;
+}
+// CFIX-SCHED: the wall clock — epoch seconds (UTC) from the
+// game's GET_UTC_TIME native (dev_ng commands_clock.sch:133;
+// the SDK wrapper's hash matches dev_ng exactly). Probed
+// before use, like every native in the tree; the broken-down
+// fields are validated before any conversion, so a native
+// that answers garbage reads as unavailable (0), never as a
+// bogus stamp. Serves court publication ONLY (see
+// records.h) — the play clock is untouched by it.
+uint32_t RecWallNowSec() {
+    ProbeCompNatives();
+    if (!g_cn.utcTime) return 0;
+    int32_t y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+    CLOCK::GET_UTC_TIME(&y, &mo, &d, &h, &mi, &s);
+    if (y < 2020 || y > 2100 || mo < 1 || mo > 12 || d < 1 ||
+        d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 ||
+        s > 61)
+        return 0;
+    const int64_t epoch =
+        RecDaysFromCivil(y, uint32_t(mo), uint32_t(d)) * 86400 +
+        int64_t(h) * 3600 + int64_t(mi) * 60 + int64_t(s);
+    if (epoch <= 0 || epoch > 0xFFFFFFFFll) return 0;
+    return uint32_t(epoch);
+}
+// CFIX-SCHED: the hearing delay authored at filing —
+// LSPDFR+'s windows (CC-P4 C-5: Random.Next(2,10) minutes
+// and Next(1,4) days, upper bounds exclusive): citations
+// publish +2–9 minutes, charges +1–3 days. Probe-less RNG
+// takes the window midpoint, CompRnd's own fail-closed
+// shape.
+int32_t CourtHearingDelaySec(int32_t kind) {
+    if (!g_sn.randomInt)
+        return kind == 0 ? 5 * 60 : 2 * 86400;
+    if (kind == 0)
+        return (2 + MISC::GET_RANDOM_INT_IN_RANGE(0, 8)) * 60;
+    return (1 + MISC::GET_RANDOM_INT_IN_RANGE(0, 3)) * 86400;
+}
+// CFIX-SCHED: the court list's due suffix — the publish
+// stamp rendered against the wall clock at render time
+// (" · due in 7m" / " · due in 2h 05m" / " · due in 2d 4h" /
+// " · due now"). Unscheduled cases (no stamp) and a missing
+// wall clock show nothing.
+template <int kCap>
+void RecDueSuffix(const RecCase& c, StrBufT<kCap>& out) {
+    if (!c.publishAt) return;
+    const uint32_t wall = RecWallNowSec();
+    if (!wall) return;
+    out.Add(" · due ");
+    if (c.publishAt <= wall) {
+        out.Add("now");
+        return;
+    }
+    const uint32_t d = c.publishAt - wall;
+    out.Add("in ");
+    if (d < 3600) {
+        out.Num(int32_t((d + 59) / 60));
+        out.Add("m");
+        return;
+    }
+    if (d < 86400) {
+        out.Num(int32_t(d / 3600));
+        out.Add("h ");
+        const uint32_t m = (d % 3600) / 60;
+        if (m < 10) out.Add("0");
+        out.Num(int32_t(m));
+        out.Add("m");
+        return;
+    }
+    out.Num(int32_t(d / 86400));
+    out.Add("d ");
+    out.Num(int32_t((d % 86400) / 3600));
+    out.Add("h");
+}
+// CF-4 (custody audit CC-F4): the pending-twin scan — a
+// PENDING (state 0) case with the same (seed, kind, idx).
+// While the first filing is unprocessed, a second identical
+// filing is mechanically the same act (RecCase carries no
+// clock to tell two incidents apart); once decided, a later
+// identical charge is a new incident and files normally.
+// Returns the twin's slot, or -1.
+int32_t RecCaseFindPending(uint32_t seed, int32_t kind,
+                           int32_t idx) {
+    for (int32_t i = 0; i < kRecCaseCap; ++i) {
+        const RecCase& c = g_recCases[i];
+        if (c.used && c.state == 0 && c.seed == seed &&
+            c.kind == kind && c.idx == idx)
+            return i;
+    }
+    return -1;
+}
 int32_t RecCaseAdd(uint32_t seed, int32_t kind, int32_t idx,
                    int32_t fine) {
     int32_t slot = -1;
@@ -436,6 +619,22 @@ int32_t RecCaseAdd(uint32_t seed, int32_t kind, int32_t idx,
     c.kind = kind;
     c.idx = idx;
     c.fine = fine;
+    // CF-10: the filed stamp — every filing in the tree
+    // passes this funnel, so every case carries its filing
+    // moment on the play clock.
+    c.filedAt = g_playClockSec;
+    // CFIX-SCHED: the publication stamp, authored HERE, at
+    // filing — an absolute wall-clock time (filing moment +
+    // the kind's hearing window). 0 when wall time is
+    // unavailable; the publish poll stamps it later if the
+    // clock appears (and the court press can always force
+    // the hearing meanwhile).
+    {
+        const uint32_t wall = RecWallNowSec();
+        c.publishAt =
+            wall ? wall + uint32_t(CourtHearingDelaySec(kind))
+                 : 0;
+    }
     return slot;
 }
 // File a citation + its pending court case against a person.
@@ -461,6 +660,19 @@ bool RecFileCitation(uint32_t seed, int32_t citIdx,
     }
     const int32_t fine = fineOverride >= 0 ? fineOverride
                                            : kClCitations[citIdx].fine;
+    // CF-4: a pending twin means this act is already on file
+    // — append nothing, push no event, and report success
+    // (the case IS on file; the pickers name the truth to
+    // the officer — see the kClCiteItems row). Duplicates
+    // otherwise persist, get processed, and inflate priors:
+    // RecPriorCountIn counts every decided case, and priors
+    // drive both the conviction roll and the sentence
+    // multiplier — two filings of one act manufacture
+    // criminal history. (PC has no dedupe either, but its
+    // delete-by-identifier bug makes its duplicates drop
+    // each other; matching PC's shape would import the bug
+    // without its accidental brake.)
+    if (RecCaseFindPending(seed, 0, citIdx) >= 0) return true;
     if (RecCaseAdd(seed, 0, citIdx, fine) < 0) return false;
     PushEvent(LxApi::EV_CITATION_FILED, citIdx, int32_t(seed));
     RecCasesSave();
@@ -483,8 +695,32 @@ bool RecFileCharge(uint32_t seed, int32_t chargeIdx) {
         }
         RecPersonsSave();
     }
+    // CF-4: pending-twin dedupe, as in RecFileCitation. (The
+    // CF-3 deferred count below is not skipped by this early
+    // return in any reachable sequence: the filing that
+    // created the twin already ran it, and a booking that
+    // could stamp the marker requires CustodyHasCharge to
+    // read false — impossible while a kind-1 twin stands.)
+    if (RecCaseFindPending(seed, 1, chargeIdx) >= 0) return true;
     if (RecCaseAdd(seed, 1, chargeIdx, kClCharges[chargeIdx].fine) < 0)
         return false;
+    // CF-3 (custody audit CC-F3): the deferred arrest count.
+    // A charges-less booking stamped bookedUncounted on the
+    // record (CustodyBookRecord); this landed charge filing
+    // is the moment the count comes due — perform it (same
+    // 255 cap as the booking's own increment), clear the
+    // marker, save. Exactly once per marker: the clear rides
+    // the same write. Citations never trigger it
+    // (CustodyHasCharge's own rule: kind 1 only).
+    {
+        const int32_t slot = RecFind(seed);
+        if (slot >= 0 && g_recPersons[slot].bookedUncounted) {
+            if (g_recPersons[slot].arrests < 255)
+                ++g_recPersons[slot].arrests;
+            g_recPersons[slot].bookedUncounted = 0;
+            RecPersonsSave();
+        }
+    }
     PushEvent(LxApi::EV_CHARGE_FILED, chargeIdx, int32_t(seed));
     RecCasesSave();
     RecSyncLog();
@@ -754,6 +990,78 @@ bool RecProcessCase(int32_t slot, CourtResult& out) {
     RecSyncLog();
     return true;
 }
+// CFIX-SCHED: the publication poll (his ruling 2026-11-16:
+// adopt PC scheduling; LSPDFR+'s CourtSystemMainLogic is
+// the shape, cc2 C-12). Once per accumulated play second:
+// every pending case whose absolute publish stamp has come
+// up is processed by the same adjudicator the court press
+// uses — the verdict roll happens at publication, as on PC,
+// with priors counted at that moment (RecProcessCase reads
+// them live). Because the stamp is an absolute wall-clock
+// time in the durable record, a case whose time came up
+// while the game was closed is simply due at the first poll
+// after boot — closing the game neither loses nor stalls a
+// verdict. Unscheduled pending cases (filed while wall time
+// was unavailable) are stamped when the clock appears. At
+// most 8 cases publish per poll: a long absence can make
+// dozens due at once, and each publication saves the
+// docket — the cap spreads a boot backlog over a few
+// seconds of play instead of one frame (any specific case
+// can still be forced at the court press). The verdict
+// surfaces as a feed line: the case's own line when one
+// publishes, a count when several do (the decided cases
+// themselves live on the person cards and the docket).
+void CourtPublishPoll() {
+    const uint32_t wall = RecWallNowSec();
+    if (!wall) return;
+    int32_t published = 0;
+    bool stamped = false;
+    StrBuf one;
+    for (int32_t i = 0; i < kRecCaseCap; ++i) {
+        RecCase& c = g_recCases[i];
+        if (!c.used || c.state != 0) continue;
+        if (!c.publishAt) {
+            c.publishAt =
+                wall + uint32_t(CourtHearingDelaySec(c.kind));
+            stamped = true;
+            continue;
+        }
+        if (c.publishAt > wall) continue;
+        if (published >= 8) continue;
+        const RecCase before = c;
+        CourtResult r;
+        if (!RecProcessCase(i, r)) continue;
+        ++published;
+        if (published == 1) {
+            const int32_t pslot = RecFind(before.seed);
+            StrBuf name;
+            RecPersonName(
+                before.seed,
+                pslot >= 0 ? g_recPersons[pslot].gender : 0,
+                name);
+            one.Add("Court: ");
+            one.Add(name.buf);
+            one.Add(" — ");
+            one.Add(before.kind == 0
+                        ? kClCitations[before.idx].name
+                        : kClCharges[before.idx].name);
+            one.Add(before.kind == 0
+                        ? ": citation upheld"
+                        : (r.code == 1 ? ": NOT GUILTY"
+                                       : ": GUILTY"));
+        }
+    }
+    if (stamped) RecCasesSave();
+    if (published == 1) {
+        Notify(one.buf);
+    } else if (published > 1) {
+        StrBuf m;
+        m.Add("Court: ");
+        m.Num(published);
+        m.Add(" verdicts published");
+        Notify(m.buf);
+    }
+}
 // ---------- G-D1 owner binding: the pure decisions ---------------------------
 // The two decisions inside the driver-is-the-owner binding,
 // kept pure (plain structs in, plain structs out — no stores,
@@ -809,7 +1117,13 @@ bool VehOwnerApplyAlprState(RecPerson& to, const RecPerson& from,
 // records through the same pack/unpack pair the stores use —
 // pure buffer work, the live stores are never touched.
 bool RecordsSelfTest() {
-    if (kRecPersonCap != 40 || kRecCaseCap != 48) return false;
+    if (kRecPersonCap != 360 || kRecCaseCap != 432) return false;
+    // CFIX-SCHED: the civil-date conversion the wall clock
+    // stands on, pinned against known epochs.
+    if (RecDaysFromCivil(1970, 1, 1) != 0 ||
+        RecDaysFromCivil(2000, 1, 1) != 10957 ||
+        RecDaysFromCivil(2026, 11, 16) != 20774)
+        return false;
     RecPerson pin[3];
     pin[0].used = true; pin[0].seed = 123456u; pin[0].gender = 1;
     pin[0].wanted = 1; pin[0].license = 5; pin[0].suspMonths = 7;
@@ -820,9 +1134,10 @@ bool RecordsSelfTest() {
     pin[1].suspPrev = 3; pin[1].suspExpirySec = 999999u;
     pin[1].timesStopped = 1; pin[1].touch = 43; pin[1].arrests = 0;
     pin[2].used = true; pin[2].seed = 999999u; pin[2].license = 3;
-    uint32_t w[256]{};
+    uint32_t (&w)[kRecPersonWords] = g_recStoreWords;
+    uint32_t (&wc)[kRecCaseWords] = g_recCaseStoreWords;
     RecPersonsPack(pin, 3, w);
-    RecPerson pout[kRecPersonCap];
+    static RecPerson pout[kRecPersonCap];
     const int32_t pn = RecPersonsUnpack(w, pout, kRecPersonCap);
     if (pn != 3) return false;
     for (int32_t i = 0; i < 3; ++i) {
@@ -841,14 +1156,16 @@ bool RecordsSelfTest() {
     RecCase cin[3];
     cin[0].used = true; cin[0].seed = 123456u; cin[0].kind = 0;
     cin[0].idx = 45; cin[0].fine = 1500; cin[0].state = 0;
+    cin[0].filedAt = 12345u; cin[0].publishAt = 1794830400u;
     cin[1].used = true; cin[1].seed = 77u; cin[1].kind = 1;
     cin[1].idx = 254; cin[1].fine = 10000; cin[1].state = 5;
     cin[1].jail = kRecLifeJail; cin[1].susp = 12;
+    cin[1].filedAt = 999u; cin[1].publishAt = 1795000000u;
     cin[2].used = true; cin[2].seed = 999999u; cin[2].kind = 1;
     cin[2].idx = 0; cin[2].fine = 250; cin[2].state = 4;
-    RecCasesPack(cin, 3, w);
-    RecCase cout[kRecCaseCap];
-    const int32_t cn = RecCasesUnpack(w, cout, kRecCaseCap);
+    RecCasesPack(cin, 3, wc);
+    static RecCase cout[kRecCaseCap];
+    const int32_t cn = RecCasesUnpack(wc, cout, kRecCaseCap);
     if (cn != 3) return false;
     for (int32_t i = 0; i < 3; ++i) {
         if (cout[i].seed != cin[i].seed ||
@@ -857,7 +1174,9 @@ bool RecordsSelfTest() {
             cout[i].fine != cin[i].fine ||
             cout[i].state != cin[i].state ||
             cout[i].jail != cin[i].jail ||
-            cout[i].susp != cin[i].susp)
+            cout[i].susp != cin[i].susp ||
+            cout[i].filedAt != cin[i].filedAt ||
+            cout[i].publishAt != cin[i].publishAt)
             return false;
     }
     // G-D1 owner binding, the pure decisions: a normal record
@@ -1093,23 +1412,78 @@ bool RecordsSelfTest() {
         cv.used = false;
         if (CompVehSlotOk(cv, "AAA 111")) return false;
     }
-    // B7 (2026-11-14) — Decision 2's format migration: a
-    // legacy persons payload (no v2 marker; license alone in
-    // s[2], months alone in s[3]) unpacks to the same record
-    // with no stamp and no restoration state.
+    // RECCAP (2026-11-16): the widened store at full
+    // capacity — every person slot and every case slot
+    // roundtrips (persons slot 42 straddles the first chunk
+    // boundary at word 256, case slot 51 likewise, and the
+    // last slots sit in the final chunk), and the seal
+    // refuses a tampered payload whole: a flipped word or a
+    // missing marker decodes as an empty store, never a
+    // misread. A pre-RECCAP payload carries no v3 marker,
+    // so the marker refusal is also the old-format
+    // rejection at this layer (the store layer never opens
+    // the old files at all — his save wipe, 2026-11-16).
     {
-        uint32_t lw[256]{};
-        lw[0] = 1;
-        uint32_t* s = &lw[1];
-        s[0] = 555u; s[1] = 0; s[2] = 4u; s[3] = 18u;
-        s[4] = 2u; s[5] = 9u;
-        RecPerson lout[kRecPersonCap];
-        if (RecPersonsUnpack(lw, lout, kRecPersonCap) != 1)
+        static RecPerson big[kRecPersonCap];
+        static RecPerson bigOut[kRecPersonCap];
+        for (int32_t i = 0; i < kRecPersonCap; ++i) {
+            big[i] = RecPerson{};
+            big[i].used = true;
+            big[i].seed = uint32_t(1000 + i);
+            big[i].gender = i & 1;
+            big[i].license = 3;
+            big[i].timesStopped = i;
+            big[i].touch = uint32_t(i + 1);
+        }
+        RecPersonsPack(big, kRecPersonCap, w);
+        if (RecPersonsUnpack(w, bigOut, kRecPersonCap) !=
+            kRecPersonCap)
             return false;
-        if (lout[0].seed != 555u || lout[0].license != 4 ||
-            lout[0].suspMonths != 18 || lout[0].suspPrev != 0 ||
-            lout[0].suspExpirySec != 0 ||
-            lout[0].timesStopped != 2)
+        if (bigOut[0].seed != 1000u ||
+            bigOut[42].seed != 1042u ||
+            bigOut[42].timesStopped != 42 ||
+            bigOut[kRecPersonCap - 1].seed !=
+                uint32_t(1000 + kRecPersonCap - 1) ||
+            bigOut[kRecPersonCap - 1].touch !=
+                uint32_t(kRecPersonCap))
+            return false;
+        w[100] ^= 0xFFu; // tamper: the CRC seal refuses it
+        if (RecPersonsUnpack(w, bigOut, kRecPersonCap) != 0)
+            return false;
+        RecPersonsPack(big, kRecPersonCap, w);
+        w[kRecPersonWords - 3] = 0; // marker gone: refused
+        if (RecPersonsUnpack(w, bigOut, kRecPersonCap) != 0)
+            return false;
+        static RecCase cbig[kRecCaseCap];
+        static RecCase cbigOut[kRecCaseCap];
+        for (int32_t i = 0; i < kRecCaseCap; ++i) {
+            cbig[i] = RecCase{};
+            cbig[i].used = true;
+            cbig[i].seed = uint32_t(2000 + i);
+            cbig[i].kind = i & 1;
+            cbig[i].idx = 1;
+            cbig[i].fine = 100 + i;
+            cbig[i].state = 0;
+            cbig[i].filedAt = uint32_t(i);
+            cbig[i].publishAt = 1800000000u + uint32_t(i);
+        }
+        RecCasesPack(cbig, kRecCaseCap, wc);
+        if (RecCasesUnpack(wc, cbigOut, kRecCaseCap) !=
+            kRecCaseCap)
+            return false;
+        if (cbigOut[51].seed != 2051u ||
+            cbigOut[kRecCaseCap - 1].fine !=
+                100 + kRecCaseCap - 1)
+            return false;
+        // CFIX-SCHED: the publish stamp roundtrips at the
+        // chunk-boundary slots and the cap slot alike.
+        if (cbigOut[51].publishAt != 1800000051u ||
+            cbigOut[kRecCaseCap - 1].publishAt !=
+                1800000000u + uint32_t(kRecCaseCap - 1) ||
+            cbigOut[51].filedAt != 51u)
+            return false;
+        wc[7] ^= 1u; // tamper: the CRC seal refuses it
+        if (RecCasesUnpack(wc, cbigOut, kRecCaseCap) != 0)
             return false;
     }
     // B7 — Decision 2's evaluation: a stamped term restores
@@ -1369,6 +1743,7 @@ void ProbeCompNatives() {
     g_cn.reqTxd = nativeIsAvailable(0xa9911c122b3210b5ULL);  // REQUEST_STREAMED_TEXTURE_DICT
     g_cn.hasTxd = nativeIsAvailable(0x9d4afed2949f7082ULL);  // HAS_STREAMED_TEXTURE_DICT_LOADED
     g_cn.freeTxd = nativeIsAvailable(0x861d35d42cfd2991ULL); // SET_STREAMED_TEXTURE_DICT_AS_NO_LONGER_NEEDED
+    g_cn.utcTime = nativeIsAvailable(0x735e0c24346de543ULL); // GET_UTC_TIME (CFIX-SCHED)
 }
 VehRec g_vehRecs[kVehRecCap];
 uint32_t PlateHash(const char* s) {
@@ -2290,6 +2665,14 @@ void CompBuildRows() {
                     name);
                 r.label.Add(name.buf);
                 r.label.Add(c.kind == 0 ? " — Citation" : " — Charge");
+                // CF-10: the filed age rides the label, so
+                // two filings of the same charge read as two
+                // filings, not one line twice.
+                RecFiledAgeSuffix(c, r.label);
+                // CFIX-SCHED: and its hearing distance — the
+                // pending list is a schedule now, not a
+                // worklist.
+                RecDueSuffix(c, r.label);
                 if (c.kind == 0) {
                     r.value.Add("$");
                     r.value.Num(c.fine);
@@ -2406,6 +2789,11 @@ int32_t CompCaseRefAt(const char* item) {
     while (at > 1 && item[at - 1] == '(') --at; // "((VEH …" case
     return at;
 }
+// CFIX-SCHED: the row press is PC's force-hearing now —
+// publication normally happens on the wall-clock schedule
+// (CourtPublishPoll); pressing a pending row hears that case
+// immediately, exactly LSPDFR+'s Insert-key shape. The
+// adjudicator is unchanged.
 void CompProcessCourtRow(int32_t slot) {
     CompUi& u = g_comp;
     const RecCase before = g_recCases[slot];
@@ -2525,7 +2913,15 @@ void CompActivate() {
         case kClCiteItems: {
             RecPerson rec;
             if (!CompSubjRecord(rec)) { Notify("No subject record"); break; }
-            if (RecFileCitation(rec.seed, row.action, -1)) {
+            if (RecCaseFindPending(rec.seed, 0, row.action) >= 0) {
+                // CF-4: the officer is told the truth — a
+                // re-press of a pending filing is not a
+                // second filing.
+                StrBuf m;
+                m.Add("Already on file: ");
+                m.Add(kClCitations[row.action].name);
+                Notify(m.buf);
+            } else if (RecFileCitation(rec.seed, row.action, -1)) {
                 StrBuf m;
                 m.Add("Citation filed: ");
                 m.Add(kClCitations[row.action].name);
@@ -2539,7 +2935,12 @@ void CompActivate() {
         case kClChargeItems: {
             RecPerson rec;
             if (!CompSubjRecord(rec)) { Notify("No subject record"); break; }
-            if (RecFileCharge(rec.seed, row.action)) {
+            if (RecCaseFindPending(rec.seed, 1, row.action) >= 0) {
+                StrBuf m;
+                m.Add("Already on file: ");
+                m.Add(kClCharges[row.action].name);
+                Notify(m.buf);
+            } else if (RecFileCharge(rec.seed, row.action)) {
                 StrBuf m;
                 m.Add("Charge filed: ");
                 m.Add(kClCharges[row.action].name);
@@ -3044,7 +3445,7 @@ void CompuLiteTick() {
     const bool mgOwnsPad = !PAD::IS_CONTROL_ENABLED(0, kCtrlUp) ||
                            !PAD::IS_CONTROL_ENABLED(2, kCtrlUp);
     if (g_menu.open || g_tm.placing || g_scene.active ||
-        g_place.active || FleetTestActive())
+        g_place.active)
         return;
     if (CtrlDown(kCtrlLb)) return; // LB + Up is the main menu
     Ped ped = 0;

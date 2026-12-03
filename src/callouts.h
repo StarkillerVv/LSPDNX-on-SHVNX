@@ -228,9 +228,47 @@ struct CalloutScene {
     int32_t objHandle;
     int32_t objState;
     int32_t objBand;
+    // Approach-band latch (Hostage render-thread crash,
+    // 2026-11-15): the band already stamped into
+    // callout-phase.txt while the scene is live and
+    // unarrived (0 none, 1 <=220 m, 2 <=120 m, 3 <=50 m).
+    // Plain member, like every other scene field: the
+    // funnel's struct reset clears it.
+    int32_t phaseBand;
+    // Entity watch (third render-thread crash, 2026-11-15):
+    // the last-known state of each scene entity, so the
+    // tick can name the exact moment one goes dead or
+    // invalid — 0 unseen, 1 alive, 2 dead, 3 gone (GUID
+    // invalid). Slots 0..3 are peds[0..3], 4..5 are
+    // vehs[0..1]. Plain member, like every other scene
+    // field: the funnel's struct reset clears it.
+    int32_t entWatch[6];
+    // Distance fix (fourth render-thread crash, 2026-11-15):
+    // the last-known position of each scene entity while it
+    // existed, so the loss line can name the officer-to-
+    // ENTITY distance — the Stolen Cop Vehicle loss read
+    // dist=446 to an anchor the car had left, and the car
+    // cruises at 18 m/s, so the anchor distance said
+    // nothing about where the car actually was. Recorded
+    // by the watch while the entity exists; (-1) in the
+    // loss line means no position was ever recorded (the
+    // entity was already gone at the first post-build tick).
+    // Plain member, like every other scene field: the
+    // funnel's struct reset clears it.
+    float entPos[6][3];
     int32_t stage;   // builder-defined progress
     uint32_t stageAt;
     uint32_t startedAt;
+    // CF-2 (custody audit CC-F2): the Prison Transport claim
+    // latch — the subject's persona seed and the claim time
+    // (CalloutNow ms), written when the F-1 claim moves the
+    // scene to stage 2. The stage-2 end poll compares the
+    // custody last-booking stamp against them, so entry-gone
+    // alone no longer ends the scene as an arrest. Plain
+    // members, like every other scene field: the funnel's
+    // struct reset clears them.
+    uint32_t claimSeed;
+    uint32_t claimAt;
     uint32_t deadline; // 12-minute hard timeout
     Blip blip;
     bool blipProven; // the keeper's once-per-scene sprite
@@ -277,6 +315,16 @@ struct CalloutScene {
                      // rest at arrival (CalloutA2Engage).
                      // 0 for every other scene.
     uint32_t awayAt; // abandon tracking (0 = in range)
+    bool abandonArmed; // abandon arming (2026-11-15): the
+                       // 650 m / 10 s rule fires only once the
+                       // officer has first come within 650 m of
+                       // the scene — a named store / MVA spot
+                       // may anchor up to 1200 m away at
+                       // accept, and an unarmed rule cleared
+                       // the call while he was legitimately
+                       // driving to it. No NSDMI (see the
+                       // sheetIdx note below): CalloutScene{}
+                       // zeroes it at accept.
     bool cruise;     // behaviour fix 7 (2026-11-14): the
                      // scene's vehicle spawned already
                      // driving (kCoFxCruise) and the cruise
@@ -564,6 +612,20 @@ bool CalloutBusy();
 void CalloutNoteOverspeed(float x, float y);
 bool CalloutHolds();
 bool CalloutPageAvailable();
+// Pullover block (2026-11-15, his order): true while a
+// dispatch callout is live and unarrived — accepted, officer
+// en route to the scene. Reads the scene's own flags
+// (state, used, arrived); no new tracker.
+bool CalloutEnRoute();
+// Merged display (2026-11-15, his order: "instead of having
+// callout and pursuit, when they show at the same time just
+// mix them together as one"): true while the live callout
+// box AND the pursuit panel would both stand this frame —
+// in that state CalloutsTick draws ONE merged text block
+// (the box's rows + the panel's rows) at the box's anchor
+// and PursuitDrawPanel stands down. Either surface alone
+// draws exactly as before.
+bool CalloutPursuitMerged();
 int32_t CalloutMenuRowCount();
 void CalloutMenuActivateRow(int32_t row);
 int32_t CalloutMgrMenuRowCount();
@@ -623,6 +685,22 @@ bool CalloutA2ArrestGated(int32_t sit, int32_t stage);
 // roll table. Poaching borrows A2's own table instead
 // (CalloutA2PickSituation).
 int32_t CalloutA6WarrantSituationFor(int32_t roll);
+// Traffic Stop Backup family situations (resolution fix
+// F-3, 2026-11-15): rolled ONCE at the arrival latch and
+// stored in the scene's f[1] scratch. Warrant — the
+// guarantee writes the driver wanted, the page's Arrest
+// Driver row claims him, the threat sweep resolves him;
+// Flee — the driver runs into the chase latch; Comply —
+// the stopping officer concludes his stop and the driver
+// drives off (the drive-off completion ends the scene).
+enum CoTsbSituation : int32_t {
+    kCoTsbNone = 0,
+    kCoTsbWarrant = 1,
+    kCoTsbFlee = 2,
+    kCoTsbComply = 3,
+};
+// The pure roll table (warrant 40 / flee 20 / comply 40).
+int32_t CalloutTsbSituationFor(int32_t roll);
 // The warrant gate (D1 applied by the machinery's shape):
 // only the flee / combat draws are gated, and only while
 // the borrowed engage stands unresolved — stage 0 (the
@@ -763,19 +841,58 @@ int32_t CalloutFeedTickerMs(int32_t bodyLen);
 // The timeMultiplier that makes a MESSAGETEXT post of
 // this body length show for exactly kOfferCardLifetimeMs.
 float CalloutOfferTimeMultiplier(int32_t bodyLen);
+// The A/B box's height (0.006 top pad + 0.025 row): the
+// rect function and the draw share this one value, so the
+// lift clamp in CalloutOfferBoxRect and the drawn panel
+// can never drift apart.
+constexpr float kOfferBoxHeight = 0.031f;
 // The A/B box rect for one staged offer, derived from the
 // card the mod itself composes (the rendered subtitle /
 // Call / zone / detail lines): left = the card's left
-// edge, width from the longest rendered line, top = the
-// card's bottom edge for the composed lines' wrapped
-// line count. Photo-calibrated — see the definition in
-// callouts.cpp.
+// edge, width from the longest rendered line (= the
+// card's own width — same width as the dispatch card),
+// top = the card's bottom edge for the composed lines'
+// wrapped line count, then lifted clear of the minimap
+// (his pick, 2026-11-15). Photo-calibrated — see the
+// definition in callouts.cpp.
 struct CalloutOfferBox { float x; float w; float top; };
 CalloutOfferBox CalloutOfferBoxRect(const char* subtitle,
                                     const char* callLine,
                                     const char* zoneLine,
                                     const char* detail);
 int32_t CalloutFindCitation(const char* n1, const char* n2);
+int32_t CalloutFindCharge(const char* sub);
+// End-reason log (resolution audit §7, 2026-11-15): every
+// CalloutEndScene ending carries the reason its call site
+// decided, from this 42-value enum — the reason is the
+// mechanism, never derived from the outcome. The two choreo
+// entries are reserved: no shipped sheet authors a beat
+// EndScene answer yet, and the first one that does must not
+// ship an unlogged ending. (42nd value, 2026-11-16: PF-4's
+// chase-dead, appended so every existing value keeps its
+// number.)
+enum CoEndReason : int32_t {
+    kCoEndLeave = 0, kCoEndWarn, kCoEndWarnRider, kCoEndWake,
+    kCoEndCiteFiled, kCoEndTicketFiled, kCoEndArrestVerb,
+    kCoEndReleaseSuspect, kCoEndLogClear, kCoEndEndDuty,
+    kCoEndReportFalse,
+    kCoEndDwellObserve, kCoEndDwellDuty, kCoEndSpeedtrapRule,
+    kCoEndA8Dwell, kCoEndDriveoffVehGone, kCoEndDriveoffComplete,
+    kCoEndTowComplete,
+    kCoEndSweepDead, kCoEndSweepCustody, kCoEndSweepFled,
+    kCoEndChaseArrested, kCoEndChaseWrecked, kCoEndChaseLost,
+    kCoEndChaseGivenUp, kCoEndStage22Gone, kCoEndStage22Dead,
+    kCoEndStage22Custody, kCoEndStage22Fled, kCoEndStage21Gone,
+    kCoEndStage21Fled,
+    kCoEndChoreoVanished, kCoEndChoreoFled,
+    kCoEndChoreoTimeoutEnd, kCoEndChoreoAbortEnd,
+    kCoEndOfficerDead, kCoEndDeadline, kCoEndAbandon,
+    kCoEndDispatchEnd, kCoEndOffDuty, kCoEndBuildFail,
+    kCoEndChaseDead,
+    kCoEndPrisonerNotBooked,
+    kCoEndReasonCount
+};
+const char* CalloutEndReasonName(int32_t reason);
 bool CalloutPedOwned(Ped ped);
 bool CalloutVehOwned(Vehicle veh);
 void BlipGraveyardTick();

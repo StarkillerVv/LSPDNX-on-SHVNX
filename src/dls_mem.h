@@ -54,9 +54,15 @@ struct DlsMemState {
     int32_t scanRejects = 0;
     // own-image exclusion span (ComputeOwnAnchors)
     uint64_t ownSpanLo = 0, ownSpanHi = 0;
-    // applied state: the one player-active written id
+    // applied state: the one player-active written id.
+    // apId is the CONFIG (carcols) id of the applied desire;
+    // apPhysId is the PHYSICAL id — the resolved model-info
+    // index whose block apBlock actually is (the render
+    // binding; they differ on fbi/fbi2: config 12, phys 1).
+    // The snapshot/restore guard keys on apPhysId.
     bool apActive = false, apWritten = false, apDefault = false;
     int32_t apId = 0, apStage = kDlsStageDefault;
+    int32_t apPhysId = 0;
     uint64_t apBlock = 0;
     const DlsCfg* apCfg = nullptr;
     // failed-apply latch: this (id, stage, cfg) is known-bad until
@@ -75,6 +81,19 @@ extern DlsMemState g_dlsMem;
 
 int32_t DlsMemActiveRate();
 void DlsMemTick();
+// Bind rows (the render-binding fix's receipt, 2026-11-16):
+// per-config-id rows, stored persistently (NOT a ring — the
+// probe ring scrolled the slot hunt's paint lines away
+// before upload; these rows must survive to the next
+// stations.txt write), printed by duty.cpp's LogDlsScan as
+// the "DLS bind:" section. Each row shows the binding the
+// engine actually used for that id's latest apply.
+int32_t DlsBindLogCount();
+const char* DlsBindLogLine(int32_t i);
 void ReplayPromptSuppress();
 uint64_t DlsMemBlockFor(int32_t id);
-void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage, int32_t settingId);
+// veh = the vehicle the desire belongs to (the instance's car,
+// or the garage scene's preview; 0 on release calls). The
+// sync resolves the vehicle's stored model-info siren index
+// from it and keys the physical block by that index.
+void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage, int32_t settingId, Vehicle veh);

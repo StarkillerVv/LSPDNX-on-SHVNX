@@ -79,6 +79,7 @@ struct PursuitLogState {
     int32_t arrested = 0;
     int32_t lost = 0;
     int32_t wrecked = 0;
+    int32_t dead = 0;    // PF-4: suspect deaths (own column)
     int32_t pits = 0;    // clean PIT contacts judged
     int32_t pitFx = 0;   // clean PITs that drew an effect
     int32_t blocks = 0;  // roadblock deployments started (2b)
@@ -119,8 +120,35 @@ bool BackupPickSelfTest();
 bool BackupPanicSelfTest();
 bool BackupAutoPanicSelfTest();
 bool PursuitActive();
+// Merged display (2026-11-15, his order: "instead of having
+// callout and pursuit, when they show at the same time just
+// mix them together as one"): the pursuit panel's own draw
+// gates minus the menu gate — the panel would stand this
+// frame if nothing merged it. While CalloutPursuitMerged()
+// holds, the panel's two rows ride inside the live callout
+// box as one merged block and PursuitDrawPanel draws
+// nothing of its own; these accessors are how the callout
+// side reads the rows it now draws.
+bool PursuitPanelStanding();
+const char* PursuitPanelTitleText();
+const char* PursuitPanelLineText();
 bool PursuitStartFromStop(Ped ped, Vehicle veh, int32_t personaSlot);
+// SF-1: the unlatched booking writers — a refused latch's
+// flee is booked directly (evading charge + wanted write)
+// with the pursuit's own writers, no suspect slot involved.
+void PursuitFileEvadingUnlatched(Ped ped, int32_t personaSlot);
+void PursuitWriteWantedUnlatched(Ped ped, int32_t personaSlot);
 bool PursuitStartFromCallout(Ped ped, Vehicle veh);
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): appends the mod's live blips to the census
+// list as " handle:sprite" entries and counts them — the
+// tree's live-blip set exactly as BlipHandleIsLiveOther
+// defines it (stations, checkpoint, custody, transport,
+// tools, scene, flee, backup units, partner, pursuit
+// suspects + strip/dep marks, service, duty car). A stored
+// handle whose GUID no longer resolves is not listed; a
+// sprite of 0 means the read was unavailable. Read-only.
+void BlipLiveCensus(StrBuf& list, int32_t& count);
 // The shoot outcome's car-fire hand-over (section 15's
 // addition, 2026-10-30): the stop resolved its gate to the
 // car branch and latched this pursuit on the fleeing pair —

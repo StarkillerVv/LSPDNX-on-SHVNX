@@ -95,6 +95,11 @@ void EmsNoteCasualties(float x, float y, float z, const Ped* peds,
 // The scene-service entry (Callouts' Log & Clear dispatches
 // through it, coherence Tier S S9).
 bool EmsStartAt(float x, float y, float z, float h, Ped playerPed);
+// F-2 (resolution audit): the EMS hospital table's nearest
+// point to (x, y) — the Ambulance Escort callout's drive
+// destination (the table itself stays in backup_pursuit.cpp).
+void EmsNearestHospitalPoint(float x, float y, float& hx,
+                             float& hy, float& hz);
 bool EmsTablesSelfTest();
 bool EmsComposeSelfTest();
 bool EmsPatientsSelfTest();
@@ -577,7 +582,10 @@ constexpr int kSigLights = 20;
 #include "tools.h"
 struct ToolsStore {
     ScriptHook::Util::SavedSettings<8> store;
-    int32_t radarOn = 1, alprOn = 1, radarMode = 0;
+    // Defaults (his order, 2026-11-16): Speed Radar and ALPR
+    // start OFF — these initializers are the no-record state;
+    // a saved record still loads over them verbatim in Load().
+    int32_t radarOn = 0, alprOn = 0;
     int32_t radarThresh = 70, radarUnits = 0;
     int32_t radarRadius = 70; // metres; radar range + ALPR envelope
     // The DLS master switch (2026-11-01, his spec): OFF is the
@@ -603,7 +611,8 @@ struct ToolsStore {
         ToolsUnpack(w, v);
         radarOn = v[0];
         alprOn = v[1];
-        radarMode = v[2];
+        // v[2] (the retired Radar Mode word) is unpacked but
+        // never consulted: the radar is always Auto (2026-11-16).
         radarThresh = v[3];
         radarUnits = v[4];
         radarRadius = v[5];
@@ -612,7 +621,9 @@ struct ToolsStore {
         hadRecord = true;
     }
     void Save() {
-        const int32_t v[8] = {radarOn, alprOn, radarMode, radarThresh,
+        // Word 2 keeps its slot (the layout never moves) and is
+        // written 0 = Auto: the Radar Mode option is gone.
+        const int32_t v[8] = {radarOn, alprOn, 0, radarThresh,
                               radarUnits, radarRadius, dlsOff,
                               speedgunOn};
         uint32_t w[8];
@@ -628,45 +639,146 @@ struct ToolsStore {
 
 
 struct PersonsStore {
-    ScriptHook::Util::SavedSettings<256> store;
+    // RECCAP (2026-11-16): the store is one logical array of
+    // kRecPersonWords words carried by kRecStoreChunks
+    // journaled SavedSettings<256> chunk records — chunk i
+    // holds words [i*256, i*256+256), tag base + i, schema 2,
+    // files persons<i>-a.bin / persons<i>-b.bin. The seal
+    // (layout marker + payload CRC + play clock) rides in the
+    // LAST chunk and Save writes the chunks in ascending
+    // order, so the seal lands last: a save torn by a crash
+    // leaves a stale seal over a mixed payload, Unpack
+    // refuses the assembly whole, and the store restarts
+    // empty rather than misread. Load likewise requires
+    // every chunk — one missing or invalid chunk refuses the
+    // whole store. The pre-RECCAP single-record store (LXP7,
+    // persons-a/b.bin, schema 1) is never opened.
+    ScriptHook::Util::SavedSettings<256> chunks[kRecStoreChunks];
     PersonsStore()
-        : store(kStoreTagPersons, 1, "persons-a.bin", "persons-b.bin") {}
+        : chunks{
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 0, 2, "persons0-a.bin",
+                  "persons0-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 1, 2, "persons1-a.bin",
+                  "persons1-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 2, 2, "persons2-a.bin",
+                  "persons2-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 3, 2, "persons3-a.bin",
+                  "persons3-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 4, 2, "persons4-a.bin",
+                  "persons4-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 5, 2, "persons5-a.bin",
+                  "persons5-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 6, 2, "persons6-a.bin",
+                  "persons6-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 7, 2, "persons7-a.bin",
+                  "persons7-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagPersonsBase + 8, 2, "persons8-a.bin",
+                  "persons8-b.bin")} {}
     void Load() {
-        uint32_t w[256]{};
-        if (!store.Load(w)) return;
-        RecPersonsUnpack(w, g_recPersons, kRecPersonCap);
+        uint32_t slice[256]{};
+        for (int32_t c = 0; c < kRecStoreChunks; ++c) {
+            if (!chunks[c].Load(slice)) return;
+            for (int32_t i = 0; i < 256; ++i)
+                g_recStoreWords[c * 256 + i] = slice[i];
+        }
+        RecPersonsUnpack(g_recStoreWords, g_recPersons,
+                         kRecPersonCap);
         for (const auto& r : g_recPersons)
             if (r.used && r.touch > g_recTouchClock)
                 g_recTouchClock = r.touch;
     }
     void Save() {
-        uint32_t w[256]{};
-        RecPerson tmp[kRecPersonCap];
         int32_t m = 0;
         for (const auto& r : g_recPersons)
-            if (r.used) tmp[m++] = r;
-        RecPersonsPack(tmp, m, w);
-        store.Save(w);
+            if (r.used) g_recPackTmp[m++] = r;
+        RecPersonsPack(g_recPackTmp, m, g_recStoreWords);
+        uint32_t slice[256]{};
+        for (int32_t c = 0; c < kRecStoreChunks; ++c) {
+            for (int32_t i = 0; i < 256; ++i)
+                slice[i] = g_recStoreWords[c * 256 + i];
+            chunks[c].Save(slice);
+        }
     }
 };
 
 struct DocketStore {
-    ScriptHook::Util::SavedSettings<256> store;
+    // RECCAP (2026-11-16): the persons store's chunk chain,
+    // mirrored — one logical array of kRecCaseWords words
+    // over journaled chunk records, tag
+    // kStoreTagDocketBase + i, schema 2, files
+    // docket<i>-a.bin / docket<i>-b.bin; the seal rides in
+    // the last chunk and lands last on Save. The pre-RECCAP
+    // single-record store (LXP8, docket-a/b.bin, schema 1)
+    // is never opened.
+    // CFIX-SCHED (2026-11-16): the chain is 11 chunks now
+    // (kRecCaseChunks — the 6-word case record outgrew 9),
+    // with its own assembly buffer (g_recCaseStoreWords).
+    ScriptHook::Util::SavedSettings<256> chunks[kRecCaseChunks];
     DocketStore()
-        : store(kStoreTagDocket, 1, "docket-a.bin", "docket-b.bin") {}
+        : chunks{
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 0, 2, "docket0-a.bin",
+                  "docket0-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 1, 2, "docket1-a.bin",
+                  "docket1-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 2, 2, "docket2-a.bin",
+                  "docket2-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 3, 2, "docket3-a.bin",
+                  "docket3-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 4, 2, "docket4-a.bin",
+                  "docket4-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 5, 2, "docket5-a.bin",
+                  "docket5-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 6, 2, "docket6-a.bin",
+                  "docket6-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 7, 2, "docket7-a.bin",
+                  "docket7-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 8, 2, "docket8-a.bin",
+                  "docket8-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 9, 2, "docket9-a.bin",
+                  "docket9-b.bin"),
+              ScriptHook::Util::SavedSettings<256>(
+                  kStoreTagDocketBase + 10, 2, "docket10-a.bin",
+                  "docket10-b.bin")} {}
     void Load() {
-        uint32_t w[256]{};
-        if (!store.Load(w)) return;
-        RecCasesUnpack(w, g_recCases, kRecCaseCap);
+        uint32_t slice[256]{};
+        for (int32_t c = 0; c < kRecCaseChunks; ++c) {
+            if (!chunks[c].Load(slice)) return;
+            for (int32_t i = 0; i < 256; ++i)
+                g_recCaseStoreWords[c * 256 + i] = slice[i];
+        }
+        RecCasesUnpack(g_recCaseStoreWords, g_recCases,
+                       kRecCaseCap);
     }
     void Save() {
-        uint32_t w[256]{};
-        RecCase tmp[kRecCaseCap];
         int32_t m = 0;
         for (const auto& c : g_recCases)
-            if (c.used) tmp[m++] = c;
-        RecCasesPack(tmp, m, w);
-        store.Save(w);
+            if (c.used) g_recCaseTmp[m++] = c;
+        RecCasesPack(g_recCaseTmp, m, g_recCaseStoreWords);
+        uint32_t slice[256]{};
+        for (int32_t c = 0; c < kRecCaseChunks; ++c) {
+            for (int32_t i = 0; i < 256; ++i)
+                slice[i] = g_recCaseStoreWords[c * 256 + i];
+            chunks[c].Save(slice);
+        }
     }
 };
 
@@ -1132,6 +1244,31 @@ bool CpReposBehind();
 bool HeadlightProbesSelfTest();
 // NOT FOUND: LockerMenuRowDesc
 void Notify(const char* text);
+// FEED-Q (2026-11-15): the stacking feed queue behind Notify()
+// (core.cpp). Pending lines ring in FIFO order; the Run loop
+// drains at most one post per ~2 s. The single-instance lines
+// (NotifyStage / NotifyMute / NotifyTone / NotifyDoor) bypass
+// the queue entirely — they echo the player's own presses.
+struct FeedQueue {
+    static constexpr int32_t kCap = 6;      // pending lines, max
+    static constexpr int32_t kTextCap = 256; // chars per line
+    char text[kCap][kTextCap];
+    int32_t head;      // ring index of the oldest pending line
+    int32_t count;     // pending lines
+    int32_t lastPostAt; // game timer of the last actual post
+    bool postedOnce;
+};
+enum FeedOfferResult : int32_t {
+    kFeedPostNow = 0,       // queue empty + quiet: post it now
+    kFeedQueued = 1,        // enqueued behind the pending lines
+    kFeedQueuedDropped = 2, // enqueued; the OLDEST was dropped
+};
+// droppedBuf (FeedQueue::kTextCap) receives the dropped line's
+// text when the result is kFeedQueuedDropped.
+int32_t FeedQueueOffer(FeedQueue& q, const char* text, int32_t now,
+                       char* droppedBuf);
+bool FeedQueueTake(FeedQueue& q, int32_t now, char* out);
+void FeedQueueTick();
 void ParseSnapshot(const uint32_t (&w)[kSnapWords], CivSnapshot& s);
 bool PlayerReady(Ped& ped);
 void SerializeSnapshot(const CivSnapshot& s, uint32_t (&w)[kSnapWords]);
@@ -1151,7 +1288,6 @@ void DrawText(const char* text, float x, float y, float scale, int r, int g,
               int b);
 void DrawTextC(const char* text, float x, float y, float scale, int r, int g,
                int b);
-bool FleetTestActive();
 Vehicle OfficerVehicle(Ped ped);
 const char* VehicleModelKey(uint32_t hash);
 const char* VehicleModelName(uint32_t hash);
@@ -1237,7 +1373,8 @@ bool CalloutPedArrestGated(Ped ped);
 
 Vector3 CalloutOffset(Vector3 a, float heading, float fwd, float side);
 void DrawDispatchBox(float bottom, float w, int32_t rows,
-                     const char* const* texts, const int32_t (*rgb)[3]);
+                     const char* const* texts, const int32_t (*rgb)[3],
+                     bool rect);
 
 int32_t ResolveInventory(int32_t agency, int32_t loadoutIdx);
 
@@ -1250,7 +1387,6 @@ void ApplyCharLook(Ped ped);
 bool CaptureFace(Ped ped, CivSnapshot& s);
 int32_t CharSlotLiveCount(Ped ped, int32_t s);
 int32_t DisplayAgency();
-void FleetTestRowValue(StrBuf& out);
 void HlLogPush(const char* text);
 void NotifyMute(const char* text);
 void NotifyStage(const char* text);
@@ -1334,7 +1470,6 @@ PersonaRec* SubjectPersona();
 
 void DispatchMenuFooter(StrBuf& out);
 void DispatchMenuRow(int32_t row, const char*& label, StrBuf& value);
-void FleetTestStart();
 void PedInfoFooter(StrBuf& out);
 void PedInfoRow(int32_t row, const char*& label, StrBuf& value);
 void PedMenuActivateRow(int32_t row);
@@ -1375,4 +1510,9 @@ extern uint32_t g_frameNo;
 void EnsureMenuTitleFont();
 void DrawMenu();
 void CornerHintDraw();
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): true iff the CornerHint bar draws this
+// frame — a hint was posted in this frame and the text is
+// non-empty. Read-only.
+bool CornerHintLive();
 

@@ -1,5 +1,5 @@
 // LSPDNX — DLS memory backend: svc/Dm helpers, signatures, the
-// scan, table access, stage application, and the fleet test.
+// scan, table access, and stage application.
 // Split unit (docs/MAIN-CPP-SPLIT-PLAN.md): code moved by pure
 // code motion from main.cpp (DLS memory sections).
 #include "core.h"
@@ -318,6 +318,14 @@ struct DmFoundBlock {
 constexpr int32_t kDmMaxFoundBlocks = 64;
 DmFoundBlock g_dmBlocks[kDmMaxFoundBlocks];
 int32_t g_dmBlockCount = 0;
+// Complete-table runs the scan has proven (§7 proof) and
+// recorded as clusters (BLOCKPICK, 2026-11-16): the census
+// continues past the first proof so a competing complete run
+// is on record for DlsMemBlockFor's cluster pick; the scan
+// finishes on the second proof — two complete runs is the
+// whole ambiguity the pick ever has to arbitrate.
+int32_t g_dmClusterCount = 0;
+constexpr int32_t kDmMaxClusters = 2;
 
 // The optimized locate (§7), defined below with the table-access
 // section and the scan execution: the §6 block check (buffered
@@ -334,22 +342,38 @@ void DmNoteFoundBlock(uint64_t color0Addr, uint64_t arrayBase,
     if (!block) return;
     for (int i = 0; i < g_dmBlockCount; ++i)
         if (g_dmBlocks[i].block == block) return;
-    // Early exit (§7): the first order-0 strong of the biased
-    // walk may end the scan — but only by proving the whole
-    // fleet table, not just itself: the candidate and every
+    // Table proof (§7): an order-0 strong of the biased walk
+    // may put a whole fleet table on record — but only by
+    // proving it, not just itself: the candidate and every
     // fleet block derived from it by the 0x5E8 pitch must pass
-    // the §6 check in full (DmValidateTableAt). This is the
-    // replacement for the full-map pass: run 9's duplicate
-    // caveat was about PARTIAL copies (a setting-1 block
-    // differing in one hash-like field, run 6.1) — such a
-    // fragment cannot produce the other eight fleet blocks at
-    // their pitches with exact headers and colors, so it fails
-    // here. A candidate that fails is NOT recorded — a partial
-    // copy's block must never win DlsMemBlockFor's exact-id pick
-    // over the live table found later — and the scan resumes
-    // past it: the worst case is the old full scan, never
-    // fail-dark from a rejected candidate.
+    // the §6 check in full (DmValidateTableAt). Run 9's
+    // duplicate caveat was about PARTIAL copies (a setting-1
+    // block differing in one hash-like field, run 6.1) — such
+    // a fragment cannot produce the other eight fleet blocks
+    // at their pitches with exact headers and colors, so it
+    // fails here. A candidate that fails is NOT recorded — a
+    // partial copy's block must never win DlsMemBlockFor's
+    // pick over the live table found later — and the scan
+    // resumes past it: the worst case is the old full scan,
+    // never fail-dark from a rejected candidate.
+    // Census (BLOCKPICK, 2026-11-16): a proven run used to end
+    // the scan on the spot (§7's early exit), committing every
+    // id's pick to that one run. The §6 proof is a content
+    // check — a COMPLETE second copy of the table (the mapped
+    // carcols resource image class: genuine stock bytes at the
+    // right pitches in a mapping the game does not render
+    // from) passes it exactly as the live table does, so on
+    // boots where such a copy is crossed first it took every
+    // pick and the applies landed on a table nothing renders
+    // (the fbi/fbi2 setting-12 failure: verify green, writes
+    // read back, stock on the car). A proven run is therefore
+    // recorded as a cluster and the walk CONTINUES, so a
+    // competing complete run is on record too and
+    // DlsMemBlockFor can arbitrate between clusters; the scan
+    // finishes on the second proof (kDmMaxClusters) or at the
+    // walk's natural end.
     if (order == 0 && !g_dlsMem.finished &&
+        g_dmClusterCount < kDmMaxClusters &&
         g_dmBlockCount + kSigSettings <= kDmMaxFoundBlocks) {
         if (DmValidateTableAt(block, settingId)) {
             for (int s = 0; s < kSigSettings; ++s) {
@@ -357,14 +381,26 @@ void DmNoteFoundBlock(uint64_t color0Addr, uint64_t arrayBase,
                 const int64_t delta =
                     int64_t(id - settingId) *
                     int64_t(kDmSettingBlockSize);
+                const uint64_t derived = block + uint64_t(delta);
+                // dedupe: a derived block may already be on
+                // record (an individual note of the same array
+                // crossed earlier in the walk)
+                bool seen = false;
+                for (int i = 0; i < g_dmBlockCount; ++i)
+                    if (g_dmBlocks[i].block == derived) {
+                        seen = true;
+                        break;
+                    }
+                if (seen) continue;
                 DmFoundBlock& fb = g_dmBlocks[g_dmBlockCount++];
-                fb.block = block + uint64_t(delta);
+                fb.block = derived;
                 fb.color0 = id == settingId ? color0Addr : 0;
                 fb.settingId = id;
                 fb.order = 0;
                 fb.regionIdx = regionIdx;
             }
-            DmFinishScan(true);
+            if (++g_dmClusterCount >= kDmMaxClusters)
+                DmFinishScan(true);
             return;
         }
         ++g_dlsMem.scanRejects;
@@ -968,20 +1004,128 @@ void DmScanStep() {
 }
 
 // ---------- table access: locate, verify, snapshot ----------------------
-// The target id's block from the scan's found-blocks list (order 0
-// preferred — the probe's SelectTargetBlock). If this boot's scan
-// saw the table but not this id's block, the block is derived by
-// the 0x5E8 pitch from the nearest found block (the table is
-// contiguous, ascending ids, §5k); the verification gate below is
-// what makes a derived address safe to write to.
+// The canonical-cluster pick (BLOCKPICK, 2026-11-16), factored
+// pure over the recorded candidates so the host suite pins it.
+// Two candidates belong to one cluster iff they are pitch-
+// consistent — block - id * 0x5E8 (the table-origin key) equal —
+// i.e. they sit in one contiguous run of blocks at the table's
+// own pitch. Clusters are preferred in this order:
+//   1. heap clusters (every candidate's region is type 5): the
+//      live table is a heap allocation in every capture on
+//      record (runs 8/10: the nine blocks in one type-5 region
+//      at exact pitch, the run-10 write test rendering from
+//      it); a mapped resource image is a separate mapping,
+//      not the heap.
+//   2. the cluster holding the most distinct fleet ids: the
+//      live table is the complete run; fragments and lone
+//      staging copies hold fewer settings and must never
+//      shadow it for an id they happen to share.
+//   3. the earliest-recorded cluster (the standing tie-break;
+//      §7.3's residual exposure — a second COMPLETE heap run
+//      crossed first — is the case no content check can
+//      arbitrate, and it keeps the standing outcome).
+// Within the chosen cluster the standing rule applies
+// verbatim: order 0 (RGB) first, then any order, first
+// recorded first. Clusters are tried in preference order
+// until one carries wantId. Returns the chosen candidate's
+// index, or -1 when no candidate carries wantId (the caller
+// then derives by pitch, as before). With a single recorded
+// run — the common case — this reduces exactly to the
+// standing first-recorded order-0 rule.
+int32_t DlsPickBlockIndex(const uint64_t* blocks, const int32_t* ids,
+                          const int32_t* orders, const int32_t* heap,
+                          int32_t count, int32_t wantId) {
+    if (count > 64) count = 64;
+    if (count <= 0) return -1;
+    // one row per distinct cluster origin
+    uint64_t cOrigin[64];
+    int32_t cHeap[64], cIds[64], cFirst[64];
+    int32_t nCl = 0;
+    for (int i = 0; i < count; ++i) {
+        const uint64_t origin =
+            blocks[i] - uint64_t(ids[i]) * kDmSettingBlockSize;
+        int32_t c = -1;
+        for (int k = 0; k < nCl; ++k)
+            if (cOrigin[k] == origin) { c = k; break; }
+        if (c < 0) {
+            c = nCl++;
+            cOrigin[c] = origin;
+            cHeap[c] = 1;
+            cIds[c] = 0;
+            cFirst[c] = i;
+        }
+        if (!heap[i]) cHeap[c] = 0;
+        bool dup = false;
+        for (int j = 0; j < i; ++j)
+            if (ids[j] == ids[i] &&
+                blocks[j] - uint64_t(ids[j]) * kDmSettingBlockSize ==
+                    origin) {
+                dup = true;
+                break;
+            }
+        if (!dup) ++cIds[c];
+    }
+    // preference order over clusters: heap first, then most
+    // distinct ids, then earliest first record
+    int32_t rank[64];
+    for (int k = 0; k < nCl; ++k) rank[k] = k;
+    for (int a = 0; a < nCl; ++a)
+        for (int b = a + 1; b < nCl; ++b) {
+            const int32_t x = rank[a], y = rank[b];
+            const bool yFirst =
+                cHeap[y] > cHeap[x] ||
+                (cHeap[y] == cHeap[x] && cIds[y] > cIds[x]) ||
+                (cHeap[y] == cHeap[x] && cIds[y] == cIds[x] &&
+                 cFirst[y] < cFirst[x]);
+            if (yFirst) {
+                rank[a] = y;
+                rank[b] = x;
+            }
+        }
+    for (int r = 0; r < nCl; ++r) {
+        const uint64_t origin = cOrigin[rank[r]];
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < count; ++i) {
+                if (ids[i] != wantId) continue;
+                if (blocks[i] - uint64_t(ids[i]) *
+                                    kDmSettingBlockSize != origin)
+                    continue;
+                if (pass == 0 && orders[i] != 0) continue;
+                return i;
+            }
+    }
+    return -1;
+}
+// The target id's block from the scan's found-blocks list: the
+// canonical cluster's candidate for the id (DlsPickBlockIndex).
+// If this boot's scan saw the table but not this id's block,
+// the block is derived by the 0x5E8 pitch from the nearest
+// found block (the table is contiguous, ascending ids, §5k);
+// the verification gate below is what makes a derived address
+// safe to write to.
 uint64_t DlsMemBlockFor(int32_t id) {
     if (SettingIndexOfId(uint32_t(id)) < 0) return 0;
-    for (int pass = 0; pass < 2; ++pass) {
+    {
+        uint64_t blocks[kDmMaxFoundBlocks] = {};
+        int32_t ids[kDmMaxFoundBlocks] = {};
+        int32_t orders[kDmMaxFoundBlocks] = {};
+        int32_t heap[kDmMaxFoundBlocks] = {};
         for (int i = 0; i < g_dmBlockCount; ++i) {
-            if (g_dmBlocks[i].settingId != id) continue;
-            if (pass == 0 && g_dmBlocks[i].order != 0) continue;
-            return g_dmBlocks[i].block;
+            const DmFoundBlock& fb = g_dmBlocks[i];
+            blocks[i] = fb.block;
+            ids[i] = fb.settingId;
+            orders[i] = fb.order;
+            heap[i] = fb.regionIdx >= 0 &&
+                              fb.regionIdx < g_dmRegionCount &&
+                              (g_dmRegions[fb.regionIdx].type & 0xff) ==
+                                  5
+                          ? 1
+                          : 0;
         }
+        const int32_t pick = DlsPickBlockIndex(blocks, ids, orders,
+                                               heap, g_dmBlockCount,
+                                               id);
+        if (pick >= 0) return g_dmBlocks[pick].block;
     }
     int best = -1;
     int bestDist = 1 << 29;
@@ -1056,7 +1200,7 @@ void DlsMemRestoreApplied() {
     DlsMemState& m = g_dlsMem;
     if (!m.apWritten) return;
     bool ok = false;
-    if (m.apBlock && g_dlsMemSnapValid && g_dlsMemSnapId == m.apId)
+    if (m.apBlock && g_dlsMemSnapValid && g_dlsMemSnapId == m.apPhysId)
         ok = DlsMemWriteSnapshotBack(m.apBlock);
     if (ok)
         ++m.restores;
@@ -1064,6 +1208,198 @@ void DlsMemRestoreApplied() {
         m.restoreFailed = true;  // sticky: the self-test row shows it
     m.apWritten = false;
     m.diagDirty = true;
+}
+
+// ---------- render binding: physical id resolution -----------------------
+// HARDWARE-CONVICTED FACT (bind probe 495606bf, 2026-11-16;
+// BIND-PROBE-REPORT.md, RENDER-BINDING-INVESTIGATION.md §6):
+// the renderer subscripts m_Sirens with the index stored on
+// the car's model info, and in this port fbi/fbi2's model info
+// stores index 1 while their carcols id is 12 — the game
+// renders both FIB cars from m_Sirens[1], so writes keyed by
+// the carcols id landed in a block no FIB car ever reads.
+// Controls (sheriff2 id 1, police id 13) read index == id.
+// The engine therefore keys the PHYSICAL block — the §6
+// verify, the snapshot/restore content, the per-id verify
+// latch, the white-lamp rule, the applied block — by the
+// vehicle's RESOLVED index, while config selection and the
+// desire bookkeeping stay keyed by the carcols id exactly as
+// before. For every car whose stored index == its id (the
+// whole fleet except fbi/fbi2, per all evidence) the
+// resolution is the identity and the writes are byte-
+// identical to the pre-fix engine.
+//
+// The read chain, every leg guarded by DmReadable and the
+// next pointer never dereferenced unresolved (the bind
+// probe's proven path):
+//   vehicle handle -> object pointer (DlsPinResolveVeh, the
+//   pin section's guid-pool resolver, defined below);
+//   object + 0x20 -> the CModelInfo (DLS-MEMORY.md §5k: the
+//   veh+0x20 target, tgt-0020 in the run 3-5 captures);
+//   model info + 0x18 must equal the vehicle's model hash
+//   (fwArchetype's m_modelName hash — the run-3 anchor that
+//   identified tgt-0020) or the chain is refused;
+//   model info + 0x53B -> m_sirenSettings, the stored INDEX.
+// The 0x53B offset is computed from the dev_ng layout
+// (fwArchetype 0x70 with the name hash at +0x18, CBaseModelInfo
+// CompileTimeAssertSize 112/176 reproduced exactly, then
+// CVehicleModelInfo's member walk) and PROVEN on the run 3-5
+// captures (police reads light=1 / siren=13 at +0x53A/+0x53B,
+// three independent boots) and on the 495606bf hardware rows.
+// Self-check: the vehicle's own model must resolve (via
+// VehicleModelKey -> DlsSettingIdForModel) to the config id
+// being applied, else the read records na — a stale or
+// foreign vehicle can never produce a wrong index.
+uint64_t DlsPinResolveVeh(uint32_t guid);
+uint64_t DlsPinReadU64(uint64_t addr);
+uint8_t DlsPinReadU8(uint64_t addr);
+constexpr uint64_t kBindVehModelInfoOff = 0x20;
+constexpr uint64_t kBindMiNameHashOff = 0x18;
+constexpr uint64_t kBindMiSirenOff = 0x53B;
+// The pure resolution mapping (host-suite pinned): the
+// physical id an apply for configId uses, given the stored
+// index read (-1 = the chain refused). The stored index
+// rules only when it names a setting the engine can verify
+// (a signature in the table); anything else — a refused
+// read, a zero, an id outside the table — falls back to the
+// carcols id, which is exactly the pre-fix behaviour.
+int32_t DlsResolvePhysId(int32_t configId, int32_t storedIndex) {
+    if (storedIndex > 0 && storedIndex < 16 &&
+        SettingIndexOfId(uint32_t(storedIndex)) >= 0)
+        return storedIndex;
+    return configId;
+}
+// The model key (or hash, when the model has no key) into
+// the caller's buffer, for the bind row. Always terminated.
+void DlsBindVehName(Vehicle veh, char* out, int32_t cap) {
+    if (cap > 0) out[0] = '\0';
+    if (!veh || cap <= 0) return;
+    const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(veh));
+    const char* key = VehicleModelKey(model);
+    StrBuf field;
+    if (key) {
+        field.Add(key);
+    } else {
+        field.Hex(model);
+    }
+    int i = 0;
+    while (field.buf[i] && i < cap - 1) {
+        out[i] = field.buf[i];
+        ++i;
+    }
+    out[i] = '\0';
+}
+// Read the applied vehicle's stored siren index. Returns
+// the index (>= 0), or -1 when any leg of the chain
+// refuses. vehName receives the model key/hash either way.
+int32_t DlsReadStoredSirenIndex(int32_t configId, Vehicle veh,
+                                char* vehName, int32_t vehNameCap) {
+    DlsBindVehName(veh, vehName, vehNameCap);
+    if (!veh) return -1;
+    const uint32_t model = uint32_t(ENTITY::GET_ENTITY_MODEL(veh));
+    const char* key = VehicleModelKey(model);
+    if (!key || DlsSettingIdForModel(key) != configId) return -1;
+    const uint64_t vehPtr = DlsPinResolveVeh(uint32_t(veh));
+    if (!vehPtr || !DmReadable(vehPtr + kBindVehModelInfoOff, 8))
+        return -1;
+    const uint64_t mi = DlsPinReadU64(vehPtr + kBindVehModelInfoOff);
+    if (!mi || !DmReadable(mi + kBindMiNameHashOff, 4) ||
+        DmReadU32(mi + kBindMiNameHashOff) != model ||
+        !DmReadable(mi + kBindMiSirenOff, 1))
+        return -1;
+    return DlsPinReadU8(mi + kBindMiSirenOff);
+}
+// Per-config-id resolution cache: a clean resolution (the
+// stored index ruled) is model-info data, fixed at load,
+// and is kept for the boot; a fallback is NOT cached — the
+// next apply for the id reads again, so a transient refusal
+// can never pin the fallback.
+int32_t g_dlsPhysIdCache[16] = {};
+int32_t g_dlsPhysIndexCache[16] = {};
+// Resolve the binding for one apply of configId on veh:
+// returns the physical id; indexOut receives the stored
+// index the decision rests on (-1 when it fell back),
+// fbOut whether the carcols id ruled (fallback), vehName
+// the model key/hash for the bind row.
+int32_t DlsResolveBinding(int32_t configId, Vehicle veh,
+                          int32_t* indexOut, bool* fbOut,
+                          char* vehName, int32_t vehNameCap) {
+    if (configId > 0 && configId < 16 && g_dlsPhysIdCache[configId]) {
+        *indexOut = g_dlsPhysIndexCache[configId];
+        *fbOut = false;
+        DlsBindVehName(veh, vehName, vehNameCap);
+        return g_dlsPhysIdCache[configId];
+    }
+    const int32_t index =
+        DlsReadStoredSirenIndex(configId, veh, vehName, vehNameCap);
+    const int32_t phys = DlsResolvePhysId(configId, index);
+    // fb mirrors the mapping's own condition: the carcols id
+    // ruled whenever the stored index did not.
+    const bool fb = !(index > 0 && index < 16 &&
+                      SettingIndexOfId(uint32_t(index)) >= 0);
+    *indexOut = index;
+    *fbOut = fb;
+    if (!fb && configId > 0 && configId < 16) {
+        g_dlsPhysIdCache[configId] = phys;
+        g_dlsPhysIndexCache[configId] = index;
+    }
+    return phys;
+}
+
+// ---------- bind rows (the fix's receipt) ---------------------------------
+// One persistent row per config id per boot, recorded on
+// the successful applies DlsMemSync drives: the binding the
+// engine actually used — config id, vehicle, the stored
+// index read, the physical id and the block the writes went
+// to, and fb=1 when the carcols id ruled by fallback. Rows
+// live in globals and are reprinted on every stations
+// write (duty.cpp's LogDlsScan, the "DLS bind:" section) —
+// NOT a ring: the probe ring this page replaces scrolled
+// evidence away before upload once already. A later apply
+// for the same id rewrites its row in place (the order is
+// first-record order), so the row always shows the binding
+// of the latest apply.
+struct DlsBindRow {
+    bool done = false;
+    char line[192] = {};
+};
+DlsBindRow g_dlsBindRows[16];
+int32_t g_dlsBindOrder[16];
+int32_t g_dlsBindCount = 0;
+int32_t DlsBindLogCount() { return g_dlsBindCount; }
+const char* DlsBindLogLine(int32_t i) {
+    if (i < 0 || i >= g_dlsBindCount) return "";
+    return g_dlsBindRows[g_dlsBindOrder[i]].line;
+}
+void DlsBindRecord(int32_t configId, const char* vehName,
+                   int32_t index, int32_t physId, uint64_t physBlk,
+                   bool fb) {
+    if (configId <= 0 || configId >= 16) return;
+    DlsBindRow& row = g_dlsBindRows[configId];
+    StrBuf line;
+    line.Add("bind id=");
+    line.Num(configId);
+    line.Add(" veh=");
+    line.Add(vehName && vehName[0] ? vehName : "?");
+    line.Add(" index=");
+    if (index >= 0) line.Num(index); else line.Add("na");
+    line.Add(" phys=");
+    line.Num(physId);
+    line.Add(" blk=");
+    if (physBlk) line.Hex64(physBlk); else line.Add("na");
+    line.Add(" fb=");
+    line.Num(fb ? 1 : 0);
+    int i = 0;
+    while (line.buf[i] && i < int(sizeof(row.line)) - 1) {
+        row.line[i] = line.buf[i];
+        ++i;
+    }
+    row.line[i] = '\0';
+    if (!row.done) {
+        row.done = true;
+        g_dlsBindOrder[g_dlsBindCount++] = configId;
+    }
+    g_stationLogDirty = true;
 }
 
 // ---------- stage application -------------------------------------------
@@ -1119,6 +1455,19 @@ uint32_t DlsBitReverse32(uint32_t w) {
 // them only for a stage's explicit tails state (LIVELIGHTS-STAGE-
 // PREP §5); Auto leaves the stock words standing, exactly as this
 // rule leaves the white lamps.)
+// 2026-11-16 amendment (the §6.5 full-record fix): the rule's
+// one exception lives in DlsColorRuleSkipsLamp (beside
+// DlsMemApplyMode) — a DECLARED stage that authors a colour for
+// a white lamp writes that lamp's FULL composed record, so the
+// lamp runs its authored group's pattern instead of keeping
+// the stock pattern under an authored colour (the colour-only
+// form shipped 2026-11-14 left fbi/fbi2 Stage 1's rear lamp 11
+// amber but flashing the stock setting-12 pattern while lamps
+// 12/13/14 ran the config's alternation — hardware verdict
+// 2026-11-16). The protection proven above is unchanged for
+// every white lamp a stage does NOT author a colour for: no
+// word of its record is written, in any setting, by any
+// config source — the headlight-shared lamps included.
 bool DlsMemIsWhiteLamp(int32_t settingId, int32_t lightIdx) {
     const int s = SettingIndexOfId(uint32_t(settingId));
     if (s < 0) return true;
@@ -1440,58 +1789,81 @@ bool DlsModeAuthorsColor(const DlsMode& mode, int32_t light) {
             return true;
     return false;
 }
-// Apply one mode to one id's block: every light's record words
+// The §6.5 disposition for one lamp of one stage, factored out
+// of DlsMemApplyMode so the host suite pins it over the whole
+// default corpus: true = the colour rule leaves the lamp's
+// record wholly untouched (no word is written); false = the
+// lamp takes the composed-record write like any other lamp. A
+// white lamp is skipped UNLESS a declared stage authors its
+// colour — and then it takes the FULL composed record (the
+// same DlsComposeLightWordsV2 word set a normal lamp writes:
+// flash, phase, f18, speed, tail, corona, colour), not the
+// colour word alone. The colour-only form (the standing
+// behaviour since 2026-11-14) recoloured the lamp but left it
+// on its stock flash pattern while its authored group ran the
+// config's — fbi/fbi2 Stage 1's rear lamp 11 amber but out of
+// sync with lamps 12/13/14 (hardware verdict 2026-11-16; the
+// same trap sat on police3 fascia 10/11 and policet centre 4).
+// This supersedes the colour-only form for exactly that case;
+// a white lamp with NO authored colour keeps the full
+// protection — no writes at all (the headlight rule).
+bool DlsColorRuleSkipsLamp(int32_t settingId, const DlsMode& mode,
+                           int32_t light, bool newFormat) {
+    return DlsMemIsWhiteLamp(settingId, light) &&
+           !(newFormat && DlsModeAuthorsColor(mode, light));
+}
+// Apply one mode to one PHYSICAL block. The id argument is
+// the physical id — the vehicle's resolved model-info index
+// (DlsResolveBinding in DlsMemSync), NOT the carcols id the
+// config was selected by: the block, the §6 verify against
+// the physical setting's carcols signature, the snapshot,
+// the verify latch and the white-lamp rule are all the
+// physical block's own. Every light's record words
 // are written (see DlsComposeLightWords / the V2 compose) —
-// except the white lamps above (the color rule): no word of a
-// white lamp's record is touched, in any setting, by any
-// config — with ONE declared-format exception (§6.5): a stage
-// that authors a colour for a white lamp writes THAT lamp's
-// colour word (brightness-scaled when set); brightness alone
-// never writes it, and its other words stay stock regardless.
-// RotationSeq (+0x0C) likewise stays stock: no field of the
-// contract writes it.
+// except the white lamps the colour rule skips (see
+// DlsColorRuleSkipsLamp): a white lamp with NO authored colour
+// is never touched, in any setting, by any config. The ONE
+// declared-format exception (§6.5): a stage that authors a
+// colour for a white lamp writes that lamp's FULL composed
+// record — the same seven V2 words as any other lamp — so the
+// lamp joins its authored group in pattern as well as colour
+// (2026-11-16; this supersedes the 2026-11-14 colour-word-only
+// form for exactly this case). Brightness alone never unskips
+// a white lamp. RotationSeq (+0x0C) likewise stays stock: no
+// field of the contract writes it.
 // Returns 1 = applied, 0 = table not ready (retry later),
 // -1 = failed (verify gate or write fault; fail dark).
-int32_t DlsMemApplyMode(int32_t id, const DlsMode& mode,
+int32_t DlsMemApplyMode(int32_t physId, const DlsMode& mode,
                         bool newFormat) {
     DlsMemState& m = g_dlsMem;
     if (!m.finished || !m.found) return 0;
-    if (id <= 0 || id >= 16) return -1;
-    if (g_dlsMemIdState[id] == 2) return -1;
-    const uint64_t block = DlsMemBlockFor(id);
+    if (physId <= 0 || physId >= 16) return -1;
+    if (g_dlsMemIdState[physId] == 2) return -1;
+    const uint64_t block = DlsMemBlockFor(physId);
     if (!block) return -1;
-    if (!g_dlsMemSnapValid || g_dlsMemSnapId != id) {
-        if (!DlsMemVerifyBlock(id, block)) {
-            g_dlsMemIdState[id] = 2;
+    if (!g_dlsMemSnapValid || g_dlsMemSnapId != physId) {
+        if (!DlsMemVerifyBlock(physId, block)) {
+            g_dlsMemIdState[physId] = 2;
             ++m.verifyFails;
             m.diagDirty = true;
             return -1;
         }
-        g_dlsMemIdState[id] = 1;
-        g_dlsMemSnapId = id;
+        g_dlsMemIdState[physId] = 1;
+        g_dlsMemSnapId = physId;
         g_dlsMemSnapValid = true;
     }
     for (int32_t light = 0; light < kSigLights; ++light) {
         const uint64_t rec = block + 0x48 +
                              uint64_t(light) * kDmRecordSize;
         uint32_t rb = 0;
-        if (DlsMemIsWhiteLamp(id, light)) {
-            // White lamp: keeps its stock words (color rule) —
-            // except the §6.5 carve-out: a DECLARED stage that
-            // authors a colour for it writes the colour word
-            // only (the editor's EdComposeColorWord rule).
-            if (newFormat && DlsModeAuthorsColor(mode, light)) {
-                uint32_t flash = 0, phase = 0, f18 = 0, speed = 0,
-                         tail = 0, corona = 0, color = 0;
-                DlsComposeLightWordsV2(mode, light, g_dlsMemSnap,
-                                       flash, phase, f18, speed,
-                                       tail, corona, color);
-                if (!DmWriteWord32(rec + kDmColorOff, color, rb) ||
-                    rb != color) {
-                    (void)DlsMemWriteSnapshotBack(block);
-                    return -1;
-                }
-            }
+        if (DlsColorRuleSkipsLamp(physId, mode, light, newFormat)) {
+            // The colour rule: no word of this lamp's record is
+            // written — a white lamp the stage authors no colour
+            // for keeps its stock words whole (the headlight
+            // protection). A white lamp WITH an authored colour
+            // in a declared stage falls through and takes the
+            // full composed record below, like any other lamp
+            // (§6.5, 2026-11-16).
             continue;
         }
         if (newFormat) {
@@ -1584,7 +1956,7 @@ bool g_sceneSirenOwnsSync = false;
 // legacy 0..3, declared 1..8) or kDlsStageOff for no desire
 // (LIVELIGHTS-STAGE-PREP §1; Phase 4 for the declared range).
 void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
-                int32_t settingId) {
+                int32_t settingId, Vehicle veh) {
     DlsMemState& m = g_dlsMem;
     int32_t wantId = 0;
     const DlsMode* wantMode = nullptr;
@@ -1614,6 +1986,7 @@ void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
         m.apWritten = false;
         m.apDefault = false;
         m.apId = 0;
+        m.apPhysId = 0;
         m.apStage = kDlsStageDefault;
         m.apCfg = nullptr;
         g_dlsStageLog.valid = false;
@@ -1629,10 +2002,20 @@ void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
         // there — one place, shared by apply-default stages and
         // the reserved Stage 3 alike.
         if (m.apWritten && m.apId == wantId) DlsMemRestoreApplied();
+        // The hold writes nothing, but the applied state still
+        // names this car's physical block (the rate diagnostic
+        // reads it) — resolve the binding like an apply does.
+        int32_t heldIndex = -1;
+        bool heldFb = true;
+        char heldName[32] = {};
+        const int32_t heldPhys = DlsResolveBinding(
+            wantId, veh, &heldIndex, &heldFb, heldName,
+            int32_t(sizeof(heldName)));
         m.apActive = true;
         m.apWritten = false;
         m.apDefault = true;
         m.apId = wantId;
+        m.apPhysId = heldPhys;
         m.apStage = stage;
         m.apCfg = cfg;
         g_dlsStageLog.valid = false;  // stock-held: nothing written
@@ -1642,15 +2025,30 @@ void DlsMemSync(bool active, const DlsCfg* cfg, int32_t stage,
     if (m.failLatched && m.failId == wantId && m.failStage == stage &&
         m.failCfg == cfg)
         return;  // known-bad target; wait for a different desire
-    const int32_t r = DlsMemApplyMode(wantId, *wantMode, cfg->hasDecl);
+    // The render binding: the physical block this desire's
+    // writes go to is the one the vehicle's stored model-info
+    // index names (the FIB conviction — see the resolution
+    // section). A refused read falls back to the carcols id
+    // and never blocks the apply.
+    int32_t bindIndex = -1;
+    bool bindFb = true;
+    char bindName[32] = {};
+    const int32_t physId = DlsResolveBinding(
+        wantId, veh, &bindIndex, &bindFb, bindName,
+        int32_t(sizeof(bindName)));
+    const int32_t r = DlsMemApplyMode(physId, *wantMode, cfg->hasDecl);
     if (r == 1) {
         m.apActive = true;
         m.apWritten = true;
         m.apDefault = false;
         m.apId = wantId;
+        m.apPhysId = physId;
         m.apStage = stage;
         m.apCfg = cfg;
         m.failLatched = false;
+        // The fix's receipt: the binding this apply used.
+        DlsBindRecord(wantId, bindName, bindIndex, physId, m.apBlock,
+                      bindFb);
         // Publish the applied stage's counts for stations.txt:
         // what the loaded config carried is what the log shows.
         DlsStageLog& S = g_dlsStageLog;
@@ -1699,6 +2097,7 @@ void DlsMemReleaseAll() {
     m.apWritten = false;
     m.apDefault = false;
     m.apId = 0;
+    m.apPhysId = 0;
     m.apStage = kDlsStageDefault;
     m.apCfg = nullptr;
     g_dlsStageLog.valid = false;
@@ -2074,6 +2473,17 @@ bool DlsSirenGateState(Vehicle veh, bool nativeOn,
     (void)veh;  // both modes now read the same state; the
                 // vehicle selected the yield-masked read once
     return nativeOn && nativeAudioOn;
+}
+// Whole-mod draw census (fourth render-thread crash,
+// 2026-11-15): the DLS leg — see the dls.h declaration.
+// The stage is the staged instance's live stage; the
+// siren read is the same native read DlsSirenTick makes
+// every tick on the same vehicle.
+bool DlsCensusState(int32_t& stageOut) {
+    stageOut = g_dls.stage;
+    if (!g_dls.veh) return false;
+    return g_p2n.sirenState &&
+           VEHICLE::IS_VEHICLE_SIREN_ON(g_dls.veh);
 }
 void DlsDleftCycleTap(DlsInstance& in) {
     // DLS Off (the master setting): the stage cycle is inert —
@@ -3140,11 +3550,46 @@ void DlsSirenTick(DlsInstance& in, bool driving, int32_t now,
 // after the creation pass reads it — so the hold may
 // rewrite the entry value for a tick or two after creation;
 // that is harmless, and the counter is still restored to 0
-// at release so vanilla L3 behaviour stays stock. L3 itself
-// is never read, disabled or sampled
-// by this section (control 86 is the game's alone); if he
-// holds L3 mid-burst the game and the burst assert the same
-// bit — harmless.
+// at release so vanilla L3 behaviour stays stock. L3 is
+// READ by this section since the 2026-11-14 horn-hold order
+// (control 86, level only, through the pullover's
+// StopHornDown — never disabled, never sampled for the
+// game: the game still owns the control); if he holds L3
+// mid-burst the game and the burst assert the same bit —
+// harmless. The hold's own writes are the tone section's:
+// the bit every tick and the counter pick for the HOLD
+// tone every tick (the contrast tone, 2026-11-15 — Yelp,
+// unless the selection is already a yelp, when it sounds
+// Priority — DlsToneHoldTone), so a FAST loop created
+// during the hold is born on the hold tone's child, not on
+// the stale sequential-press count the game's release
+// handler left behind. The press edge only OPENS the
+// hold's window (arm delay, his order 2026-11-15): the
+// hold arms 500 ms past the edge (kDlsToneHoldArmMs, the
+// game's vanilla tap window), and the arm fires the tap's
+// own re-entry for the hold tone, so a loop already
+// playing on the selection's child falls and is re-created
+// on the hold child (a counter write alone cannot move a
+// live loop — the child is picked at creation only). A
+// press released before the delay never arms at all — no
+// hold tone, no re-entry, no sustain writes — and the
+// release is a pure vanilla tap. A burst whose deadline
+// passes mid-hold sustains until the release edge
+// (DlsToneTick), and the release edge resets the selection
+// to Wail through DlsToneReset.
+// The siren-off and stand-down releases are GATED since
+// 2026-11-15 (DlsToneOffResetStep): with the siren off the
+// mod owns nothing on the horn path, and the old
+// unconditional per-tick release cleared the horn bit on
+// every tick while he honked — UpdateSiren's OFF case
+// killed the police horn sound on each clear and the input
+// layer re-created it the next frame, so the horn
+// restarted over and over (his "played twice"). The gate
+// fires the release once, on the transition, and never
+// while the horn is held. (The siren-off reset predates
+// the 2026-11-14 L3 build byte-for-byte — the L3 order is
+// what put the horn under test and exposed it, not what
+// introduced it.)
 // Offsets (build 2699, binary-evidenced in
 // SIREN-SURFACE-PROBE-2026-11-09.md; the counter corrected
 // by COUNTER-OFFSET-REDERIVATION-2026-11-09.md): the audio
@@ -3168,17 +3613,62 @@ constexpr uint64_t kDlsToneEntHornBitsOff = 0x838;
 constexpr uint64_t kDlsToneEntStateOff = 0xd70;
 constexpr uint64_t kDlsToneVehCounterOff = 0x1356;
 constexpr int32_t kDlsToneHornBit = 1;
+// The siren set (5-tone re-point, 2026-11-15 — the
+// module walk's layout, CORRECTED 2026-11-15: the
+// unpacked-only read was the cycle failure, see
+// DlsToneResolveSet): audSoundSet at ent+0xB0 is
+// { const SoundSet* m_Data; u32 m_NameHash }; the SoundSet
+// holds numSounds (u32) and Sounds[] entries { Name u32,
+// Sound u32 } (8 bytes), sorted by Name and
+// binary-searched by Find. The struct is packed in the
+// REL blob (numSounds +5, Sounds[] +9) but SPU_ONLY
+// means the packed attribute does NOT apply on Switch,
+// so the runtime layout may be either — the resolve
+// reads both counts and lets 9/11 decide (module-v893's
+// shape, hardware-proven there). The re-point writes a
+// copied Sound value into the FAST entry's Sound field —
+// never a hardcoded hash for the value, only the item
+// NAMES below (the game source's own ATSTRINGHASH values).
+constexpr uint64_t kDlsToneEntSetOff = 0xb0;
+constexpr uint64_t kDlsToneSetNumOff = 8;
+constexpr uint64_t kDlsToneSetSoundsOff = 12;
+constexpr uint64_t kDlsToneSetNumOffPacked = 5;
+constexpr uint64_t kDlsToneSetSoundsOffPacked = 9;
+constexpr uint64_t kDlsToneSetEntrySize = 8;
+constexpr uint32_t kDlsToneSetFastHash = 0x64b8047eu;
+constexpr uint32_t kDlsToneSetExtra1Hash = 0xefcc1783u;
+constexpr uint32_t kDlsToneSetExtra2Hash = 0x22c37d71u;
+constexpr uint32_t kDlsToneSetHornFastHash = 0xcb4a8157u;
+constexpr uint32_t kDlsToneSetHornSlowHash = 0xd91c6c0fu;
 
 DlsTonePlan DlsToneStep(int32_t tone, int32_t ev) {
     DlsTonePlan p;
     p.tone = tone;
     if (ev == kDlsToneEvTap) {
         if (tone == kDlsToneWail) {
-            p.tone = kDlsToneYelp;
+            // Rest -> rest: Wail 2 is a FAST loop held with
+            // NO deadline (enterBurst, noDeadline) on the
+            // stock FAST child (counter 1, SIREN_2).
+            p.tone = kDlsToneWail2;
             p.enterBurst = true;
-            p.counter = 1;  // FAST (yelp) child at creation
-            p.burstMs = kDlsToneYelpMs;
+            p.noDeadline = true;
+            p.counter = 1;  // FAST (Wail 2) child at creation
+            p.burstMs = 0;
+        } else if (tone == kDlsToneWail2) {
+            p.tone = kDlsToneYelp;
+            p.release = true;  // the playing FAST loop must
+            p.enterBurst = true;  // fall and be re-created
+            p.counter = 1;     // FAST child at creation; the
+            p.burstMs = kDlsToneYelpMs;  // yelp sound is the
+                               // set re-point, not the counter
         } else if (tone == kDlsToneYelp) {
+            p.tone = kDlsToneYelp2;
+            p.release = true;
+            p.enterBurst = true;
+            p.counter = 1;     // FAST child again; Yelp 2 is
+            p.burstMs = kDlsToneYelp2Ms;  // the EXTRA2
+                               // re-point of the same child
+        } else if (tone == kDlsToneYelp2) {
             p.tone = kDlsTonePriority;
             p.release = true;  // the playing FAST loop must
             p.enterBurst = true;  // fall and be re-created
@@ -3201,6 +3691,56 @@ DlsTonePlan DlsToneStep(int32_t tone, int32_t ev) {
     return p;
 }
 
+uint8_t DlsToneCounterForTone(int32_t tone) {
+    switch (tone) {
+        case kDlsTonePriority: return 0;  // WARNING child
+        default: return 1;  // Wail, Wail 2, Yelp, Yelp 2:
+                            // the FAST child. The three
+                            // FAST-child tones are told apart
+                            // by the set re-point, never the
+                            // counter — the stock mux has no
+                            // other branch (see dls.h).
+    }
+}
+
+// The L3 hold's contrast tone (pure; his order,
+// 2026-11-15): Yelp, unless the selection is already a
+// yelp — then Priority. The hold always sounds different
+// from the selection, at every tone, using only the
+// game's own machine inputs: Yelp is the Yelp tap's own
+// write (counter 1 + EXTRA1 in the FAST slot), Priority
+// is counter 0 to the WARNING child.
+int32_t DlsToneHoldTone(int32_t tone) {
+    switch (tone) {
+        case kDlsToneYelp:
+        case kDlsToneYelp2:
+            return kDlsTonePriority;
+        default:
+            return kDlsToneYelp;
+    }
+}
+
+// The L3 hold arm delay (pure; his order, 2026-11-15):
+// the hold arms only once the press has lasted
+// kDlsToneHoldArmMs — the game's own vanilla tap window
+// (HistoryPressed(500)). An already-armed press never
+// re-arms: the arm is one shot per press.
+bool DlsToneHoldArmStep(int32_t heldMs, bool armed) {
+    return !armed && heldMs >= kDlsToneHoldArmMs;
+}
+
+uint32_t DlsToneFastValue(int32_t tone, uint32_t origFast,
+                         uint32_t yelp, uint32_t yelpB) {
+    if (tone == kDlsToneWail2) return origFast;
+    if (tone == kDlsToneYelp) return yelp;
+    if (tone == kDlsToneYelp2) return yelpB;
+    return kDlsToneFastNoWrite;
+}
+
+bool DlsToneOffResetStep(bool live, bool hornHeld) {
+    return live && !hornHeld;
+}
+
 DlsMuteTapPlan DlsMuteTapStep(bool muted, int32_t tone) {
     DlsMuteTapPlan p;
     // Muted: the tap is the unmute — the selection does
@@ -3208,6 +3748,31 @@ DlsMuteTapPlan DlsMuteTapStep(bool muted, int32_t tone) {
     // no opinion; the caller runs the ordinary cycle step.
     p.unmute = muted;
     p.tone = muted ? kDlsToneWail : tone;
+    return p;
+}
+
+bool DlsToneMutedEff(bool mutePinned, bool muteValue,
+                     bool manualMuted) {
+    // The pin governs while it holds the car — forced on
+    // AND forced off alike (the tri-state precedence:
+    // config force over manual Auto). Unpinned, the manual
+    // latent is the mute. The same resolution the siren
+    // runtime prints as muted= in its state lines
+    // (DlsSirenTick's mutedShown).
+    return mutePinned ? muteValue : manualMuted;
+}
+
+DlsToneMutePlan DlsToneMuteStep(bool mutedEff, int32_t tone,
+                                bool asserting, bool pending) {
+    DlsToneMutePlan p;
+    // Mute wins over every tone state: a live selection, a
+    // sounding burst (asserting) and an entry in flight
+    // (pending — a tap's arm or a re-entry wait) all cancel
+    // under the mute. At rest (Wail, nothing asserting or
+    // pending) there is nothing to silence and the gate
+    // stays out of the way.
+    p.cancel = mutedEff &&
+               (tone != kDlsToneWail || asserting || pending);
     return p;
 }
 
@@ -3250,7 +3815,9 @@ DlsToneReenterPlan DlsToneReenterTick(DlsToneReenter w,
 
 const char* DlsToneName(int32_t tone) {
     switch (tone) {
+        case kDlsToneWail2: return "Wail 2";
         case kDlsToneYelp: return "Yelp";
+        case kDlsToneYelp2: return "Yelp 2";
         case kDlsTonePriority: return "Priority";
         default: return "Wail";
     }
@@ -3287,10 +3854,87 @@ struct DlsToneRt {
     int32_t deadline = 0;    // game-clock ms the live burst
                              // reverts to Wail — set at ENTRY
                              // (runs through mute gaps)
+    bool deadlineLive = false;  // an entered burst has a
+                             // running deadline (false for a
+                             // rest-tone entry: Wail 2 never
+                             // expires)
+    bool l3Held = false;     // physical L3 (control 86) on
+                             // the last tone tick — the horn
+                             // hold / release edge. The
+                             // button's own state: it is NOT
+                             // reset by vehicle changes (the
+                             // hand does not move with the
+                             // car), only by the next read.
+    int32_t l3PressAt = 0;   // game-clock ms the live path
+                             // last saw an L3 press edge —
+                             // the hold arm delay's origin.
+                             // Set only in the live path, so
+                             // a press that began while the
+                             // context was dead (out of the
+                             // seat, siren off) never opens
+                             // an arm window for this press.
+    bool l3PressLive = false;  // the live path saw this
+                             // press's edge. Gates the arm
+                             // check: without it a stale
+                             // timestamp from an older press
+                             // could arm a hold that was
+                             // never pressed in this context.
+    bool l3Armed = false;    // the hold has been armed for
+                             // this press (one shot per
+                             // press — the arm check never
+                             // fires twice for one hold).
+    int32_t holdTone = kDlsToneWail;  // tone the L3 hold
+                             // sounds, captured at the press
+                             // edge (the contrast tone for
+                             // the selection then); it names
+                             // the armed hold entry in the
+                             // log lines. The hold block
+                             // itself recomputes the contrast
+                             // from the live selection each
+                             // tick (DlsToneHoldTone), so a
+                             // tap mid-hold retargets the
+                             // hold's writes to the new
+                             // selection.
+    bool holdWait = false;   // the pending re-entry belongs
+                             // to the L3 hold (not a tap):
+                             // its wait is driven with the
+                             // bit cleared (see DlsToneTick),
+                             // and its entry / active lines
+                             // name the hold tone, not the
+                             // selection. Cleared when the
+                             // entry is live (FAST observed),
+                             // when a tap takes the entry
+                             // over, and on every final
+                             // release.
+    // The siren set (5-tone re-point, 2026-11-15): resolved
+    // once per vehicle binding by DlsToneResolveSet. The set
+    // metadata is per set-name (shared across same-model
+    // cars), so the FAST slot is restored on every final
+    // release and on a vehicle change — never stranded.
+    uint64_t setPtr = 0;     // SoundSet* (m_Data at ent+0xB0)
+    uint64_t fastField = 0;  // address of the FAST entry's
+                             // Sound u32 inside Sounds[]
+    uint32_t origFastVal = 0;  // the FAST value as loaded
+                             // (Wail 2's sound)
+    uint32_t yelpVal = 0;    // the set's EXTRA1 value (Yelp;
+                             // HORN_FAST on a v3.4 RPF)
+    uint32_t yelpBVal = 0;   // the set's EXTRA2 value (Yelp 2;
+                             // HORN_SLOW on a v3.4 RPF)
+    bool setResolved = false;  // the set verified + snapshotted
+    bool setHasYelps = false;  // yelp values found (else the
+                             // yelps fall back to the stock
+                             // FAST child, silently degraded)
+    bool repointLive = false;  // the FAST slot currently holds
+                             // a non-loaded value: a restore
+                             // is owed on release
 };
 DlsToneRt g_dlsTone;
 
 void DlsToneLog(const StrBuf& line) { DlsRtLogPush(line.buf); }
+
+// Forward: the set resolve (defined below, beside the
+// other tone writers) — Validate calls it.
+bool DlsToneResolveSet(const char*& reason);
 
 // The probe's validation chain (query-first, veh+0x1230
 // discipline): every leg is a read; a single failure names
@@ -3343,12 +3987,14 @@ bool DlsToneValidate(Vehicle veh, const char*& reason) {
     }
     rt.vehPtr = vehPtr;
     rt.audio = audio;
+    if (!DlsToneResolveSet(reason)) return false;
     return true;
 }
 // The cheap per-tick re-check while driving the surface:
 // span still mapped, back-pointer still ours, state still a
-// state. A failure is a validation loss (the caller resets
-// and the feature goes inert for this vehicle).
+// state, set header still readable. A failure is a
+// validation loss (the caller resets and the feature goes
+// inert for this vehicle).
 bool DlsToneSurfaceAlive() {
     DlsToneRt& rt = g_dlsTone;
     if (!rt.vehPtr || !rt.audio) return false;
@@ -3357,6 +4003,8 @@ bool DlsToneSurfaceAlive() {
         rt.vehPtr)
         return false;
     if (DmReadU32(rt.audio + kDlsToneEntStateOff) > 3)
+        return false;
+    if (rt.setResolved && !DmReadable(rt.setPtr, 16))
         return false;
     return true;
 }
@@ -3399,19 +4047,219 @@ int32_t DlsToneReadCounter() {
     if (!DmReadable(a, 1)) return -1;
     return int32_t(*reinterpret_cast<volatile uint8_t*>(a));
 }
+// Resolve the siren set for this vehicle (5-tone re-point,
+// 2026-11-15 — the module walk's ResolveToneTarget,
+// adapted to this file's query-first discipline, dual
+// layout since the 2026-11-15 cycle fix): read the set
+// pointer out of the audio entity, verify the SoundSet
+// layout live (numSounds 9 or 11 read at BOTH the packed
+// +5 and unpacked +8 offsets, FAST present in Sounds[] at
+// the winning offset), and snapshot the FAST field
+// address plus the loaded FAST value and the yelp
+// values. The yelp values come from EXTRA1 / EXTRA2 when
+// present, else the HORN_FAST / HORN_SLOW fallback (a v3.4
+// RPF). A set with no yelp items at all does NOT fail
+// validation — the yelps degrade to the stock FAST child
+// (today's Yelp sound) and the fact is logged once per
+// vehicle. A missing set, a wrong size, or a missing FAST
+// item DOES fail: the tone surface is inert for this
+// vehicle rather than writing blind. Called once per
+// binding, from DlsToneValidate.
+bool DlsToneResolveSet(const char*& reason) {
+    DlsToneRt& rt = g_dlsTone;
+    rt.setPtr = 0;
+    rt.fastField = 0;
+    rt.origFastVal = 0;
+    rt.yelpVal = 0;
+    rt.yelpBVal = 0;
+    rt.setResolved = false;
+    rt.setHasYelps = false;
+    rt.repointLive = false;
+    if (!rt.audio) {
+        reason = "no audio entity";
+        return false;
+    }
+    if (!DmReadable(rt.audio + kDlsToneEntSetOff, 8)) {
+        reason = "siren set pointer unreadable";
+        return false;
+    }
+    const uint64_t setData =
+        DlsPinReadU64(rt.audio + kDlsToneEntSetOff);
+    if (!setData) {
+        reason = "no siren set";
+        return false;
+    }
+    if (!DmReadable(setData, 0x100)) {
+        reason = "siren set unreadable";
+        return false;
+    }
+    // Layout, dual-read (2026-11-15 — the 5-tone cycle
+    // failure, convicted from the module's own hardware
+    // logs): the 5-tone build read numSounds ONLY at +8
+    // (the unpacked C++ struct layout), but the loaded
+    // SoundSet on this title is stored PACKED (the REL
+    // blob layout: numSounds +5, Sounds[] +9 — the
+    // v3.7 builder's parse_items reads the count at 5
+    // and the items at 9). The +8 read on a packed set
+    // returns the low 3 bytes of Sounds[0].Name over the
+    // count's zero byte — 0xC37D7100 on the v3.7 ladder
+    // sets (EXTRA2, 0x22C37D71, sorts first) — which
+    // failed the 9/11 check, so validation failed, the
+    // surface went inert, and every Down tap died in
+    // DlsToneTap: no cycling at all. The module's logs
+    // show both sides (siren_1_59be: +8 read fails with
+    // exactly 3279778048; siren_2/3/4: the packed read
+    // resolves numSounds=11). Try packed first, then
+    // unpacked — whichever reads 9 or 11 wins, and the
+    // matching Sounds offset is used for the scan
+    // (module-v893's shape). A set matching NEITHER
+    // fails with both values named, so the next
+    // diagnosis is one line.
+    const uint32_t nPacked =
+        DmReadU32(setData + kDlsToneSetNumOffPacked);
+    const uint32_t nUnpacked =
+        DmReadU32(setData + kDlsToneSetNumOff);
+    uint32_t num = 0;
+    uint64_t soundsOff = 0;
+    if (nPacked == 9 || nPacked == 11) {
+        num = nPacked;
+        soundsOff = kDlsToneSetSoundsOffPacked;
+    } else if (nUnpacked == 9 || nUnpacked == 11) {
+        num = nUnpacked;
+        soundsOff = kDlsToneSetSoundsOff;
+    }
+    if (!num) {
+        reason = "siren set size not 9/11 (packed/unpacked)";
+        return false;
+    }
+    if (!DmReadable(setData + soundsOff,
+                    uint64_t(num) * kDlsToneSetEntrySize)) {
+        reason = "siren set sounds unreadable";
+        return false;
+    }
+    uint64_t fastField = 0, extra1Field = 0, extra2Field = 0;
+    uint64_t hornFastField = 0, hornSlowField = 0;
+    for (uint32_t i = 0; i < num; ++i) {
+        const uint64_t e = setData + soundsOff +
+                           uint64_t(i) * kDlsToneSetEntrySize;
+        const uint32_t name = DmReadU32(e);
+        if (name == kDlsToneSetFastHash) fastField = e + 4;
+        else if (name == kDlsToneSetExtra1Hash) extra1Field = e + 4;
+        else if (name == kDlsToneSetExtra2Hash) extra2Field = e + 4;
+        else if (name == kDlsToneSetHornFastHash)
+            hornFastField = e + 4;
+        else if (name == kDlsToneSetHornSlowHash)
+            hornSlowField = e + 4;
+    }
+    if (!fastField) {
+        reason = "siren set missing FAST";
+        return false;
+    }
+    const uint64_t yelpField =
+        extra1Field ? extra1Field : hornFastField;
+    const uint64_t yelpBField =
+        extra2Field ? extra2Field : hornSlowField;
+    rt.setPtr = setData;
+    rt.fastField = fastField;
+    rt.origFastVal = DmReadU32(fastField);
+    rt.setResolved = true;
+    if (yelpField && yelpBField) {
+        // The FAST field must be writable or the re-point is
+        // impossible: degrade the same way as a missing yelp
+        // item, never fail the whole tone surface for it.
+        if (DmQueryRange(fastField, 4, true)) {
+            rt.yelpVal = DmReadU32(yelpField);
+            rt.yelpBVal = DmReadU32(yelpBField);
+            rt.setHasYelps = true;
+        }
+    }
+    StrBuf line;
+    line.Add("tone set resolved numSounds=");
+    line.Num(int32_t(num));
+    line.Add(soundsOff == kDlsToneSetSoundsOffPacked
+                 ? " (packed)"
+                 : " (unpacked)");
+    line.Add(" FAST=");
+    line.Hex(rt.origFastVal);
+    if (rt.setHasYelps) {
+        line.Add(extra1Field ? " EXTRA1=" : " HORN_FAST=");
+        line.Hex(rt.yelpVal);
+        line.Add(extra2Field ? " EXTRA2=" : " HORN_SLOW=");
+        line.Hex(rt.yelpBVal);
+    } else {
+        line.Add(" no yelp items — yelps fall back to stock "
+                 "FAST");
+    }
+    DlsToneLog(line);
+    return true;
+}
+// Write a value into the set's FAST Sound field: only when
+// it differs (a no-op re-point costs no write), validated
+// by read-back. Returns false when the field is
+// unwritable or the write did not stick — the caller logs
+// and continues degraded, never fails inert for it.
+bool DlsToneSetFastValue(uint32_t v) {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.fastField) return false;
+    if (DmReadU32(rt.fastField) == v) return true;
+    uint32_t rb = 0;
+    if (!DmWriteWord32(rt.fastField, v, rb)) return false;
+    return rb == v;
+}
+// Point the FAST slot at the value the given tone needs
+// (the pure DlsToneFastValue over the resolved copies), at
+// a tone entry — BEFORE the ENTER phase settles, so the
+// DRIVE creation reads the right value (the module walk's
+// timing). A tone that needs no write leaves the slot
+// alone; a failed write is logged once and the entry
+// continues on the stock FAST child.
+void DlsToneApplyFastForTone(int32_t tone) {
+    DlsToneRt& rt = g_dlsTone;
+    if (!rt.setResolved || !rt.setHasYelps) return;
+    const uint32_t v = DlsToneFastValue(tone, rt.origFastVal,
+                                        rt.yelpVal, rt.yelpBVal);
+    if (v == kDlsToneFastNoWrite) return;
+    if (!DlsToneSetFastValue(v)) {
+        StrBuf line;
+        line.Add("tone set: FAST write did not stick tone=");
+        line.Add(DlsToneName(tone));
+        DlsToneLog(line);
+        return;
+    }
+    rt.repointLive = (v != rt.origFastVal);
+}
 // End any live burst for good: the bit cleared ONCE and
 // the counter restored to 0, so the car is left exactly as
 // vanilla L3 expects it; any pending entry, re-entry wait
-// or counter hold dies with it. Safe to call in any state —
-// the writes are individually guarded and the bookkeeping
-// is idempotent.
+// or counter hold dies with it. The set is restored too:
+// a re-pointed FAST slot is put back to its loaded value
+// here (the one funnel every final release passes
+// through — expiry, reset, Wail-step, mute-tap, vehicle
+// change, stand-down), so a re-point never outlives the
+// burst that needed it. A restore that fails to stick
+// leaves repointLive set, so the next release retries it.
+// Safe to call in any state — the writes are individually
+// guarded and the bookkeeping is idempotent.
 void DlsToneRelease() {
     DlsToneRt& rt = g_dlsTone;
     if (rt.audio) DlsToneSetBit(false);
     if (rt.vehPtr) DlsToneSetCounter(0);
+    if (rt.setResolved && rt.repointLive && rt.fastField) {
+        if (DlsToneSetFastValue(rt.origFastVal))
+            rt.repointLive = false;
+    }
     rt.asserting = false;
     rt.pending = false;
     rt.counterHold = false;
+    rt.deadlineLive = false;
+    rt.l3PressLive = false;  // a final release ends the
+    rt.l3Armed = false;      // hold's arm window too: a
+                             // press from before the reset
+                             // must not arm a hold after it
+    rt.holdWait = false;  // a final release ends any hold:
+    rt.holdTone = kDlsToneWail;  // the tone is Wail and the
+                             // slot is restored above, so no
+                             // hold entry survives this
     rt.reenter = DlsToneReenterCancel(rt.reenter);
 }
 // A burst-to-burst step's release — NOT a final release:
@@ -3419,6 +4267,10 @@ void DlsToneRelease() {
 // counter is deliberately NOT restored (the re-entry writes
 // it next, and the ordering stays provably entry-last) and
 // the pending entry / wait bookkeeping is the caller's.
+// The set is NOT restored here either: the next tone's
+// re-point is written at the tap that armed this release,
+// and it overwrites the slot before the new entry's
+// creation reads it.
 void DlsToneStepRelease() {
     DlsToneRt& rt = g_dlsTone;
     if (rt.audio) DlsToneSetBit(false);
@@ -3503,20 +4355,38 @@ void DlsToneTap(int32_t now) {
     const DlsTonePlan plan = DlsToneStep(rt.tone, kDlsToneEvTap);
     rt.tone = plan.tone;
     if (plan.enterBurst) {
+        // Point the FAST slot at this tone's sound NOW —
+        // before the ENTER phase settles, so the DRIVE
+        // creation reads the right value (the module
+        // walk's timing). A rest tone writes the loaded
+        // value back; a yelp writes its EXTRA value; a
+        // tone that needs no write leaves the slot alone.
+        // A failed write is logged inside and the entry
+        // continues on the stock FAST child.
+        DlsToneApplyFastForTone(plan.tone);
         // Live = a burst is asserted, mid-entry, or already
         // owed: stepping on from one with a release owed is
         // the burst-to-burst case, gated on observed SLOW.
+        // A rest tone arms no deadline (burstMs 0 — the
+        // entry reads it as "no deadline", never "now").
         const bool live = rt.asserting || rt.counterHold ||
                           rt.pending;
         const bool wasWaiting = rt.reenter.waiting;
         rt.reenter = DlsToneReenterArm(rt.reenter,
                                        plan.counter,
-                                       plan.burstMs,
+                                       plan.noDeadline
+                                           ? 0
+                                           : plan.burstMs,
                                        plan.release && live);
         if (plan.release) DlsToneStepRelease();
         if (rt.reenter.waiting && !wasWaiting)
             rt.waitSince = now;
         rt.pending = true;
+        // The pending entry is the tap's now, not the
+        // hold's: a hold in progress loses its entry to
+        // the tap (the selection moved), and the hold
+        // block's writes follow the new selection.
+        rt.holdWait = false;
     } else if (plan.release) {
         // A step to Wail: the final release — it also
         // cancels any wait in progress (stay released).
@@ -3564,7 +4434,45 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
         rt.asserting = false;
         rt.pending = false;
         rt.counterHold = false;
+        rt.deadlineLive = false;
+        rt.setPtr = 0;
+        rt.fastField = 0;
+        rt.origFastVal = 0;
+        rt.yelpVal = 0;
+        rt.yelpBVal = 0;
+        rt.setResolved = false;
+        rt.setHasYelps = false;
+        rt.repointLive = false;
         rt.reenter.waiting = false;
+        rt.l3PressAt = 0;
+        rt.l3PressLive = false;  // a new binding means the
+        rt.l3Armed = false;      // hold is re-armed only by
+                                 // a fresh press in this car
+        rt.holdTone = kDlsToneWail;
+        rt.holdWait = false;
+    }
+    // The L3 edge (his order, 2026-11-14): read the physical
+    // horn button every tick, in the live path and in the
+    // early-return paths alike, so the edge can never go
+    // stale — a release while the context was dead must not
+    // fire as a phantom reset on the next live tick. The
+    // ACTION lives below, past validation: only a live
+    // context owns a reset (the early returns below reset
+    // the tone through their own paths already).
+    const bool l3Now = StopHornDown();
+    const bool l3Released = rt.l3Held && !l3Now;
+    const bool l3Pressed = l3Now && !rt.l3Held;
+    rt.l3Held = l3Now;
+    if (l3Released) {
+        // The press is over: any un-armed hold dies with
+        // it — a sub-500 ms press never armed, so there is
+        // nothing to reset beyond the press state itself.
+        // This runs at the top, in the live path and the
+        // early-return paths alike, so the press state can
+        // never go stale across a dead context. The release
+        // edge below still resets the tone as today.
+        rt.l3PressLive = false;
+        rt.l3Armed = false;
     }
     if (!driving) {
         // Out of the driver's seat the burst cannot be held
@@ -3575,7 +4483,26 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
     const bool sirenOn = g_p2n.sirenState &&
                          VEHICLE::IS_VEHICLE_SIREN_ON(in.veh);
     if (in.stage == kDlsStageOff || !sirenOn) {
-        DlsToneReset("siren off");
+        // The siren-off release (2026-11-15, the double-
+        // honk): GATED, never per-tick. With the siren off
+        // the mod owns nothing on the horn path — the game
+        // does — so the old unconditional release cleared
+        // the horn bit on every tick while he honked, and
+        // UpdateSiren's OFF case killed the police horn
+        // sound on each clear while the input layer
+        // re-created it the next frame: the horn restarted
+        // over and over. The gate fires the release once,
+        // on the transition tick (live state goes idle in
+        // the reset, so later ticks skip), and never while
+        // the horn is held. The same gate guards the
+        // runtime stand-down below. The gate is the pure
+        // DlsToneOffResetStep (host-covered); the release
+        // itself, the counter restore and the reset log are
+        // unchanged.
+        const bool live = rt.tone != kDlsToneWail ||
+                          rt.asserting || rt.pending;
+        if (DlsToneOffResetStep(live, l3Now))
+            DlsToneReset("siren off");
         return;
     }
     if (rt.inert) return;
@@ -3604,13 +4531,148 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
         DlsToneFailInert("validation lost");
         return;
     }
+    // Mute wins over every tone state (his report,
+    // 2026-11-16: "if you are on an other tone than wail,
+    // and you try to mute or cycle to a muted stage, you'll
+    // still be able to hear the sound"). Both mute paths —
+    // the manual hold-Down toggle and a stage's mute= pin —
+    // land ONLY in the vehicle's muted flag (DlsDleftFireHold
+    // / DlsSirenTick's plan write), and the game's siren
+    // machine honours that flag in exactly one place: the
+    // SLOW case stops on !isSirenOn (vehicleaudioentity.cpp,
+    // UpdateSiren — isSirenOn folds in GetIsSirenAudioOn,
+    // VehicleFlags.h:38, which the script mute flag gates).
+    // The FAST case never reads it: FAST is left only when
+    // the horn bit drops (:10161), and every non-Wail tone
+    // is a FAST/WARNING child this tick holds up with its
+    // own per-tick horn-bit assertion below — so a burst
+    // sounded straight through any mute until its deadline,
+    // and Wail 2 (no deadline) forever. The gate therefore
+    // cancels the tone STATE, through the same full release
+    // every other ending uses: bit cleared once, counter
+    // restored, FAST slot restored, selection to Wail. The
+    // cancelled burst cannot re-assert (nothing is asserting
+    // or pending after the release, and this gate stands
+    // ahead of every entry/assert block in the tick, so an
+    // entry a tap arms under a stage pin dies on the first
+    // tick before it can enter); a deadline can no longer
+    // land audibly (expiry at Wail is the step's no-op, and
+    // the release already happened here); and the siren
+    // that remains is the SLOW loop the flag DOES gate —
+    // silent while muted, Wail when the mute lifts. The
+    // mute resolution is the runtime's own (the pin over
+    // the latent, both directions), read from the siren
+    // runtime's frame state — DlsTick runs DlsSirenTick
+    // ahead of this tick on the same frame, so a stage
+    // entered this frame cancels on this frame; the manual
+    // toggle fires in the classifier ahead of both. The
+    // decision is the pure DlsToneMuteStep over the pure
+    // DlsToneMutedEff (host-covered).
+    {
+        const DlsToneMutePlan mp = DlsToneMuteStep(
+            DlsToneMutedEff(g_dlsSirenRt.mutePinned,
+                            g_dlsSirenRt.muteValue,
+                            g_dlsMutedLatent),
+            rt.tone, rt.asserting, rt.pending);
+        if (mp.cancel) DlsToneReset("muted");
+    }
+    // The L3 release edge: the tone goes home (Wail) through
+    // the existing reset path — the pure step's reset row, not
+    // a counter write — so the release means "home tone"
+    // whatever the ladder: the pending 5-tone ladder keeps
+    // Wail as the home tone, and this line never names a
+    // counter. A standing Wail resets silently; a live burst
+    // or a pending entry is cancelled the same way a Down-tap
+    // to Wail cancels it. The fall-through is safe: the reset
+    // clears asserting, pending, the counter hold and the
+    // re-entry wait, so every block below is inert on this
+    // tick (and the hold block's l3Now is false by the edge
+    // itself).
+    if (l3Released) DlsToneReset("l3 release");
+    // The L3 press edge (hold arm-delay, his order,
+    // 2026-11-15): the edge only OPENS the hold's window
+    // — the press timestamp is recorded and the hold arms
+    // later, once the press has lasted kDlsToneHoldArmMs
+    // (the game's 500 ms vanilla tap window). A press
+    // released before that is a pure vanilla tap: the hold
+    // never arms, so there is no hold tone, no re-entry,
+    // no pending entry left behind. The press is recorded
+    // here, in the live path only — a press that began
+    // while the context was dead (out of the seat, siren
+    // off) never opens a window for this press.
+    if (l3Pressed) {
+        rt.l3PressAt = now;
+        rt.l3PressLive = true;
+        rt.l3Armed = false;
+    }
+    // The arm (500 ms past the press edge): the hold
+    // sounds the contrast tone for the selection then —
+    // Yelp, unless the selection is already a yelp, when
+    // it sounds Priority. The edge arms the tap's own
+    // re-entry machinery for the hold tone (its counter,
+    // no deadline — the hold sustains until release) with
+    // the hold tone's FAST-slot value written first, so a
+    // playing loop — if any — falls and is re-created on
+    // the hold child, exactly as a tap step re-creates it.
+    // A tap's entry already in flight is RETARGETED (the
+    // re-entry arm's documented behaviour): the newest
+    // input wins the sound, the selection is untouched,
+    // and the release edge still resets to Wail. The
+    // step-release here is the release the re-entry owes
+    // — the bit is cleared once, and the wait below keeps
+    // it clear while the hold is held (the game's input
+    // layer re-sets it every frame while L3 is held, so a
+    // single clear would be undone before the fall). The
+    // arm is one shot per press (DlsToneHoldArmStep):
+    // once armed, the check never fires again for this
+    // hold, and the release edge above clears the arm
+    // state. A release after an armed hold is past the
+    // game's 500 ms window by construction, so the
+    // vanilla siren toggle cannot fire on it
+    // (HistoryPressed(500) reads the press edge, now
+    // outside the window).
+    if (l3Now && rt.l3PressLive &&
+        DlsToneHoldArmStep(int32_t(now - rt.l3PressAt),
+                           rt.l3Armed)) {
+        rt.l3Armed = true;
+        rt.holdTone = DlsToneHoldTone(rt.tone);
+        DlsToneApplyFastForTone(rt.holdTone);
+        const int32_t holdCounter =
+            DlsToneCounterForTone(rt.holdTone);
+        const bool wasWaiting = rt.reenter.waiting;
+        rt.reenter = DlsToneReenterArm(rt.reenter, holdCounter,
+                                       0, true);
+        DlsToneStepRelease();
+        if (rt.reenter.waiting && !wasWaiting)
+            rt.waitSince = now;
+        rt.pending = true;
+        rt.holdWait = true;
+        StrBuf line;
+        line.Add("tone hold tone=");
+        line.Add(DlsToneName(rt.holdTone));
+        line.Add(" from=");
+        line.Add(DlsToneName(rt.tone));
+        line.Add(" armMs=");
+        line.Num(int32_t(now - rt.l3PressAt));
+        DlsToneLog(line);
+    }
     // Burst expiry, on the game clock: the deadline is set
     // at ENTRY and runs through mute gaps, so a burst whose
     // time passes in a gap is already Wail when the sound
     // returns. Asserting is true exactly while an entered
     // burst lives — a pending entry or a re-entry wait has
     // no deadline yet (a step's wait never eats the burst).
-    if (rt.asserting && int32_t(now - rt.deadline) >= 0) {
+    // The deadline does NOT fire while L3 is held: the
+    // deadline is a duration, not a cut — while the physical
+    // horn is held the burst sustains (the hold block below
+    // keeps asserting the hold tone), and the release edge
+    // above resets it. Without the deferral, a hold longer
+    // than the burst would sound the stale child after the
+    // mod's state moved to Wail while the game still held
+    // the bit (the 2026-11-14 mid-hold divergence, found
+    // in the code before this build).
+    if (rt.asserting && rt.deadlineLive &&
+        int32_t(now - rt.deadline) >= 0 && !l3Now) {
         const DlsTonePlan plan =
             DlsToneStep(rt.tone, kDlsToneEvExpired);
         rt.tone = plan.tone;
@@ -3638,17 +4700,42 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
         // The re-entry wait: stay released until the
         // machine itself is observed back at SLOW (or the
         // cap degrades the wait to an immediate entry —
-        // logged either way). Nothing else runs meanwhile.
+        // logged either way). Nothing else runs meanwhile
+        // — EXCEPT, while the horn is physically held,
+        // the wait's own bookkeeping: the game's input
+        // layer re-sets the horn bit every frame while L3
+        // is held (PlayVehicleHorn, ProcessSirenAndHorn),
+        // so the release that opened this wait would be
+        // undone before the fall if the bit were left
+        // alone — the bit is cleared every wait tick, and
+        // the pending entry's counter is held written so
+        // any creation in the fall reads this entry's
+        // pick, not a stale one. (A tap wait with L3 up
+        // needs none of this: the game itself clears the
+        // bit every frame via StopHorn.) The writes are
+        // silent — a rejected write just lets the wait run
+        // on to its cap, it never kills the surface.
         const DlsToneReenterPlan wp = DlsToneReenterTick(
             rt.reenter, state, int32_t(now - rt.waitSince));
-        if (!wp.enter) return;
+        if (!wp.enter) {
+            if (l3Now) {
+                DlsToneSetBit(false);
+                DlsToneSetCounter(uint8_t(rt.reenter.counter));
+            }
+            return;
+        }
         rt.reenter.waiting = false;
         StrBuf line;
+        if (rt.holdWait) {
+            line.Add("tone hold reentry ");
+        } else {
+            line.Add("tone reentry ");
+        }
         if (wp.sawSlow) {
-            line.Add("tone reentry sawSlow ms=");
+            line.Add("sawSlow ms=");
             line.Num(int32_t(now - rt.waitSince));
         } else {
-            line.Add("tone reentry timeout");
+            line.Add("timeout");
         }
         DlsToneLog(line);
         // Fall through to the entry below (still sounding-
@@ -3669,10 +4756,22 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
         rt.pending = false;
         rt.asserting = true;
         rt.counterHold = true;
-        rt.deadline = now + rt.reenter.burstMs;
+        // A rest-tone entry arms no deadline (burstMs 0 —
+        // Wail 2 asserts until the next tap or reset);
+        // a burst entry's deadline runs from here.
+        rt.deadlineLive = rt.reenter.burstMs > 0;
+        if (rt.deadlineLive)
+            rt.deadline = now + rt.reenter.burstMs;
         StrBuf line;
-        line.Add("tone burst enter tone=");
-        line.Add(DlsToneName(rt.tone));
+        if (rt.holdWait) {
+            line.Add("tone hold enter tone=");
+            line.Add(DlsToneName(rt.holdTone));
+            line.Add(" from=");
+            line.Add(DlsToneName(rt.tone));
+        } else {
+            line.Add("tone burst enter tone=");
+            line.Add(DlsToneName(rt.tone));
+        }
         line.Add(" counter=");
         line.Num(rt.reenter.counter);
         DlsToneLog(line);
@@ -3699,11 +4798,25 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
         if (state == 2) {
             rt.counterHold = false;
             StrBuf line;
-            line.Add("tone burst active tone=");
-            line.Add(DlsToneName(rt.tone));
+            if (rt.holdWait) {
+                line.Add("tone hold active tone=");
+                line.Add(DlsToneName(rt.holdTone));
+                line.Add(" from=");
+                line.Add(DlsToneName(rt.tone));
+            } else {
+                line.Add("tone burst active tone=");
+                line.Add(DlsToneName(rt.tone));
+            }
             line.Add(" cntNow=");
             line.Num(cntNow);
             DlsToneLog(line);
+            // The hold's entry is live: the wait's work is
+            // done, and the hold tone is now the loop's
+            // sound — the hold marker drops here so the
+            // release path reads as the ordinary reset it
+            // is. The hold block below keeps the hold
+            // tone's counter + slot in place until then.
+            rt.holdWait = false;
         }
     }
     if (rt.asserting && sounding) {
@@ -3714,26 +4827,117 @@ void DlsToneTick(DlsInstance& in, bool driving, int32_t now) {
             return;
         }
     }
+    if (rt.l3Armed && l3Now && sounding) {
+        // The L3 horn hold — the CONTRAST tone (his order,
+        // 2026-11-15), not the current tone: Yelp, unless
+        // the selection is already a yelp, when it sounds
+        // Priority (DlsToneHoldTone). The counter pick and
+        // the FAST-slot value are the HOLD tone's: Yelp is
+        // the Yelp tap's own write (counter 1 + EXTRA1 in
+        // the slot), Priority is counter 0 to the WARNING
+        // child. The release edge resets the selection to
+        // Wail through the existing path, and that release
+        // restores the slot to its loaded value.
+        // ARM-GATED (2026-11-15, the hold arm delay): this
+        // block runs only once the hold has armed (500 ms
+        // past the press edge). Before that the mod writes
+        // nothing on the hold path — the game owns the horn
+        // outright (the vanilla horn, on whatever child
+        // the counter + slot currently name) — so a short
+        // press cannot blip the hold tone through this
+        // block while the arm itself is still pending.
+        // The slot value is re-applied every tick, not
+        // just at the press edge: a Down tap mid-hold
+        // restores the slot to its loaded value (its own
+        // release), and the hold must keep its own value
+        // in place for the whole hold, not just at the
+        // edge. The write is silent and cheap —
+        // DlsToneSetFastValue short-circuits when the
+        // value is already in place, so this is a read +
+        // compare per tick and a store only when the slot
+        // was clobbered.
+        const int32_t ht = DlsToneHoldTone(rt.tone);
+        const uint32_t hv = DlsToneFastValue(ht, rt.origFastVal,
+                                             rt.yelpVal,
+                                             rt.yelpBVal);
+        if (hv != kDlsToneFastNoWrite) DlsToneSetFastValue(hv);
+        // The counter write is skipped while any entry is
+        // in flight (a pending wait or a counter hold):
+        // the entry's own counter owns the creation
+        // window, and this block runs last in the tick, so
+        // writing here would overwrite a tap entry's pick
+        // (a tap mid-hold retargets the entry to its own
+        // tone). The bit is still asserted every tick —
+        // the hold sustains whatever loop is live.
+        if (!rt.pending && !rt.counterHold) {
+            if (!DlsToneSetCounter(DlsToneCounterForTone(ht))) {
+                DlsToneFailInert("write rejected");
+                return;
+            }
+        }
+        if (!DlsToneSetBit(true)) {
+            DlsToneFailInert("write rejected");
+            return;
+        }
+    }
 }
 // The runtimes stand-down (DLS Off / scene owns the sync):
-// release and reset, logged once when something was live.
-void DlsToneStandDown() { DlsToneReset("runtime off"); }
+// release and reset, logged once when something was live —
+// under the same gate as the siren-off path (2026-11-15):
+// with the runtimes down the mod owns nothing on the horn
+// path either, so a per-tick release would fight the
+// game's horn the same way. The horn read is fresh here
+// (this path runs instead of the tone tick, so the tick's
+// edge read is stale). The !driving and vehicle-change
+// releases are deliberately NOT gated: there the mod is
+// detaching from a car it may have asserted on, and the
+// bit must be left clean (a held horn there belongs to no
+// car the player is in).
+void DlsToneStandDown() {
+    DlsToneRt& rt = g_dlsTone;
+    const bool live = rt.tone != kDlsToneWail ||
+                      rt.asserting || rt.pending;
+    if (DlsToneOffResetStep(live, StopHornDown()))
+        DlsToneReset("runtime off");
+}
 // The vehicle-gone detach: the car no longer exists, so
-// there is nothing to release TO — the state is simply
-// forgotten (the siren runtime's fields die the same way in
-// that block).
+// there is nothing to release TO — the tone state is simply
+// forgotten, with ONE exception: the siren set is shared
+// game data, not per-vehicle memory, so a re-pointed FAST
+// slot is restored first (guarded by the writability
+// query — a dead set simply skips it) rather than stranded
+// for every same-set car that follows.
 void DlsToneForget() {
     DlsToneRt& rt = g_dlsTone;
+    if (rt.setResolved && rt.repointLive && rt.fastField) {
+        if (DlsToneSetFastValue(rt.origFastVal)) {
+            rt.repointLive = false;
+            StrBuf line;
+            line.Add("tone set restored (vehicle gone)");
+            DlsToneLog(line);
+        }
+    }
     rt.tone = kDlsToneWail;
     rt.asserting = false;
     rt.pending = false;
     rt.counterHold = false;
+    rt.deadlineLive = false;
     rt.reenter.waiting = false;
+    rt.holdTone = kDlsToneWail;
+    rt.holdWait = false;
     rt.veh = 0;
     rt.vehPtr = 0;
     rt.audio = 0;
     rt.validated = false;
     rt.inert = false;
+    rt.setPtr = 0;
+    rt.fastField = 0;
+    rt.origFastVal = 0;
+    rt.yelpVal = 0;
+    rt.yelpBVal = 0;
+    rt.setResolved = false;
+    rt.setHasYelps = false;
+    rt.repointLive = false;
 }
 
 // ----- Phase 4: the breathe forcer ----------------------------------------------
@@ -4617,8 +5821,10 @@ void DlsTick() {
         g_dlsSirenRt.mutePinned = false;  // its car is gone
         g_dlsSirenRt.yieldPinned = false;
         g_dlsSirenRt.yieldOff = false;
-        DlsToneForget();  // its car is gone (no writes: the
-                          // tone state is simply forgotten)
+        DlsToneForget();  // its car is gone (the tone state
+                          // is forgotten; a re-pointed FAST
+                          // slot is restored first — the set
+                          // is shared game data, not the car)
         DlsForceClearAll();
         DlsMemReleaseAll(); // the written block outlives the car
         const int32_t resetStage = DlsInitialStage(in.cfg);
@@ -4899,7 +6105,7 @@ void DlsTick() {
     // no compose, BPM or head/tail writes from this runtime
     // while the setting is off.
     if (!g_sceneSirenOwnsSync)
-        DlsMemSync(dlsOn, in.cfg, in.stage, in.settingId);
+        DlsMemSync(dlsOn, in.cfg, in.stage, in.settingId, in.veh);
     // The v23 runtimes (after the sync, so both key off the
     // stage the backend just applied): the siren runtime
     // (§2, corrected — an Off stage mutes + sets has_siren_on
@@ -4993,10 +6199,10 @@ void DlsTick() {
 // headlight-independence rule (which binds DLS configs and the
 // engine's settings-table writes — the never-write-white-lamps
 // color rule in DlsMemApplyMode), and it never
-// interacts with the traffic-stop machinery, the fleet test, or
+// interacts with the traffic-stop machinery or
 // the D-pad Left stage/mute scheme: disjoint control id, disjoint
-// state, and its gate (driving, menu closed) excludes the fleet
-// test's menu-open walk outright. Fail-safe: the handler arms
+// state, and its gate (driving, menu closed) keeps it out of
+// every menu-open state outright. Fail-safe: the handler arms
 // only when all three natives are registered (lightsState /
 // setLights / setFullbeam probed); otherwise it never suppresses
 // and vanilla keeps the control.
@@ -5325,7 +6531,7 @@ void HeadlightTick() {
 }
 
 // ----- DLS menu page (Duty menu, page 1) -----------------------------------------
-constexpr int32_t kDlsMenuRows = 4;
+constexpr int32_t kDlsMenuRows = 3;
 int32_t DlsMenuRowCount() { return kDlsMenuRows; }
 // Display name of a config source (the footer's config name).
 // Phase 4: the tiers are gone — a config is the car's embedded
@@ -5353,10 +6559,6 @@ void DlsMenuRow(int32_t row, const char*& label, StrBuf& value) {
             break;
         }
         case 2:
-            label = "Fleet Test";
-            FleetTestRowValue(value);
-            break;
-        case 3:
             // The master switch (2026-11-01): reads the
             // persisted setting itself, not the instance — it
             // answers even with no DLS vehicle bound.
@@ -5368,8 +6570,7 @@ void DlsMenuRow(int32_t row, const char*& label, StrBuf& value) {
     }
 }
 void DlsMenuAdjustRow(int32_t row, int32_t dir) {
-    if (FleetTestActive()) return; // the fleet test owns the page
-    if (row == 3) {
+    if (row == 2) {
         // The master switch (2026-11-01): a persisted
         // tools-store toggle, flipped in place and saved on
         // the press. Not a vehicle-context row — it flips from
@@ -5418,762 +6619,4 @@ void DlsMenuFooter(StrBuf& out) {
     out.Add(" (config: ");
     DlsSelName(in.sel, out);
     out.Add(")");
-}
-
-// ---------- DLS fleet test ----------------------------------------------------
-// StarkillerVv's idea (2026-10-18): an automated per-car test that walks
-// every DLS fleet model through the ordinary stage machinery, so a
-// per-id regression (the == 220 verify gate would have failed this in
-// one run) surfaces as a report instead of a silent dark car. Started
-// from the DLS page's Fleet Test row (A); runs with the menu open —
-// closing the menu (B or LB+Up) aborts.
-//
-// Per model: the previous car is retired FIRST (the player steps out
-// via a coordinate warp and the car is deleted — spawns never stack
-// onto or queue behind the car they replace), the model is loaded
-// with the staged REQUEST_MODEL + deadline discipline, and the car is
-// spawned at the first CLEAR spot in a ring of candidates distributed
-// around the player (front / sides / back at three distances), sized
-// by the model's real dimensions. No clear spot = spawn=NOROOM, a
-// distinct outcome from LOADFAIL. The player is warped in, the siren
-// runs MUTED, and stages 1 -> 2 -> 3 -> 0 are driven through
-// g_dls.stage exactly like the D-pad / menu path — DlsMemSync does
-// the writes, and the backend's verify / snapshot gates stay exactly
-// as they are; the test only samples the counters around the walk.
-// Leaving the car mid-walk pauses the test for up to 10 s.
-//
-// End state (complete or aborted): stage 0 restored, the test car
-// deleted, and a fresh police Stanier spawned at a clear spot with
-// the player in it (the state his save starts in). The full record
-// lands in settings/lspdnx-fleettest.txt, rewritten as the test
-// progresses.
-//
-// riot2 (the RCV) rides along as a spawn-only census at walk index
-// 16: its DLC is not loaded in the port, so the expected outcome is
-// `riot2 spawn=LOADFAIL EXPECTED (DLC not loaded)` — recorded, never
-// scored in the PASS n/16. If it ever loads, the spawn is proven and
-// the car deleted again; riot2 has no DLS setting, so no stage walk
-// either way.
-constexpr int32_t kFtLoadMs = 5000;   // staged model load deadline
-constexpr int32_t kFtAttachMs = 3000; // DLS instance attach deadline
-constexpr int32_t kFtDwellMs = 1200;  // per-stage dwell
-constexpr int32_t kFtStage0Ms = 700;  // stage-0 restore settle
-constexpr int32_t kFtSettleMs = 600;  // end-state stage-0 settle
-constexpr int32_t kFtPauseAbortMs = 10000;
-constexpr int32_t kFleetTestCount = 16;
-constexpr int32_t kFleetCensusIdx = 16; // riot2 rides at walk index 16
-static const char* const kFleetTestOrder[kFleetTestCount] = {
-    "police",     "police2",   "police3", "police4",  "policeb",
-    "policet",    "policeold1", "policeold2", "sheriff", "sheriff2",
-    "fbi",        "fbi2",      "riot",    "pranger",  "ambulance",
-    "firetruk",
-};
-enum FtPhase : int32_t {
-    kFtIdle = 0,
-    kFtLoad,
-    kFtAttach,
-    kFtStage,
-    kFtStage0,
-    kFtEndSettle,
-    kFtEndLoad,
-};
-struct FleetTestState {
-    bool active = false;
-    bool aborted = false;
-    int32_t phase = kFtIdle;
-    int32_t idx = 0; // walk index: 0..15 models, 16 = riot2 census
-    uint32_t wantModel = 0;
-    Vehicle veh = 0; // the one test-owned vehicle (0 between models)
-    int32_t deadline = 0;
-    int32_t stage = 0; // stage being dwelled (1..3)
-    const DlsCfg* walkCfg = nullptr;
-    int32_t settingId = 0;
-    int32_t source = 0;
-    int32_t rate = -1;
-    bool spawnOk = false;
-    // counter samples: model baseline + per-stage baseline
-    int32_t baseApplies = 0, baseRestores = 0, baseVfail = 0;
-    int32_t stageApplies = 0, stageVfail = 0;
-    bool stageWrote = false; // any stage of this model wrote the table
-    char stageRes[3][12] = {};
-    // pause overlay (player out of the test car mid-walk)
-    bool paused = false;
-    int32_t pauseStart = 0;
-    int32_t pauseRemaining = 0;
-    int32_t endRetries = 0;
-    // results
-    int32_t passCount = 0;
-    StrBuf failedList; // "police3, riot" (comma-joined)
-    StrBufT<3200> report; // the whole fleettest.txt text
-    StrBufT<64> lastSummary; // menu row value after a run
-    char census[64] = ""; // riot2 outcome, for the summary line
-};
-FleetTestState g_fleetTest;
-
-void FtCopy(char* dst, int32_t cap, const char* src) {
-    int32_t i = 0;
-    for (; src[i] && i < cap - 1; ++i) dst[i] = src[i];
-    dst[i] = '\0';
-}
-// Progress feed: the same single-line rule as the stage feed — one
-// fleet line at a time, each post retiring the previous one.
-int32_t g_fleetFeedHandle = 0;
-bool g_fleetFeedPosted = false;
-void FleetNotify(const char* text) {
-    if (g_fleetFeedPosted && ThefeedRemoveReady())
-        HUD::THEFEED_REMOVE_ITEM(g_fleetFeedHandle);
-    HUD::BEGIN_TEXT_COMMAND_THEFEED_POST("STRING");
-    HUD::ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(text);
-    g_fleetFeedHandle =
-        HUD::END_TEXT_COMMAND_THEFEED_POST_TICKER(false, true);
-    g_fleetFeedPosted = true;
-}
-uint32_t FleetModelHash(const char* name) {
-    for (const auto& e : kVehicleNames)
-        if (XmlStrEq(e.name, name)) return e.hash;
-    return 0;
-}
-void FleetWriteReport() {
-    FleetTestState& t = g_fleetTest;
-    (void)scriptSaveFile("fleettest.txt", t.report.buf,
-                         size_t(t.report.len));
-}
-void FleetNoteFailed(const char* name) {
-    FleetTestState& t = g_fleetTest;
-    if (t.failedList.len) t.failedList.Add(", ");
-    t.failedList.Add(name);
-}
-// One fielded result line, appended to the report (which is then
-// rewritten to settings/): the shape StarkillerVv reads back.
-void FleetAppendLine(const char* name, int32_t id, const char* spawn,
-                     const char* cfg, int32_t rate, const char* s1,
-                     const char* s2, const char* s3, const char* restore,
-                     const char* verdict) {
-    FleetTestState& t = g_fleetTest;
-    t.report.Add(name);
-    t.report.Add(" id=");
-    t.report.Num(id);
-    t.report.Add(" spawn=");
-    t.report.Add(spawn);
-    t.report.Add(" cfg=");
-    t.report.Add(cfg);
-    t.report.Add(" rate=");
-    if (rate >= 0) t.report.Num(rate); else t.report.Add("-");
-    t.report.Add(" s1=");
-    t.report.Add(s1);
-    t.report.Add(" s2=");
-    t.report.Add(s2);
-    t.report.Add(" s3=");
-    t.report.Add(s3);
-    t.report.Add(" restore=");
-    t.report.Add(restore);
-    t.report.Add(" ");
-    t.report.Add(verdict);
-    t.report.Add("\n");
-    FleetWriteReport();
-}
-
-// ----- placement: the clear-spot search ---------------------------------------
-// Freestanding sqrt (no libm in this link; same reason the door
-// raycast carries polynomial sin/cos). Five Newton steps from a
-// coarse seed are far past the precision a spawn radius needs.
-float FtSqrt(float v) {
-    if (v <= 0.0f) return 0.0f;
-    float r = v > 1.0f ? v : 1.0f;
-    for (int i = 0; i < 5; ++i) r = 0.5f * (r + v / r);
-    return r;
-}
-// The model's footprint radius: half the horizontal diagonal of its
-// real dimensions, so the biggest cars (firetruk, riot) ask for the
-// most room. Falls back to a generic car radius when the dimensions
-// native is unavailable or returns a degenerate box.
-float FleetModelRadius(uint32_t model) {
-    if (g_p2n.modelDims) {
-        Vector3 mn, mx;
-        MISC::GET_MODEL_DIMENSIONS(model, &mn, &mx);
-        const float hx = (mx.x - mn.x) * 0.5f;
-        const float hy = (mx.y - mn.y) * 0.5f;
-        if (hx > 0.1f && hy > 0.1f) return FtSqrt(hx * hx + hy * hy);
-    }
-    return 3.0f;
-}
-// A candidate is clear when nothing (vehicle, ped, object) is inside
-// the footprint circle and the ground there is at the player's own
-// level (no bridge decks, rooftops or drops). Unavailable probes
-// degrade the check to whatever remains, per the codebase's rule.
-bool FleetSpotClear(float x, float y, float zHint, float r, float pz,
-                    float& gzOut) {
-    const Vector3 c = MakeVec(x, y, zHint);
-    if (g_p2n.nearVeh && VEHICLE::IS_ANY_VEHICLE_NEAR_POINT(c, r))
-        return false;
-    if (g_p2n.nearPed && PED::IS_ANY_PED_NEAR_POINT(c, r))
-        return false;
-    if (g_p2n.nearObj && OBJECT::IS_ANY_OBJECT_NEAR_POINT(c, r, false))
-        return false;
-    gzOut = pz;
-    if (g_p2n.groundZ) {
-        float gz = 0.0f;
-        if (!MISC::GET_GROUND_Z_FOR_3D_COORD(c, &gz, false, false))
-            return false;
-        float dz = gz - pz;
-        if (dz < 0.0f) dz = -dz;
-        if (dz > 3.5f) return false;
-        gzOut = gz;
-    }
-    return true;
-}
-// Candidate directions around the player, in (forward, right) unit
-// space, preference order: front, the front diagonals, the sides,
-// the back diagonals, the back — successive cars distribute around
-// him instead of lining up nose-to-tail down one forward lane.
-static const float kFtDirF[8] = {1.0f,  0.7071f,  0.7071f, 0.0f,
-                                 0.0f, -0.7071f, -0.7071f, -1.0f};
-static const float kFtDirR[8] = {0.0f,  0.7071f, -0.7071f, 1.0f,
-                                 -1.0f, 0.7071f, -0.7071f, 0.0f};
-// Probe the ring (8 directions x 3 distances) and spawn the model at
-// the first clear candidate. Post-spawn sanity — the car must still
-// be near its candidate and at ground level after being put on the
-// ground — guards against a bad landing: that candidate's car is
-// deleted and the search moves on, so a failed placement never
-// leaves a half-spawned entity behind. Returns the vehicle, or 0;
-// anyClear reports whether at least one candidate probed clear, the
-// NOROOM (nothing clear) vs CREATEFAIL (clear, but no spawn) split.
-Vehicle FleetSpawnClear(Ped ped, uint32_t model, bool& anyClear) {
-    anyClear = false;
-    const float r = FleetModelRadius(model);
-    const Vector3 pp = ENTITY::GET_ENTITY_COORDS(ped, true);
-    const Vector3 fw = ENTITY::GET_ENTITY_FORWARD_VECTOR(ped);
-    const float hd = ENTITY::GET_ENTITY_HEADING(ped);
-    static const float kFtRing[3] = {3.5f, 8.0f, 14.0f}; // + r each
-    for (int32_t ring = 0; ring < 3; ++ring) {
-        const float dist = r + kFtRing[ring];
-        for (int32_t d = 0; d < 8; ++d) {
-            const float ox = fw.x * kFtDirF[d] + fw.y * kFtDirR[d];
-            const float oy = fw.y * kFtDirF[d] - fw.x * kFtDirR[d];
-            const float cx = pp.x + ox * dist;
-            const float cy = pp.y + oy * dist;
-            float gz = pp.z;
-            if (!FleetSpotClear(cx, cy, pp.z + 2.0f, r, pp.z, gz))
-                continue;
-            anyClear = true;
-            Vehicle nv = VEHICLE::CREATE_VEHICLE(
-                model, MakeVec(cx, cy, gz), hd, false, false, false);
-            if (!nv) continue;
-            if (g_p2n.groundVeh)
-                VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(nv, 5.0f);
-            if (g_p2n.mission)
-                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(nv, true, true);
-            const Vector3 vp = ENTITY::GET_ENTITY_COORDS(nv, true);
-            const float dx = vp.x - cx, dy = vp.y - cy, dz = vp.z - gz;
-            if (dx * dx + dy * dy > (r + 4.0f) * (r + 4.0f) ||
-                dz > 3.0f || dz < -3.0f) {
-                Vehicle dv = nv;
-                if (g_p2n.delVeh) ENTITY::DELETE_VEHICLE(&dv);
-                continue;
-            }
-            return nv;
-        }
-    }
-    return 0;
-}
-
-// ----- vehicle lifecycle --------------------------------------------------------
-// Delete a vehicle the test is done with, following the garage's
-// discipline: shut the DLS instance down first if it is attached
-// (restores any written block), and drop the garage's tracking if
-// this was the LSPDNX vehicle.
-void FleetDeleteVehicle(Vehicle v) {
-    if (!v || !ENTITY::DOES_ENTITY_EXIST(v)) return;
-    if (g_dls.veh == v) DlsShutdownInstance(g_dls);
-    if (g_garage.vehicle == v) {
-        g_garage.vehicle = 0;
-        g_garage.model = 0;
-    }
-    Vehicle dv = v;
-    if (g_p2n.delVeh) ENTITY::DELETE_VEHICLE(&dv);
-}
-// Put the player on foot beside the car (a trainer-style coordinate
-// warp out of the seat) so the car can be deleted unoccupied: the
-// test deletes the previous car BEFORE spawning the next one, and
-// never deletes a car with the player inside it.
-void FleetStepOut(Ped ped, Vehicle veh) {
-    if (OfficerVehicle(ped) != veh)
-        return;
-    const Vector3 vp = ENTITY::GET_ENTITY_COORDS(veh, true);
-    const Vector3 fw = ENTITY::GET_ENTITY_FORWARD_VECTOR(veh);
-    const float d =
-        FleetModelRadius(uint32_t(ENTITY::GET_ENTITY_MODEL(veh))) + 2.0f;
-    // Right of the car: right = (fw.y, -fw.x) for a z-up frame.
-    if (g_p2n.setCoords)
-        ENTITY::SET_ENTITY_COORDS(ped,
-                                  MakeVec(vp.x + fw.y * d, vp.y - fw.x * d,
-                                          vp.z),
-                                  false, false, false, true);
-}
-// Step out of the current test car (if any) and delete it. Between
-// models the test owns no car at all.
-void FleetRetireCurrent() {
-    FleetTestState& t = g_fleetTest;
-    if (!t.veh) return;
-    Ped ped = 0;
-    if (PlayerReady(ped)) FleetStepOut(ped, t.veh);
-    FleetDeleteVehicle(t.veh);
-    t.veh = 0;
-}
-
-// ----- run flow -----------------------------------------------------------------
-void FleetBeginEnd() {
-    FleetTestState& t = g_fleetTest;
-    if (g_dls.veh == t.veh && t.veh) g_dls.stage = kDlsStageOff;
-    t.deadline = MISC::GET_GAME_TIMER() + kFtSettleMs;
-    t.phase = kFtEndSettle;
-}
-void FleetFinalize() {
-    FleetTestState& t = g_fleetTest;
-    if (t.aborted) t.report.Add("ABORTED ");
-    t.report.Add("PASS ");
-    t.report.Num(t.passCount);
-    t.report.Add("/16 failed: ");
-    t.report.Add(t.failedList.len ? t.failedList.buf : "none");
-    t.report.Add(" | riot2 census: ");
-    t.report.Add(t.census[0] ? t.census : "not run");
-    t.report.Add("\n");
-    FleetWriteReport();
-    t.lastSummary.len = 0;
-    t.lastSummary.buf[0] = '\0';
-    t.lastSummary.overflowed = false;
-    if (t.aborted) t.lastSummary.Add("aborted ");
-    else t.lastSummary.Add("PASS ");
-    t.lastSummary.Num(t.passCount);
-    t.lastSummary.Add("/16");
-    StrBuf m;
-    m.Add(t.aborted ? "Fleet test aborted: " : "Fleet test done: ");
-    m.Num(t.passCount);
-    m.Add("/16 PASS");
-    Notify(m.buf);
-    t.active = false;
-    t.phase = kFtIdle;
-    t.veh = 0;
-}
-void FleetBeginLoad() {
-    FleetTestState& t = g_fleetTest;
-    const char* name =
-        t.idx == kFleetCensusIdx ? "riot2" : kFleetTestOrder[t.idx];
-    t.wantModel = FleetModelHash(name);
-    t.spawnOk = false;
-    t.walkCfg = nullptr;
-    t.settingId = 0;
-    t.source = 0;
-    t.rate = -1;
-    t.stageWrote = false;
-    t.paused = false;
-    for (int32_t i = 0; i < 3; ++i) FtCopy(t.stageRes[i], 12, "-");
-    STREAMING::REQUEST_MODEL(t.wantModel);
-    t.deadline = MISC::GET_GAME_TIMER() + kFtLoadMs;
-    t.phase = kFtLoad;
-    StrBuf m;
-    if (t.idx == kFleetCensusIdx) {
-        m.Add("Fleet test census: riot2");
-    } else {
-        m.Add("Fleet test ");
-        m.Num(t.idx + 1);
-        m.Add("/16 ");
-        m.Add(name);
-    }
-    FleetNotify(m.buf);
-}
-void FleetEnterStage0() {
-    FleetTestState& t = g_fleetTest;
-    if (g_dls.veh == t.veh) g_dls.stage = kDlsStageOff;
-    t.deadline = MISC::GET_GAME_TIMER() + kFtStage0Ms;
-    t.phase = kFtStage0;
-}
-void FleetEnterStage(int32_t s) {
-    FleetTestState& t = g_fleetTest;
-    t.stage = s;
-    t.stageApplies = g_dlsMem.applies;
-    t.stageVfail = g_dlsMem.verifyFails;
-    if (g_dls.veh == t.veh) g_dls.stage = s;
-    t.deadline = MISC::GET_GAME_TIMER() + kFtDwellMs;
-    t.phase = kFtStage;
-}
-void FleetEvalStage() {
-    FleetTestState& t = g_fleetTest;
-    const int32_t s = t.stage;
-    const int32_t dA = g_dlsMem.applies - t.stageApplies;
-    const int32_t dV = g_dlsMem.verifyFails - t.stageVfail;
-    const char* res;
-    if (dV > 0) {
-        res = "VFAIL";
-    } else if (t.walkCfg && t.walkCfg->stages[s].applyDefaultSiren) {
-        // The legitimate exception: an apply-default stage holds the
-        // stock block — nothing to apply, nothing to count.
-        res = "DEFAULT";
-    } else if (dA > 0) {
-        res = "OK";
-    } else {
-        res = "NOAPPLY";
-    }
-    if (dA > 0) t.stageWrote = true;
-    FtCopy(t.stageRes[s - 1], 12, res);
-    if (dV > 0) {
-        for (int32_t i = s; i < 3; ++i) FtCopy(t.stageRes[i], 12, "SKIP");
-        FleetEnterStage0();
-    } else if (s < 3) {
-        FleetEnterStage(s + 1);
-    } else {
-        FleetEnterStage0();
-    }
-}
-void FleetNext() {
-    FleetTestState& t = g_fleetTest;
-    ++t.idx;
-    if (t.idx <= kFleetCensusIdx) FleetBeginLoad();
-    else FleetBeginEnd();
-}
-// Stage-0 settle expired: score the model, write its line, retire
-// its car (step out + delete) and move on.
-void FleetFinishModel() {
-    FleetTestState& t = g_fleetTest;
-    const char* name = kFleetTestOrder[t.idx];
-    const bool restoreOk =
-        !t.stageWrote || (g_dlsMem.restores - t.baseRestores) > 0;
-    bool pass = t.spawnOk && t.walkCfg && t.settingId > 0 && restoreOk;
-    for (int32_t i = 0; i < 3; ++i)
-        if (!XmlStrEq(t.stageRes[i], "OK") &&
-            !XmlStrEq(t.stageRes[i], "DEFAULT"))
-            pass = false;
-    if (pass) ++t.passCount;
-    else FleetNoteFailed(name);
-    FleetAppendLine(name, t.settingId, "OK",
-                    t.source == 1   ? "sd"
-                    : t.source == 2 ? "embedded"
-                    : t.source == 3 ? "extra"
-                    : t.source == 4 ? "livelights"
-                                    : "none",
-                    t.rate, t.stageRes[0], t.stageRes[1], t.stageRes[2],
-                    restoreOk ? "OK" : "FAIL", pass ? "PASS" : "FAIL");
-    FleetRetireCurrent();
-    FleetNext();
-}
-void FleetAbort() {
-    FleetTestState& t = g_fleetTest;
-    if (!t.active || t.aborted) return;
-    t.aborted = true;
-    t.paused = false;
-    // A model caught mid-walk gets its line marked ABORTED; a model
-    // still in its load phase never spawned, so it gets no line.
-    if (t.idx < kFleetTestCount && t.spawnOk) {
-        const char* name = kFleetTestOrder[t.idx];
-        const int32_t id =
-            t.settingId > 0 ? t.settingId : DlsSettingIdForModel(name);
-        FleetAppendLine(name, id, "OK",
-                        t.source == 1   ? "sd"
-                        : t.source == 2 ? "embedded"
-                        : t.source == 3 ? "extra"
-                        : t.source == 4 ? "livelights"
-                                        : "-",
-                        t.rate, t.stageRes[0], t.stageRes[1],
-                        t.stageRes[2], "-", "ABORTED");
-        FleetNoteFailed(name);
-    }
-    FleetBeginEnd();
-}
-void FleetTestStart() {
-    FleetTestState& t = g_fleetTest;
-    if (t.active) return;
-    ProbePhase2Natives();
-    Ped ped = 0;
-    if (!PlayerReady(ped)) return;
-    if (!DlsMemReady()) {
-        Notify("Fleet test: table not located yet");
-        return;
-    }
-    if (!g_p2n.warpPed || !g_p2n.createVeh || !g_p2n.setCoords) {
-        Notify("Fleet test: vehicle natives unavailable");
-        return;
-    }
-    if (g_p2n.cutscene && CUTSCENE::IS_CUTSCENE_ACTIVE()) {
-        Notify("Fleet test: not during a cutscene");
-        return;
-    }
-    Vehicle cur = OfficerVehicle(ped);
-    if (cur && ENTITY::GET_ENTITY_SPEED(cur) > 1.0f) {
-        Notify("Fleet test: stop the vehicle first");
-        return;
-    }
-    // Reset the run (lastSummary keeps the previous run's result
-    // until this one finalizes).
-    t.active = true;
-    t.aborted = false;
-    t.paused = false;
-    t.idx = 0;
-    t.veh = 0;
-    t.passCount = 0;
-    t.failedList.len = 0;
-    t.failedList.buf[0] = '\0';
-    t.failedList.overflowed = false;
-    FtCopy(t.census, int32_t(sizeof(t.census)), "not run");
-    t.report.len = 0;
-    t.report.buf[0] = '\0';
-    t.report.overflowed = false;
-    t.report.Add("LSPDNX fleet test (phase 2)\n");
-    t.report.Add("table=found anchor=");
-    t.report.Num(g_dlsMem.anchorId);
-    t.report.Add("@");
-    t.report.Hex64(g_dlsMem.anchorBlock);
-    t.report.Add(" blocks=");
-    t.report.Num(g_dmBlockCount);
-    t.report.Add("\nstart applies=");
-    t.report.Num(g_dlsMem.applies);
-    t.report.Add(" restores=");
-    t.report.Num(g_dlsMem.restores);
-    t.report.Add(" vfail=");
-    t.report.Num(g_dlsMem.verifyFails);
-    t.report.Add("\n");
-    FleetWriteReport();
-    // His pre-test car goes first (his save spawns him in a Stanier):
-    // step out and delete it; the end state replaces it with a fresh
-    // one. Then the walk starts at model 1.
-    if (cur) {
-        FleetStepOut(ped, cur);
-        FleetDeleteVehicle(cur);
-    }
-    FleetBeginLoad();
-}
-bool FleetTestActive() { return g_fleetTest.active; }
-void FleetTestRowValue(StrBuf& out) {
-    FleetTestState& t = g_fleetTest;
-    if (t.active) {
-        out.Add("running ");
-        out.Num(t.idx < kFleetTestCount ? t.idx + 1 : kFleetTestCount);
-        out.Add("/16");
-    } else if (t.lastSummary.len) {
-        out.Add(t.lastSummary.buf);
-    } else {
-        out.Add("press A");
-    }
-}
-void FleetTestTick() {
-    FleetTestState& t = g_fleetTest;
-    if (!t.active) return;
-    const int32_t now = MISC::GET_GAME_TIMER();
-    // Closing the menu (B or LB+Up) aborts — except once the end
-    // sequence is already running, which always completes.
-    if (t.phase != kFtEndSettle && t.phase != kFtEndLoad &&
-        !g_menu.open) {
-        FleetAbort();
-        return;
-    }
-    // Pause overlay: out of the test car mid-walk, the walk freezes
-    // (the stage stays applied — the machinery owns it); back in the
-    // car resumes, 10 s out aborts.
-    if ((t.phase == kFtAttach || t.phase == kFtStage ||
-         t.phase == kFtStage0) &&
-        t.veh) {
-        Ped ped = 0;
-        Vehicle cur = 0;
-        if (PlayerReady(ped)) cur = OfficerVehicle(ped);
-        if (cur != t.veh) {
-            if (!t.paused) {
-                t.paused = true;
-                t.pauseStart = now;
-                t.pauseRemaining = t.deadline - now;
-                if (t.pauseRemaining < 0) t.pauseRemaining = 0;
-                FleetNotify("Fleet test paused - re-enter the test car");
-            }
-            if (now - t.pauseStart > kFtPauseAbortMs) FleetAbort();
-            return;
-        }
-        if (t.paused) {
-            t.paused = false;
-            t.deadline = now + t.pauseRemaining;
-        }
-    }
-    bool anyClear = false;
-    switch (t.phase) {
-        case kFtLoad: {
-            if (STREAMING::HAS_MODEL_LOADED(t.wantModel)) {
-                Ped ped = 0;
-                Vehicle nv = 0;
-                if (PlayerReady(ped))
-                    nv = FleetSpawnClear(ped, t.wantModel, anyClear);
-                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(t.wantModel);
-                if (t.idx == kFleetCensusIdx) {
-                    if (nv) {
-                        Vehicle dv = nv;
-                        if (g_p2n.delVeh) ENTITY::DELETE_VEHICLE(&dv);
-                        t.report.Add("riot2 spawn=OK (model present - "
-                                     "census only, no DLS stage walk)\n");
-                        FtCopy(t.census, int32_t(sizeof(t.census)),
-                               "present");
-                    } else if (anyClear) {
-                        t.report.Add("riot2 spawn=CREATEFAIL (model "
-                                     "present - census only)\n");
-                        FtCopy(t.census, int32_t(sizeof(t.census)),
-                               "present (no spawn)");
-                    } else {
-                        t.report.Add("riot2 spawn=NOROOM (model present "
-                                     "- census only)\n");
-                        FtCopy(t.census, int32_t(sizeof(t.census)),
-                               "present (no room)");
-                    }
-                    FleetWriteReport();
-                    FleetBeginEnd();
-                } else if (nv) {
-                    if (g_p2n.warpPed)
-                        PED::SET_PED_INTO_VEHICLE(ped, nv, -1);
-                    if (g_p2n.engineOn)
-                        VEHICLE::SET_VEHICLE_ENGINE_ON(nv, true, true,
-                                                       false);
-                    if (g_p2n.setSiren) VEHICLE::SET_VEHICLE_SIREN(nv, true);
-                    if (g_p2n.muteSirens)
-                        VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS(nv, true);
-                    t.veh = nv;
-                    t.spawnOk = true;
-                    t.deadline = now + kFtAttachMs;
-                    t.phase = kFtAttach;
-                } else {
-                    const char* name = kFleetTestOrder[t.idx];
-                    FleetAppendLine(name, DlsSettingIdForModel(name),
-                                    anyClear ? "CREATEFAIL" : "NOROOM",
-                                    "-", -1, "-", "-", "-", "-",
-                                    "FAIL");
-                    FleetNoteFailed(name);
-                    FleetNext();
-                }
-            } else if (now > t.deadline) {
-                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(t.wantModel);
-                if (t.idx == kFleetCensusIdx) {
-                    t.report.Add("riot2 spawn=LOADFAIL EXPECTED (DLC "
-                                 "not loaded)\n");
-                    FtCopy(t.census, int32_t(sizeof(t.census)),
-                           "LOADFAIL EXPECTED (DLC not loaded)");
-                    FleetWriteReport();
-                    FleetBeginEnd();
-                } else {
-                    const char* name = kFleetTestOrder[t.idx];
-                    FleetAppendLine(name, DlsSettingIdForModel(name),
-                                    "LOADFAIL", "-", -1, "-", "-", "-",
-                                    "-", "FAIL");
-                    FleetNoteFailed(name);
-                    FleetNext();
-                }
-            }
-            break;
-        }
-        case kFtAttach: {
-            if (g_dls.veh == t.veh && g_dls.cfg) {
-                t.walkCfg = g_dls.cfg;
-                t.source = g_dls.source;
-                t.settingId = g_dls.settingId;
-                if (t.settingId > 0) {
-                    const uint64_t block = DlsMemBlockFor(t.settingId);
-                    uint8_t hdr[4] = {0, 0, 0, 0};
-                    if (block &&
-                        DmReadBytes(block + kDmRateOff, 4, hdr))
-                        t.rate = int32_t(DmBufU32(hdr, 0));
-                }
-                t.baseApplies = g_dlsMem.applies;
-                t.baseRestores = g_dlsMem.restores;
-                t.baseVfail = g_dlsMem.verifyFails;
-                FleetEnterStage(1);
-            } else if (now > t.deadline) {
-                // The machinery never attached (no config resolves
-                // for the model): no walk is possible. Phase 4:
-                // for a model with NO embedded default by design
-                // (ambulance / firetruk — plain stock, his pick)
-                // and no SD override, that is the expected state,
-                // scored NOCFG/PASS; any other model failing to
-                // resolve is a genuine FAIL.
-                const char* name = kFleetTestOrder[t.idx];
-                size_t embLen = 0;
-                const bool noCfgByDesign =
-                    DlsEmbeddedTextFor(name, embLen) == nullptr;
-                if (noCfgByDesign) {
-                    ++t.passCount;
-                    FleetAppendLine(name, DlsSettingIdForModel(name),
-                                    "OK", "none", -1, "NOCFG",
-                                    "NOCFG", "NOCFG", "-", "PASS");
-                } else {
-                    FleetAppendLine(name, DlsSettingIdForModel(name),
-                                    "OK", "none", -1, "SKIP", "SKIP",
-                                    "SKIP", "-", "FAIL");
-                    FleetNoteFailed(name);
-                }
-                FleetRetireCurrent();
-                FleetNext();
-            }
-            break;
-        }
-        case kFtStage:
-            if (now >= t.deadline) FleetEvalStage();
-            break;
-        case kFtStage0:
-            if (now >= t.deadline) FleetFinishModel();
-            break;
-        case kFtEndSettle:
-            if (now >= t.deadline) {
-                FleetRetireCurrent();
-                t.wantModel = FleetModelHash("police");
-                STREAMING::REQUEST_MODEL(t.wantModel);
-                t.endRetries = 0;
-                t.deadline = now + kFtLoadMs;
-                t.phase = kFtEndLoad;
-            }
-            break;
-        case kFtEndLoad: {
-            if (STREAMING::HAS_MODEL_LOADED(t.wantModel)) {
-                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(t.wantModel);
-                Ped ped = 0;
-                Vehicle nv = 0;
-                const bool ready = PlayerReady(ped);
-                if (ready) nv = FleetSpawnClear(ped, t.wantModel,
-                                                 anyClear);
-                if (!nv && ready) {
-                    // Degenerate fallback: the ring found no room —
-                    // force the Stanier in ahead of the player rather
-                    // than leave him car-less at the end of the test.
-                    const Vector3 pp =
-                        ENTITY::GET_ENTITY_COORDS(ped, true);
-                    const Vector3 fw =
-                        ENTITY::GET_ENTITY_FORWARD_VECTOR(ped);
-                    nv = VEHICLE::CREATE_VEHICLE(
-                        t.wantModel,
-                        MakeVec(pp.x + fw.x * 8.0f, pp.y + fw.y * 8.0f,
-                                pp.z),
-                        ENTITY::GET_ENTITY_HEADING(ped), false, false,
-                        false);
-                    if (nv && g_p2n.groundVeh)
-                        VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(nv,
-                                                                5.0f);
-                    if (nv && g_p2n.mission)
-                        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(nv, true,
-                                                             true);
-                }
-                if (nv) {
-                    if (g_p2n.warpPed)
-                        PED::SET_PED_INTO_VEHICLE(ped, nv, -1);
-                    if (g_p2n.engineOn)
-                        VEHICLE::SET_VEHICLE_ENGINE_ON(nv, true, true,
-                                                       false);
-                }
-                FleetFinalize();
-            } else if (now > t.deadline) {
-                STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(t.wantModel);
-                if (++t.endRetries < 2) {
-                    STREAMING::REQUEST_MODEL(t.wantModel);
-                    t.deadline = now + kFtLoadMs;
-                } else {
-                    // The Stanier would not stream back in — it is
-                    // his save's own spawn car, so this is a
-                    // can't-happen path in practice; the report
-                    // still finalizes honestly.
-                    FleetFinalize();
-                }
-            }
-            break;
-        }
-        default: break;
-    }
 }

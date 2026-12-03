@@ -37,7 +37,7 @@ struct PersonaRec {
     // The DUI checkpoint and the DUI callout variants WRITE
     // forced values through PersonaForceImpairment (the
     // Traffic Policer setter's shape). Live-record only, the
-    // carries class: the durable LXP7 layout carries written
+    // carries class: the durable persons layout carries written
     // state (licence / wanted / arrests) that must outlive
     // the session; impairment is a generation trait, exactly
     // as Traffic Policer's per-ped dictionary is session
@@ -53,6 +53,20 @@ struct PersonaRec {
     // drug swab is NOT coupled — TP's DrugTestKit has no
     // fail mechanic; the refusal is breath-only.
     int32_t impairRefuses = 0;
+    // The observed stamp (SF-4, stops audit R-1): set by
+    // StopRollImpairment whenever an encounter latches FROM
+    // this persona — his impairment truth has been READ by
+    // an encounter (tested, questioned, acted on). The
+    // checkpoint's force (ChkSeedImpairment) skips a stamped
+    // persona: the force is a pre-encounter authoring tool
+    // and must never rewrite truth an encounter already
+    // observed — its bands (alcohol 8–15 or 3–7) can sober a
+    // known drunk as readily as they drunk up a sober man.
+    // Live-record only, like the impairment fields above —
+    // no durable field, no saved-format change. Slots are
+    // reset with PersonaRec{} on reclaim, so a fresh persona
+    // always starts unstamped.
+    bool impairObserved = false;
     bool used = false, ready = false;
     // CAN_BE_PULLED_OVER opt-out (section 16): true = this ped may
     // be targeted by a traffic stop; false = targeting skips him.

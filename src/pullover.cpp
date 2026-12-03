@@ -215,8 +215,6 @@ void ProbeStopNatives() {
     g_sn.isShooting = nativeIsAvailable(0xe323e6755636a70eULL);
     g_sn.damagedByWeapon = nativeIsAvailable(0x6799f7dd0261990eULL);
     g_sn.dmgClear = nativeIsAvailable(0xe095496a833d555cULL);  // WEAPON::CLEAR_PED_LAST_WEAPON_DAMAGE
-    g_sn.helpBegin = nativeIsAvailable(0xa83426f7ceded182ULL);   // BEGIN_TEXT_COMMAND_DISPLAY_HELP
-    g_sn.helpEnd = nativeIsAvailable(0x89b545a74f93b1ddULL);     // END_TEXT_COMMAND_DISPLAY_HELP
     g_sn.standStill = nativeIsAvailable(0x83f5bcfffba26699ULL);  // TASK_STAND_STILL
     g_sn.createPedIn = nativeIsAvailable(0x487c17b41938052cULL); // CREATE_PED_INSIDE_VEHICLE
     g_sn.attachTow = nativeIsAvailable(0xad0c529621854370ULL);   // ATTACH_VEHICLE_TO_TOW_TRUCK
@@ -255,7 +253,7 @@ Pullover g_stop;
 // the single-instance helpers were built to stop them —
 // PHASE1-DOORFEED.md), and nothing in the tree removes a
 // Q&A item (THEFEED_REMOVE_ITEM lives only in NotifyDoor /
-// NotifyStage / NotifyMute / FleetNotify, none reachable
+// NotifyStage / NotifyMute, none reachable
 // from the ask path). So the pair no longer posts at press
 // time: both lines are composed at the press (the derivation
 // reads the stop's truths at the ask, unchanged) and queued
@@ -551,10 +549,9 @@ void StopTaskPark() {
 // The follow-me endpoint / Behind Me point (section 12): behind
 // the officer's current vehicle by a gap that fits both cars —
 // half the officer's length + half the target's length + 2 m,
-// lengths from GET_MODEL_DIMENSIONS (the fleet test's native;
-// 4.6 m fallbacks when its probe is missing) — heading = the
-// officer's heading, so the target parks behind him facing his
-// way.
+// lengths from GET_MODEL_DIMENSIONS (4.6 m fallbacks when
+// its probe is missing) — heading = the officer's heading,
+// so the target parks behind him facing his way.
 bool StopBehindPoint(Vector3& outPt, float& outHeading) {
     Pullover& s = g_stop;
     Ped ped = 0;
@@ -726,6 +723,7 @@ void StopBegin(Vehicle veh, Ped driver, Vehicle officerVeh,
     // arrival arms one — the roll runs at the walk-up, never
     // here.
     s.scenarioPending = false;
+    s.scenarioRolled = false; // SF-2: the roll has not run
     // X-13: no occupants until the first arrival latches
     // the set (StopLatchOccupants).
     s.occupantCount = 0;
@@ -1400,6 +1398,7 @@ void StopEnd(int32_t why) {
     // Batch 2 (BF2, B-4): a stop that never got its walk-up
     // ends unrolled — the pending roll dies with the stop.
     s.scenarioPending = false;
+    s.scenarioRolled = false; // SF-2
     s.occupantCount = 0;
     s.occupantsLatched = false;
     for (int32_t i = 0; i < 3; ++i) {
@@ -1420,6 +1419,15 @@ void StopEnd(int32_t why) {
     s.askMask = 0;
     s.breathDone = false;
     s.swabDone = false;
+    // SF-7 (stops audit F-2): the refusal stamp joins its
+    // siblings — StopBegin's transfer writes it, StopEnd's
+    // zero block used to omit it, so a refused stop's stamp
+    // survived into the next stop and pre-armed the refusal
+    // offence's detect leg (and the checkpoint DUI verdict's
+    // exclusion) against a driver never asked. X-1's
+    // transfer semantics are unchanged: the contact→stop
+    // carry still lands through StopBegin's keep-set.
+    s.testRefused = false;
     s.friskFound = false;
     s.friskCount = 0;
     for (int32_t i = 0; i < 5; ++i) s.friskItems[i] = 0;
@@ -1619,9 +1627,9 @@ bool StopOccupantRevealable(bool slotLinked, bool recUsed,
 // marker repositions and the follow endpoint alike (the
 // original re-rolled per arrival the same way). Nothing
 // resolves while Follow or Mimic are driving the car (no
-// parking arrival occurs under them), and nothing during a
-// fleet test. The aiming/surrender moment is NOT judged
-// here — it belongs to the walk-up, owned by the custody
+// parking arrival occurs under them). The aiming/surrender
+// moment is NOT judged here — it belongs to the walk-up,
+// owned by the custody
 // Detain / Arrest verbs, exactly as before. No
 // backup-presence modifier is applied (the note proposes
 // none: the game's group modifier raises FIGHT weight for
@@ -2075,7 +2083,28 @@ bool StopScenarioFleeCar(Ped drv, Vehicle veh, int32_t fleeSlot) {
         // joins it as another suspect; a refused latch (a
         // callout pursuit live, slots full) leaves a plain
         // wander flee exactly as before.
-        return PursuitStartFromStop(drv, veh, fleeSlot);
+        if (PursuitStartFromStop(drv, veh, fleeSlot))
+            return true;
+        // SF-1 (stops audit F-4) + G-1: a refused latch used
+        // to book NOTHING — no wanted write, no evading
+        // charge — and on four of this funnel's five call
+        // paths the refusal was not even logged. The booking
+        // must not depend on the latch succeeding (PC T-11:
+        // the booking is inseparable from the flee), so the
+        // flee is booked here, directly, with the pursuit's
+        // own writers in their unlatched variants; and the
+        // refusal is logged inside the funnel, so all five
+        // flee-car callers are covered by the one site (the
+        // shoot-car caller keeps its more specific
+        // fire-unowned line as well). Owned asymmetry
+        // (TS-P4 C-1): this books BOTH writes at refusal,
+        // while a taken latch splits its booking by ending
+        // (charge at arrested, wanted at lost) — a refused
+        // flee is a flee completed uncaught, booked whole.
+        StopLogCp("scenario=flee car (no pursuit latch)");
+        PursuitFileEvadingUnlatched(drv, fleeSlot);
+        PursuitWriteWantedUnlatched(drv, fleeSlot);
+        return false;
     }
     return false;
 }
@@ -2123,7 +2152,6 @@ void StopShootFootArm(Ped drv, Vehicle veh);
 // touch the stop's course afterwards.
 bool StopScenarioRoll() {
     Pullover& s = g_stop;
-    if (FleetTestActive()) return false;
     if (!g_sn.randomInt || !g_sn.driveWander || !g_sn.smartFlee ||
         !g_sn.leaveVeh) {
         StopLogCp("scenario=comply (unprobed)");
@@ -2140,14 +2168,30 @@ bool StopScenarioRoll() {
     // not-yet-generated persona reads clean — no condition
     // can fire on a driver the stop doesn't know.
     bool wanted = false, carries = false, licensed = false;
+    bool personaReady = false;
     if (s.personaSlot >= 0 && s.personaSlot < 16) {
         const PersonaRec& p = g_core.personas[s.personaSlot];
         if (p.used && p.ready && p.ped == s.driver) {
+            personaReady = true;
             wanted = p.wanted != 0;
             carries = p.carries != 0;
             licensed = p.firearmLicensed != 0;
         }
     }
+    // SF-2 (F-11) + TS-P4 C-2: the roll-once latch sets HERE,
+    // inside the roll, and only when the roll read a READY
+    // persona. A persona not yet generated at the first
+    // walk-up reads all-clean, so that roll is residual-only;
+    // latching on it would leave the driver never judged once
+    // known — a later arrival's re-roll can still fire the
+    // deterministic legs for the first time. On a ready read
+    // the driver is judged, once, whatever the outcome below:
+    // no reposition re-arms, and the residual is never
+    // re-drawn against a known-clean driver. (Set before the
+    // funnels run: a fleeing outcome ends the stop inside
+    // StopEnd, whose zero block clears the latch with the
+    // rest of the stop.)
+    if (personaReady) s.scenarioRolled = true;
     // Captured before any funnel runs (the section 13
     // invariant: StopEnd zeroes the stop).
     const Ped drv = s.driver;
@@ -2934,7 +2978,10 @@ void StopHardStop() {
     // more — the arrival only arms it. It runs at the
     // walk-up (PulloverTick's hook), so the wanted driver
     // flees in front of the officer.
-    s.scenarioPending = true;
+    // SF-2: arm only if the roll has never run this stop —
+    // a reposition re-enters through here, and a roll that
+    // already judged the driver must not re-draw.
+    if (!s.scenarioRolled) s.scenarioPending = true;
     Notify("Vehicle stopped");
 }
 
@@ -2951,7 +2998,8 @@ void StopArrived() {
     // runs at the walk-up (PulloverTick's hook).
     StopCountStopped();
     StopLatchOccupants(); // X-13: the passenger set joins here
-    s.scenarioPending = true;
+    // SF-2: arm only if the roll has never run this stop.
+    if (!s.scenarioRolled) s.scenarioPending = true;
     Notify("Vehicle stopped");
 }
 
@@ -4092,19 +4140,34 @@ void StopOrderOut() {
 // drinking answer, the breathalyzer and the swab can never
 // disagree with each other, with a repeat press, or with
 // the next encounter: the same driver blows the same number
-// at every stop. An unlinked subject (pool full) reads
-// sober, as the old roll failed sober without its probe. A
-// reserved-but-ungenerated persona does NOT latch — the
-// core tick generates it within a beat and a later press
-// reads the real truth instead of a latched sober.
+// at every stop. A reserved-but-ungenerated persona does
+// NOT latch — the core tick generates it within a beat and
+// a later press reads the real truth instead of a latched
+// sober. An unlinked subject (pool full) does not latch
+// either (SF-8): the press reads the unlatched cache, and a
+// later press re-asks — if a slot frees, the real truth
+// latches then.
 void StopRollImpairment() {
     if (SubImpairRolled()) return;
     PersonaRec* p = SubjectPersona();
-    if (p && !p->ready) return; // generation lands on the core
-                                // tick; do not latch a sober lie
+    // SF-8 (stops audit R-2): null is unready. The unready
+    // case beside it was written precisely to avoid latching
+    // a sober lie, but the null case (pool full, personaSlot
+    // -1) fell through and latched BAC 0 / no drugs for the
+    // whole encounter — under pool pressure, exactly when
+    // personas churn hardest, a drunk driver tested 0.00
+    // all stop. Treat null exactly like unready: return
+    // without latching.
+    if (!p) return;
+    if (!p->ready) return; // generation lands on the core
+                           // tick; do not latch a sober lie
+    // SF-4: latching FROM a persona means this encounter has
+    // READ his truth — stamp it, so the checkpoint's force
+    // can never rewrite observed truth later (R-1).
+    p->impairObserved = true;
     SubImpairRolled() = true;
-    SubImpairBac() = p ? p->impairBac : 0;
-    SubImpairDrugs() = p ? p->impairDrugs != 0 : false;
+    SubImpairBac() = p->impairBac;
+    SubImpairDrugs() = p->impairDrugs != 0;
 }
 // A BAC in hundredths as feed/row text: 0 -> "0.00", 7 ->
 // "0.07", 11 -> "0.11".

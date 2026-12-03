@@ -46,6 +46,9 @@
 // TASK_WARP_PED_INTO_VEHICLE (commands_task.sch:2239) 0x73a521eac1ef5c1b
 // SET_PED_TO_RAGDOLL    (commands_ped.sch:5239) 0x33021f68edb8f06e
 // SET_PED_CAN_RAGDOLL   (commands_ped.sch:5297) 0xc252f409bde7a700
+// IS_PED_RAGDOLL        (commands_ped.sch:5261) 0x32dcda1b2f8a0694
+//   CF-8: the tackle completion's "back up" read — the
+//   same probe backup_pursuit's EMS set already carries.
 // DO_SCREEN_FADE_OUT    (commands_cam.sch)      0x859006db870314c5
 // DO_SCREEN_FADE_IN     (commands_cam.sch)      0x5a7acd1cdf509b0d
 // IS_SCREEN_FADED_OUT   (commands_cam.sch)      0xa829c9a2767ac8ef
@@ -106,6 +109,7 @@ void ProbeCustodyNatives() {
     g_cun.warpIn = nativeIsAvailable(0x73a521eac1ef5c1bULL);
     g_cun.ragdoll = nativeIsAvailable(0x33021f68edb8f06eULL);
     g_cun.canRagdoll = nativeIsAvailable(0xc252f409bde7a700ULL);
+    g_cun.isRagdoll = nativeIsAvailable(0x32dcda1b2f8a0694ULL);
     g_cun.fadeOut = nativeIsAvailable(0x859006db870314c5ULL);
     g_cun.fadeIn = nativeIsAvailable(0x5a7acd1cdf509b0dULL);
     g_cun.fadedOut = nativeIsAvailable(0xa829c9a2767ac8efULL);
@@ -395,6 +399,13 @@ int32_t CustodyFind(Ped ped) {
     return -1;
 }
 bool CustodyHasEntry(Ped ped) { return CustodyFind(ped) >= 0; }
+// CF-2: the last-booking stamp (see custody.h). Session
+// state, like the entries themselves; 0 = nobody booked yet
+// this session.
+uint32_t g_lastBookedSeed = 0;
+int32_t g_lastBookedAt = 0;
+uint32_t CustodyLastBookedSeed() { return g_lastBookedSeed; }
+int32_t CustodyLastBookedAt() { return g_lastBookedAt; }
 bool CustodySeatedVehicle(Ped ped, Vehicle& vehOut) {
     vehOut = 0;
     const int32_t i = CustodyFind(ped);
@@ -1152,6 +1163,7 @@ bool CustodyBookRecord(int32_t idx, int32_t mode) {
     const uint32_t seed = e.seed;
     const bool charges = CustodyHasCharge(seed);
     bool wrote = false;
+    bool wasWanted = false;
     int32_t arrests = 0;
     if (seed != 0) {
         int32_t slot = RecFind(seed);
@@ -1159,6 +1171,35 @@ bool CustodyBookRecord(int32_t idx, int32_t mode) {
         if (slot >= 0) {
             if (charges && g_recPersons[slot].arrests < 255)
                 ++g_recPersons[slot].arrests;
+            // CF-3 (custody audit CC-F3): a charges-less
+            // booking owes the count. Decision 1's gate reads
+            // charge existence only at this instant, and this
+            // function's own feed line invites filing from
+            // the computer afterwards — that invited filing
+            // could never retro-count the arrest. Stamp the
+            // marker in the same save; RecFileCharge performs
+            // the deferred + 1 when the first charge lands.
+            if (!charges) g_recPersons[slot].bookedUncounted = 1;
+            // CF-1 (custody audit CC-F1): booking clears
+            // wanted. No writer in the chain cleared it —
+            // not arrest, not booking, not court, not
+            // release — and on this side of the port the flag
+            // is a DETERMINISTIC leg of ScenarioClassify, so
+            // a once-wanted man fled (or shot) at every
+            // future stop forever. Booking is the clear
+            // point: not arrest (an unbooked release must not
+            // launder the flag) and not court (press-driven
+            // court may never process the case). The clear
+            // rides this same save; the live persona is
+            // cleared in the same act through the tree's
+            // direct field-write idiom via RecLivePersona
+            // (CC-P4 C-1: there is no booking-time mirror
+            // helper — records_computelink.cpp:375 is the
+            // generation-time overlay and is not called).
+            wasWanted = g_recPersons[slot].wanted != 0;
+            g_recPersons[slot].wanted = 0;
+            if (PersonaRec* lp = RecLivePersona(seed))
+                lp->wanted = 0;
             arrests = g_recPersons[slot].arrests;
             RecPersonsSave();
             wrote = true;
@@ -1168,7 +1209,14 @@ bool CustodyBookRecord(int32_t idx, int32_t mode) {
     // on wrote (slot obtained + save invoked): a booking the
     // record store refused is reported as not recorded, never
     // as booked.
-    if (wrote) PushEvent(LxApi::EV_BOOKED, int32_t(seed), mode);
+    if (wrote) {
+        PushEvent(LxApi::EV_BOOKED, int32_t(seed), mode);
+        // CF-2: the booking stamp — the F-1 Prison Transport
+        // poll's proof that THIS prisoner was booked, as
+        // opposed to his entry clearing any other way.
+        g_lastBookedSeed = seed;
+        g_lastBookedAt = MISC::GET_GAME_TIMER();
+    }
     {
         char line[128];
         int len = 0;
@@ -1182,16 +1230,33 @@ bool CustodyBookRecord(int32_t idx, int32_t mode) {
         LogNum(line, len, 128, arrests);
         LogCat(line, len, 128, wrote ? " wrote=1" : " wrote=0");
         LogCat(line, len, 128, charges ? " charges=1" : " charges=0");
+        // CF-1 observability (instrumentation gap 5): the
+        // clear is visible on the booked line itself.
+        if (wasWanted) LogCat(line, len, 128, " wanted=cleared");
         StopLogCp(line);
     }
+    if (!wrote) {
+        // CF-5b (custody audit CC-F5): a booking that cannot
+        // write cannot hand over. The clear used to run
+        // unconditionally, so a refused booking still
+        // completed the handover — the entry cleared, the
+        // prisoner left the chain, nothing was written.
+        // Return BEFORE the clear: the entry survives, and
+        // the caller owns the refusal (the places re-gated
+        // before their teleports; mode 2 routes the prisoner
+        // to the return path). PC has no equivalent failure
+        // mode — its completions have no write that can
+        // refuse.
+        Notify("Booking not recorded.");
+        RecSyncLog();
+        return false;
+    }
     CustodyClearEntry(idx, false);
-    if (wrote) {
+    {
         StrBuf feed;
         feed.Add(name.buf);
         feed.Add(" booked");
         Notify(feed.buf);
-    } else {
-        Notify("Booking not recorded.");
     }
     if (!charges && seed != 0) {
         StrBuf f2;
@@ -2595,11 +2660,13 @@ int32_t CustodyCellsContext(Ped officer) {
 
 // ---------- the booking sequence (C2) ----------------------------------------------
 // Forward declarations (defined with the release leg below):
-// the factored guard spawn, the cell-ring forget, and the
-// keeper window's pure due rule (BF6, B-19).
+// the factored guard spawn, the cell-ring forget, the
+// keeper window's pure due rule (BF6, B-19), and the
+// booked pair's factored release (CF-9).
 Ped CustodyBookSpawnGuard(float x, float y, float z, Ped prisoner);
 void CustodyBookRingForget(Ped ped);
 bool CustodyBookKeeperDue(int32_t far, int32_t now, int32_t cleanAt);
+void CustodyBookReleasePair();
 // One machine, two modes (guard hand-over 0, cells walk-in 1),
 // in the screen-fade idiom: press -> record check -> fade out
 // -> the placement lands under the black -> booking writes
@@ -2645,14 +2712,17 @@ bool CustodyBookingConfirmLive(Ped officer) {
 }
 void CustodyBookGuardStart(int32_t idx, int32_t drop) {
     if (g_book.stage != kBookIdle) return;
-    // A previous booked pair still live in its keeper window
-    // (the idle cleanup leg zeroes these fields only when it
-    // releases them) refuses a second booking: starting one
-    // would overwrite the handles and orphan the pair (E-02).
-    if (g_book.guard || g_book.prisoner) {
-        Notify("Booking already in progress");
-        return;
-    }
+    // CF-9 (CC-F6): a previous booked pair still live in
+    // its keeper window no longer refuses this booking.
+    // The refusal protected nothing once the pair was
+    // booked — the window only holds handles for the
+    // walk/release theatre — so the pair is force-released
+    // on the spot (the idle leg's own release, factored)
+    // and the new booking proceeds on the same drive to
+    // the station. E-02's anti-orphan purpose is preserved:
+    // the handles are released, never overwritten.
+    if (g_book.guard || g_book.prisoner)
+        CustodyBookReleasePair();
     CustodyEntry& e = g_custody[idx];
     if (!CustodyRecordReady(e)) {
         Notify("Booking unavailable - no record for this ped");
@@ -2679,12 +2749,11 @@ void CustodyBookGuardStart(int32_t idx, int32_t drop) {
 }
 void CustodyBookCellsStart(int32_t idx) {
     if (g_book.stage != kBookIdle) return;
-    // Same live-pair refusal as the guard start (E-02): this
-    // start overwrites the same g_book pair fields.
-    if (g_book.guard || g_book.prisoner) {
-        Notify("Booking already in progress");
-        return;
-    }
+    // CF-9 (CC-F6): same force-release as the guard start —
+    // a live booked pair is released, never overwritten
+    // (E-02), and this booking proceeds.
+    if (g_book.guard || g_book.prisoner)
+        CustodyBookReleasePair();
     CustodyEntry& e = g_custody[idx];
     if (!CustodyRecordReady(e)) {
         Notify("Booking unavailable - no record for this ped");
@@ -2710,8 +2779,34 @@ void CustodyBookCellsStart(int32_t idx) {
     g_book.at = MISC::GET_GAME_TIMER() + 3500;
     CustodyLog("book-cells-start", &e, e.ped);
 }
+// CF-5b: a place whose re-gate failed aborts before any
+// placement — fade back in, the starts' own refusal line,
+// the machine forgets the sequence (handles zeroed, so the
+// keeper leg, the E-02 pair check and the F-1 poll's
+// ownership hold all see no pair), and the custody entry is
+// untouched in its seated/standing state: the prisoner was
+// never handed over, so he is still the entry's to hold.
+void CustodyBookPlaceAbort() {
+    ProbeCustodyNatives();
+    if (g_cun.fadeIn) CAMERA::DO_SCREEN_FADE_IN(400);
+    Notify("Booking unavailable - no record for this ped");
+    g_book.guard = 0;
+    g_book.prisoner = 0;
+    g_book.veh = 0;
+    g_book.stage = kBookIdle;
+}
 // The placements, run under the black.
 void CustodyBookGuardPlace() {
+    // CF-5b: re-gate on the record BEFORE the placement
+    // teleport — the same gate the start ran. A failure
+    // between start and place (practically unreachable in
+    // this mode, CC-P4 C-2 — defence in depth) aborts the
+    // place instead of handing a man over into a void.
+    CustodyEntry& e = g_custody[g_book.idx];
+    if (e.state == kCustFree || !CustodyRecordReady(e)) {
+        CustodyBookPlaceAbort();
+        return;
+    }
     const CustodyDropDef& d = kCustodyDrops[g_book.drop];
     const Ped prisoner = g_book.prisoner;
     ProbeStopNatives();
@@ -2742,12 +2837,24 @@ void CustodyBookGuardPlace() {
         if (g_cun.vehDirt)
             VEHICLE::SET_VEHICLE_DIRT_LEVEL(g_book.veh, 0.0f);
     }
-    CustodyBookRecord(g_book.idx, 0);
+    // CF-5b belt-and-braces: with the re-gate above and the
+    // return-before-clear inside CustodyBookRecord, a false
+    // here should be unreachable — if it ever fires, the log
+    // names it (instrumentation gap 6).
+    if (!CustodyBookRecord(g_book.idx, 0))
+        CustodyLog("book-refused-place", &e, e.ped);
     g_book.cleanAt = MISC::GET_GAME_TIMER() + 60000;
     g_book.stage = kBookHold;
     g_book.at = MISC::GET_GAME_TIMER() + 700;
 }
 void CustodyBookCellsPlace() {
+    // CF-5b: the same re-gate before the placement, as the
+    // guard place.
+    CustodyEntry& e = g_custody[g_book.idx];
+    if (e.state == kCustFree || !CustodyRecordReady(e)) {
+        CustodyBookPlaceAbort();
+        return;
+    }
     const Ped prisoner = g_book.prisoner;
     // BF6 (B-19): the freeze is gone. The prisoner is
     // placed at the MRPD dropoff point — the start of the
@@ -2805,7 +2912,9 @@ void CustodyBookCellsPlace() {
     // guard booking, and clears his ring slot there. The
     // ring still records him (the wrap above), but the ring
     // loop skips pair-owned peds.
-    CustodyBookRecord(g_book.idx, 1);
+    // CF-5b belt-and-braces assert-log, as the guard place.
+    if (!CustodyBookRecord(g_book.idx, 1))
+        CustodyLog("book-refused-place", &e, e.ped);
     g_book.cleanAt = MISC::GET_GAME_TIMER() + 60000;
     g_book.stage = kBookHold;
     g_book.at = MISC::GET_GAME_TIMER() + 700;
@@ -2882,6 +2991,23 @@ void CustodyBookReleasePed(Ped ped) {
         Ped p = ped;
         ENTITY::SET_PED_AS_NO_LONGER_NEEDED(&p);
     }
+}
+// CF-9 (CC-F6): the booked pair's full release, factored
+// out of the keeper idle leg — the release sequence on
+// guard + prisoner, the prisoner's cell-ring slot
+// forgotten, the handles zeroed. Two callers: the idle
+// leg at the keeper window (its CF-6 log line stays
+// there), and the two booking starts, where starting a
+// new booking force-releases a live pair instead of
+// refusing — the pair is released, never overwritten,
+// so E-02's anti-orphan purpose holds.
+void CustodyBookReleasePair() {
+    CustodyBookReleasePed(g_book.guard);
+    CustodyBookReleasePed(g_book.prisoner);
+    CustodyBookRingForget(g_book.prisoner);
+    g_book.guard = 0;
+    g_book.prisoner = 0;
+    g_book.veh = 0;
 }
 // CUS-11 Part 2: at the fade-in the booked pair walks off
 // instead of standing face to face until the keeper window
@@ -2983,28 +3109,63 @@ void CustodyBookTick(int32_t now) {
         return;
     }
     // Idle: the booked pairs' cleanup. The guard + prisoner
-    // stay at the dropoff until the officer is 120 m away or
-    // the minute is up; since BF6 (B-19) the cells pair is
-    // released by this same leg (the cells place keeps the
-    // prisoner pair-owned and stamps the same 60 s window),
-    // and the leg clears his cell-ring slot so the ring
-    // never holds a handle it already handed back.
+    // stay the machine's until the officer is 120 m from
+    // the pair or the minute is up; since BF6 (B-19) the
+    // cells pair is released by this same leg (the cells
+    // place keeps the prisoner pair-owned and stamps the
+    // same 60 s window), and the leg clears his cell-ring
+    // slot so the ring never holds a handle it already
+    // handed back. CF-7 (CC-F13): the 120 m is measured
+    // from the PAIR — the prisoner's own position, since
+    // the pair walks in from the dropoff and a release
+    // anchored to the dropoff point could land mid-walk,
+    // wherever they stood — falling back to the dropoff
+    // point when the prisoner's handle is gone. The pure
+    // due rule and its self-test pin are untouched; only
+    // far's referent moved.
     if (g_book.guard || g_book.prisoner) {
         Ped officer = 0;
         bool far = false;
         if (PlayerReady(officer)) {
-            const CustodyDropDef& d = kCustodyDrops[g_book.drop];
             const Vector3 op =
                 ENTITY::GET_ENTITY_COORDS(officer, false);
-            far = Dist3(op, MakeVec(d.x, d.y, d.z)) > 120.0f;
+            Vector3 anchor;
+            if (g_book.prisoner &&
+                ENTITY::DOES_ENTITY_EXIST(g_book.prisoner)) {
+                anchor = ENTITY::GET_ENTITY_COORDS(
+                    g_book.prisoner, false);
+            } else {
+                const CustodyDropDef& d =
+                    kCustodyDrops[g_book.drop];
+                anchor = MakeVec(d.x, d.y, d.z);
+            }
+            far = Dist3(op, anchor) > 120.0f;
         }
         if (CustodyBookKeeperDue(far, now, g_book.cleanAt)) {
-            CustodyBookReleasePed(g_book.guard);
-            CustodyBookReleasePed(g_book.prisoner);
-            CustodyBookRingForget(g_book.prisoner);
-            g_book.guard = 0;
-            g_book.prisoner = 0;
-            g_book.veh = 0;
+            // CF-6 (instrumentation gap 3): name the release
+            // and which arm of the keeper rule fired — the
+            // pair's entry is long cleared (the booking WAS
+            // the handover), so name/seed resolve through
+            // the persona, CustodyName's own fallback.
+            {
+                StrBuf name;
+                CustodyName(nullptr, g_book.prisoner, name);
+                PersonaRec* pp = g_book.prisoner
+                    ? FindPersona(int32_t(g_book.prisoner))
+                    : nullptr;
+                char line[128];
+                int len = 0;
+                line[0] = '\0';
+                LogCat(line, len, 128,
+                       "custody keeper-release name=");
+                LogCat(line, len, 128, name.buf);
+                LogCat(line, len, 128, " seed=");
+                LogNum(line, len, 128,
+                       int32_t(pp && pp->ready ? pp->seed : 0));
+                LogCat(line, len, 128, far ? " by=far" : " by=time");
+                StopLogCp(line);
+            }
+            CustodyBookReleasePair();
         }
     }
     {
@@ -3026,6 +3187,26 @@ void CustodyBookTick(int32_t now) {
             if (haveOfficer &&
                 Dist3(ENTITY::GET_ENTITY_COORDS(officer, false),
                       cp) > 120.0f) {
+                // CF-6 (instrumentation gap 3): the ring's
+                // release logs the same line — its only arm
+                // is distance, so by=far always.
+                {
+                    StrBuf name;
+                    CustodyName(nullptr, p, name);
+                    PersonaRec* pp = FindPersona(int32_t(p));
+                    char line[128];
+                    int len = 0;
+                    line[0] = '\0';
+                    LogCat(line, len, 128,
+                           "custody keeper-release name=");
+                    LogCat(line, len, 128, name.buf);
+                    LogCat(line, len, 128, " seed=");
+                    LogNum(line, len, 128,
+                           int32_t(pp && pp->ready ? pp->seed
+                                                   : 0));
+                    LogCat(line, len, 128, " by=far");
+                    StopLogCp(line);
+                }
                 ProbeCustodyNatives();
                 ProbeStopNatives();
                 if (g_cun.freeze)
@@ -4237,21 +4418,70 @@ void PtxDepartBegin(int32_t now) {
 // leaves empty. The booking itself is untouched
 // (CustodyBookRecord per prisoner, as shipped) — only the
 // visible ending changes. atDropoff: the van arrived at
-// the dropoff, so the walk target is its point; false
-// (deliver in place) walks them to the van itself — the
-// van is wherever it stopped, so the target is its own
-// position and the step-out IS the handoff.
+// the dropoff, so the walk target is its point. (The false
+// form — deliver in place, walking them to wherever the
+// van stopped — is retired by CF-5a: its only caller, the
+// ToDrop second-timeout branch, now fails the job and
+// returns the prisoners unbooked instead.)
 void PtxDeliverRelease(int32_t now);
 void PtxDeliverBegin(int32_t now, bool atDropoff) {
     const int32_t n = g_ptx.count;
     int32_t idxs[kPtxMachineCap];
     for (int32_t i = 0; i < n; ++i) idxs[i] = g_ptx.idx[i];
-    for (int32_t i = 0; i < n; ++i) CustodyBookRecord(idxs[i], 2);
+    // CF-5b: capture each booking's return. A prisoner whose
+    // booking refused is NOT walked out as a booked man: his
+    // entry survived (CustodyBookRecord returns before its
+    // clear), so he is put beside the van and routed to the
+    // return path — a live custody entry again, unbooked, at
+    // the station the van did reach. (The two halves are one
+    // fix, CC-P4 §3d: the routing works only because the
+    // entry was never cleared. This is the chain's one live
+    // refusal window — gated at commit, deliverable minutes
+    // later against a since-filled store.)
+    bool booked[kPtxMachineCap];
+    int32_t bn = 0;
+    for (int32_t i = 0; i < n; ++i) {
+        booked[i] = CustodyBookRecord(idxs[i], 2);
+        if (booked[i]) ++bn;
+    }
     if (n <= 0) {
         PtxDepartBegin(now);
         return;
     }
-    g_ptx.deliverN = n;
+    if (bn < n) {
+        const Vector3 vp =
+            ENTITY::GET_ENTITY_COORDS(g_ptx.veh, false);
+        int32_t rn = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            if (booked[i]) continue;
+            const Ped p = g_ptx.ped[i];
+            if (p && ENTITY::DOES_ENTITY_EXIST(p))
+                ENTITY::SET_ENTITY_COORDS(
+                    p,
+                    MakeVec(vp.x + 2.0f + 1.5f * float(rn), vp.y,
+                            vp.z),
+                    false, false, false, true);
+            ++rn;
+            CustodyTransportReturnPrisoner(i);
+        }
+        // Compact the machine's lists to the booked set:
+        // the walk-out below owns exactly those prisoners.
+        int32_t w = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            if (!booked[i]) continue;
+            g_ptx.ped[w] = g_ptx.ped[i];
+            g_ptx.idx[w] = g_ptx.idx[i];
+            ++w;
+        }
+    }
+    if (bn == 0) {
+        // Nobody booked: no walk-out — the van leaves empty
+        // and the returned prisoners stay beside it.
+        g_ptx.count = 0;
+        PtxDepartBegin(now);
+        return;
+    }
+    g_ptx.deliverN = bn;
     g_ptx.count = 0;
     if (atDropoff) {
         const CustodyDropDef& d = kCustodyDrops[g_ptx.drop];
@@ -4273,7 +4503,7 @@ void PtxDeliverBegin(int32_t now, bool atDropoff) {
     ProbeStopNatives();
     if (g_sn.leaveVeh && esc && ENTITY::DOES_ENTITY_EXIST(esc))
         TASK::TASK_LEAVE_VEHICLE(esc, g_ptx.veh, 0);
-    for (int32_t i = 0; i < n; ++i) {
+    for (int32_t i = 0; i < bn; ++i) {
         const Ped p = g_ptx.ped[i];
         if (g_sn.leaveVeh && p && ENTITY::DOES_ENTITY_EXIST(p))
             TASK::TASK_LEAVE_VEHICLE(p, g_ptx.veh, 0);
@@ -4286,7 +4516,7 @@ void PtxDeliverBegin(int32_t now, bool atDropoff) {
         int len = 0;
         line[0] = '\0';
         LogCat(line, len, 96, "transport deliver walk-out n=");
-        LogNum(line, len, 96, n);
+        LogNum(line, len, 96, bn);
         LogCat(line, len, 96, atDropoff ? " atDropoff=1"
                                         : " atDropoff=0");
         StopLogCp(line);
@@ -4394,8 +4624,15 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                 // the slot, as on every other custody exit.
                 if (idx >= 0 && idx < kCustodyCap &&
                     g_custody[idx].state == kCustTransport &&
-                    g_custody[idx].ped == g_ptx.ped[i])
+                    g_custody[idx].ped == g_ptx.ped[i]) {
+                    // CF-6 (instrumentation gap 2): this
+                    // validation clear was the transport
+                    // span's silent twin of the supervision
+                    // clear — log it before it runs.
+                    CustodyLog("transport-gone",
+                               &g_custody[idx], g_ptx.ped[i]);
                     CustodyClearEntry(idx, false);
+                }
                 // E-03 (2026-10-20): when the removed prisoner
                 // IS the one the live sub-state describes, that
                 // sub-state must not be inherited by the
@@ -5092,12 +5329,28 @@ void CustodyTransportTick(Ped officer, bool ready, int32_t now) {
                     CustodyTransportDrive(dd.x, dd.y, dd.z, 17.0f);
                     g_ptx.at = now;
                 } else {
-                    // Stuck twice: deliver in place rather than
-                    // strand prisoners in a van forever — the
-                    // records book wherever the van is, then
-                    // the walk-out releases them beside it
-                    // (BF6, B-8).
-                    PtxDeliverBegin(now, false);
+                    // CF-5a (custody audit CC-F7): stuck twice
+                    // used to DELIVER IN PLACE — the records
+                    // booked wherever the van stopped, at no
+                    // named place: the one crossing of PC's
+                    // bright line (every silent completion is
+                    // gated on the prisoner reaching a named
+                    // place or leaving the player's
+                    // awareness). The job now fails instead:
+                    // the prisoners return beside the van as
+                    // live, unbooked custody entries (the
+                    // fail funnel's own return), and the
+                    // officer re-drives or re-dispatches.
+                    // Nobody is stranded — the entries stay
+                    // live — and no booking exists for a
+                    // place that isn't a station.
+                    StopLogCp("transport stuck twice - delivery "
+                              "refused, prisoners returned "
+                              "unbooked");
+                    CustodyTransportFail(true);
+                    Notify("Transport could not reach the "
+                           "dropoff - prisoners returned, not "
+                           "booked");
                     return;
                 }
             }
@@ -5427,6 +5680,44 @@ void CustodySupervise(Ped officer, int32_t now) {
             ENTITY::IS_ENTITY_DEAD(ped, true)) {
             // Gone or dead: the bookkeeping clears, nothing is
             // written — a dead prisoner is not a booking.
+            // CF-6 (custody audit CC-F10; instrumentation
+            // gap 1, the type specimen): this clear left NO
+            // trace in any log — CustodyClearEntry itself
+            // logs nothing, so a prisoner could die in
+            // custody invisibly. Name the completion and its
+            // condition, split dead from gone, before the
+            // clear; a death also reaches the feed (PC counts
+            // its SuspectsDied stat — the feed line is ours).
+            const bool dead =
+                ped && ENTITY::DOES_ENTITY_EXIST(ped) &&
+                ENTITY::IS_ENTITY_DEAD(ped, true);
+            {
+                StrBuf name;
+                CustodyName(&e, ped, name);
+                PersonaRec* pp =
+                    ped ? FindPersona(int32_t(ped)) : nullptr;
+                const uint32_t seed =
+                    e.seed != 0 ? e.seed
+                                : (pp && pp->ready ? pp->seed : 0);
+                char line[128];
+                int len = 0;
+                line[0] = '\0';
+                LogCat(line, len, 128,
+                       dead ? "custody dead name="
+                            : "custody gone name=");
+                LogCat(line, len, 128, name.buf);
+                LogCat(line, len, 128, " seed=");
+                LogNum(line, len, 128, int32_t(seed));
+                LogCat(line, len, 128, " state=");
+                LogNum(line, len, 128, int32_t(e.state));
+                StopLogCp(line);
+                if (dead) {
+                    StrBuf feed;
+                    feed.Add(name.buf);
+                    feed.Add(" died in custody");
+                    Notify(feed.buf);
+                }
+            }
             CustodyClearEntry(idx, false);
             continue;
         }
@@ -5669,7 +5960,22 @@ void CustodySupervise(Ped officer, int32_t now) {
                 break;
             }
             case kCustTackled: {
-                if (now >= e.at) {
+                // CF-8 (CC-F14): completion reads the world
+                // event the tackle's own comment names — he
+                // is back up — not the bare 2,000 ms timer:
+                // past the deadline AND no longer ragdolled,
+                // with a hard cap (e.at + 4000) so a ped
+                // stuck in a ragdoll loop still completes
+                // rather than hanging the entry. A probe miss
+                // degrades to the timer alone (the shipped
+                // behaviour). A ped who dies inside the
+                // window never reaches this leg — the
+                // supervision head clear takes him first.
+                const bool backUp =
+                    !g_cun.isRagdoll ||
+                    !PED::IS_PED_RAGDOLL(ped);
+                if ((now >= e.at && backUp) ||
+                    now >= e.at + 4000) {
                     e.state = kCustArrested;
                     if (g_cun.handcuffs)
                         PED::SET_ENABLE_HANDCUFFS(ped, true);
@@ -5962,6 +6268,23 @@ void CustodyTick() {
         if (any) {
             CustodyBookTeardown();
             if (CustodyTransportBusy()) CustodyTransportFail(true);
+            // CF-6 (instrumentation gap 4): the teardown
+            // names its count — one line for the whole clear,
+            // counted at the moment the loop below runs (the
+            // transport fail above returns entries to
+            // standing form; they are still entries, and they
+            // are what is about to be cleared).
+            {
+                int32_t nClear = 0;
+                for (const auto& e2 : g_custody)
+                    if (e2.state != kCustFree) ++nClear;
+                char line[96];
+                int len = 0;
+                line[0] = '\0';
+                LogCat(line, len, 96, "custody teardown n=");
+                LogNum(line, len, 96, nClear);
+                StopLogCp(line);
+            }
             for (int32_t i = 0; i < kCustodyCap; ++i)
                 CustodyClearEntry(i, true);
             if (g_custodyRouteBlip) StopRemoveBlip(g_custodyRouteBlip);
@@ -6205,9 +6528,9 @@ bool CustodySelfTest() {
     pin[1].used = true;
     pin[1].seed = 13u;
     pin[1].arrests = 1;
-    uint32_t w[256]{};
+    uint32_t (&w)[kRecPersonWords] = g_recStoreWords;
     RecPersonsPack(pin, 2, w);
-    RecPerson out[kRecPersonCap];
+    static RecPerson out[kRecPersonCap];
     const int32_t n = RecPersonsUnpack(w, out, kRecPersonCap);
     return n == 2 && out[0].seed == 424242u &&
            out[0].arrests == 255 && out[0].timesStopped == 7 &&

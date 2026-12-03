@@ -158,7 +158,10 @@ struct TmNatives {
          noFrag = false, collision = false;
     bool alpha = false, resetAlpha = false, placeGround = false,
          setRot = false, getRot = false;
-    bool helpBegin = false, helpEnd = false;
+    // The help-text pair (BEGIN/END_TEXT_COMMAND_DISPLAY_HELP)
+    // is GONE (2026-11-15, helptext inventory D2): the game's
+    // own help bar is dead — zero call sites — and the flags
+    // those probes wrote were never read anywhere.
 };
 extern TrafficMgr g_tm;
 
