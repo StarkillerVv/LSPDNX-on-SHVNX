@@ -18,7 +18,7 @@ the controller, all in one plugin.
 - **Status:** in active development — see the
   [latest release](https://github.com/StarkillerVv/LSPDNX-on-SHVNX/releases/latest)
   for the current build
-- **Repository:** private, single author — see [Credits](#credits) and
+- **Repository:** public, single author — see [Credits](#credits) and
   the [AI disclaimer](#ai-disclaimer) at the bottom of this page
 
 ## About
@@ -303,9 +303,9 @@ delete it as well for a completely clean removal.
 
 ## Contributing
 
-This is a private, single-author project and is not accepting
-contributions. Bug reports from testers with a Switch, the port and
-ScriptHookV-NX installed are welcome through the author.
+This is a single-author project, public since 2026-12-02. Bug
+reports from players with a Switch, the port and ScriptHookV-NX
+installed are welcome as GitHub issues.
 
 ## Licence
 
