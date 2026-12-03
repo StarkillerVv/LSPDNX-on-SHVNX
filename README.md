@@ -1,5 +1,12 @@
 # LSPDNX
 
+> [!WARNING]
+> **Playable, but unfinished.** LSPDNX works and can be played today,
+> but it is **not a finished mod**: expect bugs, rough edges and
+> occasional crashes. Development has slowed down, so it is released
+> publicly as-is — for the community to play, report issues on and
+> build upon. Keep a backup of your save and play at your own risk.
+
 **An LSPDFR-style police roleplay mod for GTA V on Nintendo Switch.**
 
 LSPDNX turns the Switch port of GTA V (title `0100b00b51230000`, build
@@ -15,7 +22,7 @@ the controller, all in one plugin.
   release package adds the siren audio loader (subsdk6) and its
   tone-pack DLC. SirenEditor, the companion siren editor, is a
   separate download on the release page
-- **Status:** in active development — see the
+- **Status:** playable but unfinished; development slowed — see the
   [latest release](https://github.com/StarkillerVv/LSPDNX-on-SHVNX/releases/latest)
   for the current build
 - **Repository:** public, single author — see [Credits](#credits) and
